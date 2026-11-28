@@ -130,6 +130,17 @@ func cmdUser(args []string) {
 			fmt.Println("goddns.conf has no [admin] users to import")
 			return
 		}
+		var left []string
+		for _, r := range res {
+			if r.Action == "skipped" && r.Reason != service.ImportAlreadyDone {
+				left = append(left, r.Name)
+			}
+		}
+		if len(left) > 0 {
+			fmt.Printf("\nNOT imported: %s. Keep the [admin] users = line (those logins still\n"+
+				"live only there), or add them by hand with goddns user add first.\n", strings.Join(left, ", "))
+			return
+		}
 		fmt.Println("\nThe goddns.conf lines still win until you remove them. Now delete the\n" +
 			"[admin] users = line and reload (systemctl reload goddns): the same\n" +
 			"passwords keep working from the database; open sessions end once.")

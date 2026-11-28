@@ -236,9 +236,18 @@ func TestImportConfigUsers(t *testing.T) {
 	if err := s.UserAdd(who, "bob", "oldbobpass1", RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	s.UserAdd(who, "keep", "keeppass12", RoleAdmin) // so demoting bob passes the guard
-	s.UserSetRole(who, "bob", RoleUser)
-	s.UserSetDisabled(who, "bob", true)
+	if err := s.UserAdd(who, "keep", "keeppass12", RoleAdmin); err != nil { // so demoting bob passes the guard
+		t.Fatal(err)
+	}
+	if err := s.UserSetRole(who, "bob", RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UserSetDisabled(who, "bob", true); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.store.UserGet("bob"); u.Role != RoleUser || !u.Disabled {
+		t.Fatalf("setup: bob = %+v, want a disabled user", u)
+	}
 	s.cfg().Admin.Users = []string{
 		confAdmin(t, "alice", "alicepass1"),
 		confAdmin(t, "bob", "bobpass123"),
@@ -267,7 +276,7 @@ func TestImportConfigUsers(t *testing.T) {
 	// Idempotent.
 	again, _ := s.ImportConfigUsers(who)
 	for _, r := range again {
-		if r.Name != "Bad Name" && (r.Action != "skipped" || r.Reason != "already imported") {
+		if r.Name != "Bad Name" && (r.Action != "skipped" || r.Reason != ImportAlreadyDone) {
 			t.Fatalf("second run changed %s: %+v", r.Name, r)
 		}
 	}

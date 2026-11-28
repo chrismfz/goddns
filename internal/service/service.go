@@ -214,4 +214,4 @@ func (s *Service) fileEditor(cfg *config.Config) *filezone.Editor {
 	return FileEditor(cfg)
 }
 
-func (s *Service) vhostEditor() *vhostmut.Editor { return &vhostmut.Editor{ConfPath: s.ConfPath} }
+func (s *Service) vhostEditor() *vhostmut.Editor { return vhostmut.ForConfig(s.ConfPath, s.cfg()) }

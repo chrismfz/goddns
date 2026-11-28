@@ -404,6 +404,10 @@ type ImportedUser struct {
 	Name, Action, Reason string
 }
 
+// ImportAlreadyDone is the Reason of a "skipped" entry that is already in
+// the database as the same admin login (nothing left to do for it).
+const ImportAlreadyDone = "already imported"
+
 // ImportConfigUsers copies the goddns.conf [admin] users into the database
 // as admin logins with the SAME bcrypt hash, so nobody's password changes.
 // While the goddns.conf line exists it still wins (Lookup/Login check it
@@ -438,7 +442,7 @@ func (s *Service) ImportConfigUsers(a Actor) ([]ImportedUser, error) {
 		case err != nil:
 			return out, err
 		case u.PassHash == hash && u.Role == RoleAdmin && !u.Disabled:
-			out = append(out, ImportedUser{name, "skipped", "already imported"})
+			out = append(out, ImportedUser{name, "skipped", ImportAlreadyDone})
 		default:
 			// A shadowed row: make it match the goddns.conf login, so removing
 			// the users = line doesn't revive an old password or role.

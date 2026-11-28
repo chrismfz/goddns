@@ -342,6 +342,13 @@ That's it: with no `host` the UI answers on `public_host`
 a name of its own instead. Create the first login with
 `goddns user add chris -role admin` (see *Users and roles*).
 
+**Use a separate `host` when other web apps share `public_host`.** Browsers
+scope cookies by host name, not port, so the admin session cookie served on
+`https://dns.example.com/` is also sent to every other HTTPS service on that
+name (a Webmin on `:10000`, for example), and those count as same-site.
+A dedicated name such as `admin.example.com` keeps the cookie to the admin
+alone; `serve` logs a note at startup when the admin shares `public_host`.
+
 It shows the DDNS records (last IP / last seen), the proxy table, a
 **per-host traffic panel** (live active connections, request count, bytes
 in/out and a 2xx/3xx/4xx/5xx breakdown — including blocked/forbidden hits, so

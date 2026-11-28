@@ -178,6 +178,13 @@ func cmdServe(args []string) {
 			})
 			adminH = ah
 			log.Printf("admin UI enabled at https://%s%s", cfg.Admin.Host, cfg.ProxyListen)
+			if cfg.Admin.Host == tlsmgr.NormName(cfg.PublicHost) {
+				// Browsers scope cookies by host, not port: the session cookie
+				// also reaches every other web service on this name.
+				log.Printf("note: the admin UI shares public_host %s — its session cookie is also sent to any "+
+					"other web service on that name (any port, e.g. a Webmin on :10000). If one runs "+
+					"there, give the admin its own name: [admin] host = \"admin.<domain>\"", cfg.Admin.Host)
+			}
 			if ok, err := service.New(func() *config.Config { return cfg }, st).HasAdminLogin(); err == nil && !ok {
 				log.Printf("WARNING: admin UI has no admin login — no [admin] users in goddns.conf and no " +
 					"enabled admin in the database. Create one: goddns user add <name> -role admin")
