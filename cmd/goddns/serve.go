@@ -30,6 +30,7 @@ import (
 	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/store"
 	"github.com/chrismfz/goddns/internal/tlsmgr"
+	"github.com/chrismfz/goddns/internal/zonemgr"
 )
 
 // runtime is the hot-swappable bundle the request handlers read through an
@@ -178,6 +179,10 @@ func cmdServe(args []string) {
 			})
 			adminH = ah
 			log.Printf("admin UI enabled at https://%s%s", cfg.Admin.Host, cfg.ProxyListen)
+			if prob := zonemgr.EditableFileProblem(cfg.EditableZonesFile); prob != "" {
+				log.Printf("WARNING: editable_zones_file %s: %s — zones listed there are NOT editable from the UI until fixed",
+					cfg.EditableZonesFile, prob)
+			}
 			if cfg.Admin.Host == tlsmgr.NormName(cfg.PublicHost) {
 				// Browsers scope cookies by host, not port: the session cookie
 				// also reaches every other web service on this name.

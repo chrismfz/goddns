@@ -30,7 +30,7 @@ const maxRequest = 64 << 10 // cap an untrusted request body
 // re-validates the zone against its OWN config — Zone is a hint, not a grant.
 type Request struct {
 	Zone   string   `json:"zone"`
-	Action string   `json:"action"`       // "add" | "del" | "zone-create" | "zone-delete"
+	Action string   `json:"action"`       // "add" | "del" | "zone-create" | "zone-delete" | "zone-enable" | "zone-disable"
 	RR     string   `json:"rr"`           // zone-file line (add/del)
 	NS     []string `json:"ns,omitempty"` // apex nameservers (zone-create)
 	Apply  bool     `json:"apply"`        // false = preview (diff only), true = write
@@ -53,6 +53,11 @@ type Response struct {
 	Parent  string `json:"parent,omitempty"`
 	MovedTo string `json:"moved_to,omitempty"`
 	Refused bool   `json:"refused,omitempty"` // the error is a refusal of the request, not a failure
+
+	// zone-enable / zone-disable
+	List    string   `json:"list,omitempty"`    // the editable-zones file
+	Changed bool     `json:"changed,omitempty"` // false: already in that state
+	Stale   []string `json:"stale,omitempty"`   // other listed zones named.conf doesn't serve now
 }
 
 // Server is the helper. Cfg loads the CURRENT config each request (so
@@ -130,11 +135,14 @@ func peerOK(conn net.Conn, allowGID int) bool {
 // panel, surgical safety, checkzone) is enforced by filezone against the
 // helper's own config — the client's claims are never trusted.
 func (s *Server) process(req Request) Response {
-	if req.Action == "zone-create" || req.Action == "zone-delete" {
+	switch req.Action {
+	case "zone-create", "zone-delete":
 		return s.processZone(req)
-	}
-	if req.Action != "add" && req.Action != "del" {
-		return Response{Error: fmt.Sprintf("unsupported action %q (helper accepts add/del/zone-create/zone-delete)", req.Action)}
+	case "zone-enable", "zone-disable":
+		return s.processEditable(req)
+	case "add", "del":
+	default:
+		return Response{Error: fmt.Sprintf("unsupported action %q (helper accepts add/del/zone-create/zone-delete/zone-enable/zone-disable)", req.Action)}
 	}
 	cfg, err := s.Cfg()
 	if err != nil {
@@ -174,7 +182,7 @@ func (s *Server) editorFor(cfg *config.Config) *filezone.Editor {
 	}
 	return &filezone.Editor{
 		NamedConf: cfg.NamedConf, DNSServer: cfg.DNSServer,
-		Editable: zonemgr.EditableZones(cfg.EditableZones, cfg.ManagedInclude), Keep: cfg.HistoryKeep,
+		Editable: zonemgr.EditableZonesFor(cfg), Keep: cfg.HistoryKeep,
 	}
 }
 
@@ -208,6 +216,30 @@ func (s *Server) processZone(req Request) Response {
 		log.Printf("zoned-audit: %s zone=%s file=%s moved_to=%s", req.Action, p.Zone, p.File, p.MovedTo)
 	}
 	return Response{OK: true, File: p.File, Stanza: p.Stanza, Content: p.Content, Parent: p.Parent, MovedTo: p.MovedTo}
+}
+
+// processEditable turns in-place editing of a static zone on or off. Like
+// every helper action it re-derives everything from ITS config and re-runs
+// the enable preflight itself (static master, not dynamic, not a symlink, not
+// panel-managed, parses): the daemon only names the zone.
+func (s *Server) processEditable(req Request) Response {
+	cfg, err := s.Cfg()
+	if err != nil {
+		return Response{Error: "config: " + err.Error()}
+	}
+	m := zonemgr.ForConfig(cfg)
+	if s.zoneMgr != nil {
+		m = s.zoneMgr(cfg)
+	}
+	on := req.Action == "zone-enable"
+	p, err := m.SetEditable(req.Zone, on, req.Apply)
+	if err != nil {
+		return Response{Error: err.Error(), Refused: zonemgr.IsRefused(err)}
+	}
+	if req.Apply && p.Changed {
+		log.Printf("zoned-audit: %s zone=%s list=%s file=%s", req.Action, p.Zone, p.List, p.File)
+	}
+	return Response{OK: true, File: p.File, List: p.List, Changed: p.Changed, Stale: p.Stale}
 }
 
 func writeResp(conn net.Conn, r Response) {

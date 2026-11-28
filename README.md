@@ -721,13 +721,23 @@ you — reload"), never clobbered. It never touches a dynamic zone (those use
 (RRSIG/DNSKEY present — edit those via `named`'s inline-signing, whose *unsigned*
 source goddns happily edits and lets named re-sign), or one you didn't enable.
 
-    goddns zone enable myip.gr            # checks it's a safe static master, prints the line to add
-    # add it to editable_zones in goddns.conf, then:
+    goddns zone enable example.com        # safety check, then adds it to editable_zones_file
+    goddns zone disable example.com       # read-only again (the zone itself is untouched)
     goddns record add myip.gr 'www.myip.gr. 300 IN A 203.0.113.9'   # surgical, in place
     goddns record del myip.gr 'www.myip.gr. 300 IN A 203.0.113.9'
     goddns zone edit   myip.gr            # whole-file edit in $EDITOR (raw mode, CLI-only)
     goddns zone import myip.gr file.db    # replace from a file (checkzone-gated)
     goddns zone export myip.gr            # dump the raw file
+
+**Enabling from the admin UI.** A static master zone's page has an
+**enable in-place editing** button (and **disable** once enabled), admin only,
+with a confirm step. It goes through the root helper `goddns-zoned`, which
+re-runs the same safety check as `zone enable` on its own config and writes
+`editable_zones_file` (default `/etc/goddns/editable-zones`, a plain
+one-zone-per-line list, `root:goddns 0640`). The daemon only reads that file.
+Zones listed in goddns.conf `editable_zones` (legacy) stay editable and are
+shown as such; `goddns zone enable <zone>` and then dropping it from that line
+moves one over. Zones goddns created are always editable.
 
 The same `add`/`del` is in the **admin per-zone page** for enabled static zones
 (structured edits only; raw whole-file mode stays on the CLI). Every change is

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -152,7 +153,7 @@ func (e *Editor) resolve(zone string) (*named.Zone, error) {
 		return nil, fmt.Errorf("zone %q is dynamic — edit it with `goddns record` (RFC2136), not file editing", zone)
 	}
 	if !e.editable(zone) {
-		return nil, fmt.Errorf("zone %q is not enabled for editing — run `goddns zone enable %s` and add it to editable_zones", zone, zone)
+		return nil, fmt.Errorf("zone %q is not enabled for editing — enable it in the admin UI or with `goddns zone enable %s`", zone, zone)
 	}
 	if z.Path == "" {
 		return nil, fmt.Errorf("zone %q has no resolvable file path in named.conf", zone)
@@ -169,14 +170,52 @@ func (e *Editor) resolve(zone string) (*named.Zone, error) {
 	return z, nil
 }
 
+// EnableBlocker is the cheap part of the enable preflight (no file read):
+// why this zone can't be enabled for editing, or "" if it might be. The UI
+// uses it to not offer an enable that the full preflight would refuse.
+func EnableBlocker(z *named.Zone) string {
+	switch {
+	case z == nil:
+		return "not in named.conf"
+	case z.Type != "master" && z.Type != "primary":
+		return "a " + z.Kind() + ", not a static master"
+	case z.Dynamic:
+		return "dynamic (edited over RFC2136)"
+	case z.Path == "":
+		return "no resolvable file path in named.conf"
+	}
+	if p := panelPath(z.Path); p != "" {
+		return "its file is under a panel tree (" + p + ")"
+	}
+	fi, err := os.Lstat(z.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "its zone file " + z.Path + " doesn't exist"
+	case err != nil:
+		// Most often EACCES: a hardened daemon can't look into the zone
+		// directory at all (that's what goddns-zoned is for). Unknown is not
+		// a refusal here — the root-side preflight decides.
+		return ""
+	case fi.Mode()&os.ModeSymlink != 0:
+		return "its zone file is a symlink"
+	}
+	return ""
+}
+
 // PreflightEnable validates that a static zone is safe to add to editable_zones
 // (static master, not dynamic, file present and not a symlink, not
 // panel-managed, and parseable). It does NOT check the allowlist — the caller is
 // about to add the zone to it. Returns the zone file path. Run by the root CLI.
 func PreflightEnable(namedConf, zone string) (string, error) {
+	return (&Editor{NamedConf: namedConf}).Preflight(zone)
+}
+
+// Preflight is PreflightEnable on this editor's named.conf (and its Inv seam,
+// so tests can drive it). It ignores e.Editable.
+func (e *Editor) Preflight(zone string) (string, error) {
 	// Reuse resolve by pretending the zone is already enabled (resolve's only
 	// allowlist use is the membership gate, which doesn't apply pre-enable).
-	e := &Editor{NamedConf: namedConf, Editable: []string{zone}}
+	e = &Editor{NamedConf: e.NamedConf, Inv: e.Inv, Editable: []string{zone}}
 	z, err := e.resolve(zone)
 	if err != nil {
 		return "", err

@@ -191,3 +191,55 @@ func asInvalid(err error) error {
 	}
 	return err
 }
+
+// EditableChange is what turning in-place editing of a static zone on or off
+// does (apply) or would do.
+type EditableChange struct {
+	Zone    string
+	File    string   // the zone's file (enable)
+	List    string   // the editable-zones file
+	Changed bool     // false: it already was in that state
+	Stale   []string // other listed zones named.conf doesn't serve now (shown, not removed)
+}
+
+// ZoneSetEditable enables (on) or disables in-place editing of a static
+// master zone (admin only): it adds/removes the zone in editable_zones_file,
+// through the zoned root helper when one is configured — the daemon never
+// writes that file — else directly (the CLI as root). The helper re-runs the
+// enable preflight. Zones editable through goddns.conf or the managed include
+// are refused: they change where they live. apply=false only validates.
+func (s *Service) ZoneSetEditable(a Actor, zone string, on, apply bool) (*EditableChange, error) {
+	if err := s.requireAdmin(a); err != nil {
+		return nil, err
+	}
+	zone = zonemgr.NormName(zone)
+	if zone == "" {
+		return nil, missing("zone is required")
+	}
+	action := "zone-disable"
+	if on {
+		action = "zone-enable"
+	}
+	cfg := s.cfg()
+	var out *EditableChange
+	if cfg.ZonedSocket != "" && s.ZoneMgr == nil {
+		resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: action, Apply: apply})
+		if err != nil {
+			if resp != nil && resp.Refused {
+				return nil, invalid("%s", resp.Error)
+			}
+			return nil, err
+		}
+		out = &EditableChange{Zone: zone, File: resp.File, List: resp.List, Changed: resp.Changed, Stale: resp.Stale}
+	} else {
+		p, err := s.zoneManager(cfg).SetEditable(zone, on, apply)
+		if err != nil {
+			return nil, asInvalid(err)
+		}
+		out = &EditableChange{Zone: p.Zone, File: p.File, List: p.List, Changed: p.Changed, Stale: p.Stale}
+	}
+	if apply && out.Changed {
+		s.Audit(a, "%s zone=%s", action, zone)
+	}
+	return out, nil
+}

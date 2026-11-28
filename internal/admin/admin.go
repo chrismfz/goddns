@@ -26,6 +26,7 @@ import (
 	"github.com/chrismfz/goddns/internal/proxy"
 	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/store"
+	"github.com/chrismfz/goddns/internal/zonemgr"
 )
 
 const cookieName = "goddns_admin"
@@ -208,6 +209,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleZoneCreate(w, r, a)
 	case "/zones/delete":
 		h.handleZoneDelete(w, r, a)
+	case "/zone/editable":
+		h.handleZoneEditable(w, r, a)
 	case "/account":
 		h.handleAccount(w, r, a)
 	case "/account/apitoken":
@@ -328,6 +331,14 @@ func (h *Handler) handleZone(w http.ResponseWriter, r *http.Request, a service.A
 	if a.Role == service.RoleAdmin { // names the TSIG key used for the transfer
 		data["Auth"] = v.Auth
 	}
+	if a.Role == service.RoleAdmin && (v.CanEnable || v.EditSource != "" || v.Blocked != "" || v.ListErr != "") {
+		data["EditCSRF"] = h.csrfFor(user)
+		data["CanEnable"] = v.CanEnable
+		data["EditSource"] = v.EditSource
+		data["InList"] = v.InList
+		data["Blocked"] = v.Blocked
+		data["ListErr"] = v.ListErr
+	}
 	if z := v.Conf; z != nil {
 		if v.Editable {
 			data["Editable"] = true
@@ -395,6 +406,42 @@ func (h *Handler) handleRecord(w http.ResponseWriter, r *http.Request, a service
 		return
 	}
 	http.Redirect(w, r, "/zone?name="+url.QueryEscape(zone), http.StatusSeeOther)
+}
+
+// handleZoneEditable turns in-place editing of a static zone on or off
+// (admin only; /zone/editable is not a user path). Two-phase like the other
+// writes: the first POST validates and shows what it does, confirm=1 applies.
+func (h *Handler) handleZoneEditable(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	user := a.User
+	if r.Method != http.MethodPost || !h.csrfOK(user, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	zone := strings.TrimSpace(r.FormValue("zone"))
+	action := r.FormValue("action")
+	if action != "enable" && action != "disable" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	apply := r.FormValue("confirm") == "1"
+	p, err := h.svc.ZoneSetEditable(a, zone, action == "enable", apply)
+	if err != nil {
+		h.renderOpErr(w, err)
+		return
+	}
+	if !apply || !p.Changed {
+		// Preview, or nothing to do: the root helper already has it in that
+		// state — say so instead of a silent redirect (if this page claimed
+		// otherwise, the daemon couldn't read the list).
+		render(w, editableConfTmpl, map[string]any{
+			"Version": h.version, "User": user, "Active": "zones", "CSRF": h.csrfFor(user),
+			"Zone": p.Zone, "Action": action, "File": p.File, "List": p.List,
+			"Already": !p.Changed, "ListErr": zonemgr.EditableFileProblem(h.cfg().EditableZonesFile),
+			"Stale": p.Stale,
+		})
+		return
+	}
+	http.Redirect(w, r, "/zone?name="+url.QueryEscape(p.Zone), http.StatusSeeOther)
 }
 
 // handleRestore rolls a dynamic zone back to a Phase-1 snapshot. Two-phase like

@@ -10,6 +10,8 @@ current: when a guardrail or hard-won lesson changes, update it here.
 The repo is often cloned to `/root/goddns` on **sdns** (`sdns.myip.gr`), the
 host that is **authoritative for the company's zones** and runs goddns in
 production. A mistake here is a public DNS outage (mail, websites, PTRs).
+`myip.gr` holds the hostnames of **every server of AS216285**, and the reverse
+zones their PTRs: treat any change that can touch zone data as high-risk.
 
 What lives on that host (do not touch unless the user explicitly asks):
 
@@ -26,6 +28,7 @@ What lives on that host (do not touch unless the user explicitly asks):
 ### Never, without an explicit request from the user in this conversation
 
 - Edit, move or delete anything under `/etc/named*`, `/var/named`, `/etc/goddns`, `/var/lib/goddns`.
+- Run `goddns zone enable|disable` on the live config (it writes `/etc/goddns/editable-zones`).
 - Run `rndc` (reload / reconfig / freeze / thaw / sync), `nsupdate`, `named-checkzone -o` into a live path, or restart/reload `named`, `goddns`, `goddns-zoned`.
 - Run any `goddns` subcommand that writes against the live config: `goddns zone …` (create/delete/edit/enable/restore), `goddns record …`, `goddns token …`, `goddns user …`, `goddns apitoken …`, `goddns vhost set|del`, `goddns rotate-key`. Read-only ones (`-version`, `zone <name> -export`, `zone list`) are fine.
 - Open the SQLite DB read-write. Inspect it only read-only (`sqlite3 -readonly`, or copy it to a scratch dir first).
@@ -56,9 +59,12 @@ command, against what path, and how to roll it back.
 ## 1. Hard invariants (from BACKLOG.md — do not break)
 
 - goddns **never changes a zone's ownership model**: it never adds an
-  `update-policy` to a zone. Dynamic zone → RFC 2136 UPDATE; goddns-managed or
-  `editable_zones` static zone → in-place file edit via `goddns-zoned`;
-  anything else → read-only.
+  `update-policy` to a zone. Dynamic zone → RFC 2136 UPDATE; goddns-managed,
+  `editable_zones_file` or legacy `editable_zones` static zone → in-place file
+  edit via `goddns-zoned`; anything else → read-only.
+- `editable_zones_file` (`/etc/goddns/editable-zones`) is written only by root
+  (`goddns-zoned` for the UI, or the CLI), never by the daemon. Enable always
+  re-runs the preflight on the root side.
 - goddns **never edits `named.conf`**. Its zones live in the one managed include.
 - goddns **never rewrites its own `goddns.conf`**. It writes only `proxy.d/<host>.conf`
   fragments (and the DB). The unit keeps `/etc/goddns` read-only except `proxy.d`.
@@ -94,3 +100,59 @@ sdns change things outside this checkout: do them only when the user asks in
 this conversation. After an upgrade check `systemctl status goddns goddns-zoned`
 and `journalctl -u goddns -n 50`; rollback is `dnf downgrade goddns` (or
 `rpm -U --oldpackage` of the previous rpm).
+
+---
+
+## 4. Review and deploy gates (mandatory)
+
+goddns edits the zones that name every server of AS216285. A bug here is an
+outage, so these gates are not optional, for humans or agents.
+
+### Before every merge
+
+1. `make test` and `go vet ./...` pass, and new behaviour has tests (hermetic,
+   §0).
+2. **A code review of the PR** (`/code-review high <PR#>` in Claude Code, or a
+   human reviewer). Every finding is either fixed or answered on the PR with
+   why it is skipped. Re-review if the fixes are non-trivial.
+3. A change to anything that **writes zone data or the allowlists**
+   (`filezone`, `recordmut`, `zonemgr`, `zoned`, `ddns`, `service/records`,
+   `service/zone*`) also needs a reviewer to confirm that:
+   - the hard invariants of §1 still hold, and
+   - the write goes through `goddns-zoned` or the service layer, never around them.
+4. A design decision written in `docs/PHASE*.md` or `BACKLOG.md` is changed
+   only with the user's explicit OK, and the doc records the revision.
+
+### Before every deploy to sdns (`rpm -U` / `yum update`, a migration)
+
+The user asks for it in this conversation (§0). Then, from the checkout (`cd /root/goddns`):
+
+```bash
+TS=$(date +%Y%m%d-%H%M%S); mkdir -p /root/deploy-snap; echo "$TS" > /root/deploy-snap/LAST
+cp -a /etc/goddns/goddns.conf /etc/goddns/goddns.conf.bak-$TS
+sqlite3 /var/lib/goddns/goddns.db ".backup /var/lib/goddns/goddns.db.bak-$TS"
+scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export; must exit 0
+rpm -q goddns                                             # note the rollback version
+```
+
+`TS` is saved to `/root/deploy-snap/LAST` because the after-deploy steps
+usually run in another shell (an agent's shell state does not persist).
+
+### After every deploy
+
+```bash
+TS=$(cat /root/deploy-snap/LAST); [ -n "$TS" ] || echo "no LAST — run the before-deploy steps first"
+systemctl is-active goddns goddns-zoned
+journalctl -u goddns -n 50 --no-pager      # no WARNING/fatal you didn't expect
+scripts/zone-snapshot.sh /root/deploy-snap/$TS-after       # must exit 0
+diff -r /root/deploy-snap/$TS-before /root/deploy-snap/$TS-after
+```
+
+- Every static zone must be **byte-identical** before and after, unless the
+  change was meant to edit it: `myip.gr`, the reverse zones, `syscode.gr`, etc.
+  Dynamic ones (`ddns.*`, `_acme-challenge.*`) may differ.
+- Also check: the DDNS endpoint on :8245 and the admin login page answer as before.
+- If anything is off, roll back first, investigate second:
+  - `dnf downgrade goddns-<previous>`
+  - restore the `.bak-$TS` config
+  - `systemctl restart goddns goddns-zoned`
