@@ -202,8 +202,10 @@ func defaults() Config {
 // overrides and validates. Used both at startup and by the hot-reload loop.
 func Load(path string) (*Config, error) {
 	c := defaults()
+	var md toml.MetaData // zero (nothing defined) when there is no file
 	if path != "" {
-		md, err := toml.DecodeFile(path, &c)
+		var err error
+		md, err = toml.DecodeFile(path, &c)
 		if err != nil {
 			if !os.IsNotExist(err) {
 				return nil, fmt.Errorf("config %s: %w", path, err)
@@ -339,6 +341,7 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	applyAutoDefaults(&c, md.IsDefined)
 	// Normalise host keys (lowercase, no trailing dot) and validate rules so
 	// a broken reload is rejected as a whole and the old config stays live.
 	if len(c.Proxy) > 0 {
@@ -430,6 +433,38 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return &c, nil
+}
+
+// Defaults that depend on the rest of the config. Each applies only when
+// the key is absent from goddns.conf — an explicit value, including false or
+// "", always wins — so a config that sets them behaves exactly as before.
+const (
+	DefaultZonedSocket    = "/run/goddns/zoned.sock" // where goddns-zoned listens (its own default too)
+	DefaultRedirectListen = ":80"
+)
+
+func applyAutoDefaults(c *Config, defined func(key ...string) bool) {
+	// proxy_enabled: on when something needs the TLS listener — the admin UI
+	// or at least one proxy vhost (goddns.conf or proxy.d/). Never with
+	// tls_mode = "none" (that mode is for running behind another proxy).
+	if !defined("proxy_enabled") {
+		c.ProxyEnabled = c.TLSMode != TLSNone && (c.Admin.Enabled || len(c.Proxy) > 0)
+	}
+	// proxy_redirect_listen: the plain-HTTP -> HTTPS redirect, but only for
+	// the standard https port (a proxy on :8443 doesn't claim :80 for itself).
+	// A bind failure is logged and otherwise ignored, as before.
+	if !defined("proxy_redirect_listen") && c.ProxyEnabled {
+		if _, p, err := net.SplitHostPort(c.ProxyListen); err == nil && p == "443" {
+			c.ProxyRedirectListen = DefaultRedirectListen
+		}
+	}
+	// zoned_socket: the packaged daemon runs with ProtectSystem=strict and
+	// can't write zone files itself, so static-zone and zone create/delete
+	// writes go through the root helper by default. Set zoned_socket = "" to
+	// have the daemon write directly (it then needs the rights).
+	if !defined("zoned_socket") {
+		c.ZonedSocket = DefaultZonedSocket
+	}
 }
 
 // ConsolePorts returns the distinct extra TLS ports any proxied host wants

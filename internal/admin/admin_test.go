@@ -114,6 +114,7 @@ users = ["admin:` + string(hash) + `"]
 		t.Fatalf("load: %v", err)
 	}
 	c.EditableZonesFile = filepath.Join(filepath.Dir(conf), "editable-zones") // never the live /etc/goddns one
+	c.ZonedSocket = ""                                                        // never the live root helper
 	return c
 }
 

@@ -554,3 +554,82 @@ func TestAdminHostDefaultsToPublicHost(t *testing.T) {
 		t.Fatalf("want collision error naming public_host, got %v", err)
 	}
 }
+
+func TestAutoDefaults(t *testing.T) {
+	certs := "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n"
+	// Pure DDNS: no admin, no vhost -> no proxy, no :80, but the helper socket.
+	c, err := loadString(t, certs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ProxyEnabled || c.ProxyRedirectListen != "" || c.ZonedSocket != DefaultZonedSocket {
+		t.Fatalf("pure DDNS: proxy=%v redirect=%q zoned=%q", c.ProxyEnabled, c.ProxyRedirectListen, c.ZonedSocket)
+	}
+	// The admin UI turns the proxy (and the :80 redirect) on by itself.
+	c, err = loadString(t, certs+"public_host = \"dns.example.com\"\n[admin]\nenabled = true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.ProxyEnabled || c.ProxyListen != ":443" || c.ProxyRedirectListen != ":80" {
+		t.Fatalf("admin: proxy=%v listen=%q redirect=%q", c.ProxyEnabled, c.ProxyListen, c.ProxyRedirectListen)
+	}
+	// So does a vhost.
+	c, err = loadString(t, certs+"[proxy.\"nas.example.com\"]\nupstream = \"http://10.0.0.5\"\n")
+	if err != nil || !c.ProxyEnabled {
+		t.Fatalf("vhost: %v %v", c.ProxyEnabled, err)
+	}
+	// Explicit values always win, including false and "".
+	c, err = loadString(t, certs+"proxy_enabled = false\nzoned_socket = \"\"\n[proxy.\"nas.example.com\"]\nupstream = \"http://10.0.0.5\"\n")
+	if err != nil || c.ProxyEnabled || c.ZonedSocket != "" || c.ProxyRedirectListen != "" {
+		t.Fatalf("explicit off: proxy=%v zoned=%q redirect=%q %v", c.ProxyEnabled, c.ZonedSocket, c.ProxyRedirectListen, err)
+	}
+	c, err = loadString(t, certs+"proxy_redirect_listen = \"\"\n[admin]\nenabled = true\nhost = \"admin.example.com\"\n")
+	if err != nil || !c.ProxyEnabled || c.ProxyRedirectListen != "" {
+		t.Fatalf("explicit no redirect: %v %q %v", c.ProxyEnabled, c.ProxyRedirectListen, err)
+	}
+	// A proxy on a non-standard port doesn't claim :80.
+	c, err = loadString(t, certs+"proxy_listen = \":8443\"\n[admin]\nenabled = true\nhost = \"admin.example.com\"\n")
+	if err != nil || c.ProxyRedirectListen != "" {
+		t.Fatalf(":8443 redirect: %q %v", c.ProxyRedirectListen, err)
+	}
+	// tls_mode = "none" (behind another proxy) never auto-enables the proxy.
+	c, err = loadString(t, "tls_mode = \"none\"\nlisten = \"127.0.0.1:8245\"\n[proxy.\"nas.example.com\"]\nupstream = \"http://10.0.0.5\"\n")
+	if err != nil || c.ProxyEnabled {
+		t.Fatalf("tls none: %v %v", c.ProxyEnabled, err)
+	}
+}
+
+func TestDescribeRedactsAndMarksSource(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "goddns.conf")
+	os.WriteFile(conf, []byte("cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\ntsig_secret = \"c2VjcmV0c2VjcmV0c2VjcmV0\"\n"+
+		"public_host = \"dns.example.com\"\n[admin]\nenabled = true\nusers = [\"chris:$2a$10$abcdefghijklmnopqrstuv\"]\n"), 0o600)
+	set, err := Describe(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Setting{}
+	var all strings.Builder
+	for _, s := range set {
+		got[s.Key] = s
+		all.WriteString(s.Key + "=" + s.Value + "\n")
+	}
+	if strings.Contains(all.String(), "c2VjcmV0") || strings.Contains(all.String(), "$2a$") {
+		t.Fatalf("a secret leaked:\n%s", all.String())
+	}
+	if s := got["tsig_secret"]; !s.InFile || s.Value != `"<redacted>"` {
+		t.Fatalf("tsig_secret: %+v", s)
+	}
+	if s := got["admin.users"]; !s.InFile || s.Value != "[<1 redacted>]" {
+		t.Fatalf("admin.users: %+v", s)
+	}
+	if s := got["listen"]; s.InFile || s.Value != `":8245"` {
+		t.Fatalf("listen default: %+v", s)
+	}
+	if s := got["proxy_enabled"]; s.InFile || s.Value != "true" {
+		t.Fatalf("proxy_enabled auto: %+v", s)
+	}
+	if s := got["admin.host"]; s.Value != `"dns.example.com"` {
+		t.Fatalf("admin.host: %+v", s)
+	}
+}

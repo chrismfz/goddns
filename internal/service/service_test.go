@@ -28,6 +28,7 @@ func newSvc(t *testing.T, extra string) (*Service, *store.Store, *[]string, stri
 		t.Fatalf("load: %v", err)
 	}
 	c.EditableZonesFile = filepath.Join(dir, "editable-zones") // never the live /etc/goddns one
+	c.ZonedSocket = ""                                         // never the live root helper
 	st, err := store.Open(filepath.Join(dir, "t.db"))
 	if err != nil {
 		t.Fatal(err)
