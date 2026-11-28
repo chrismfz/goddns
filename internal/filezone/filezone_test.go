@@ -45,6 +45,7 @@ func testEditor(t *testing.T, z named.Zone, editable ...string) (*Editor, string
 	z.Path = zonePath
 	inv := &named.Inventory{Zones: []named.Zone{z}}
 	e := &Editor{
+		HostPanel: func() string { return "" }, // hermetic: never the dev box's own panel
 		Editable:  editable,
 		LockDir:   filepath.Join(dir, "locks"),
 		BackupDir: filepath.Join(dir, "backups"),
@@ -179,11 +180,25 @@ func TestRefuseSymlink(t *testing.T) {
 	}
 }
 
-func TestRefusePanelMarker(t *testing.T) {
+// A panel name in the file (a zone copied over from a cPanel/Plesk box, or
+// just a comment like "; --- cPanel Servers ---") is NOT a refusal: nothing
+// manages it here. A control panel installed on this server is.
+func TestPanelIsHostNotContent(t *testing.T) {
 	e, path := testEditor(t, staticZone(), "example")
-	os.WriteFile(path, []byte("; cPanel generated zone\n"+zoneText), 0o640)
-	if _, err := e.Apply("example", nil); err == nil || !strings.Contains(err.Error(), "panel-managed") {
-		t.Fatalf("a panel-marked zone must be refused, got %v", err)
+	e.HostPanel = func() string { return "" }
+	os.WriteFile(path, []byte("; cPanel generated zone\n; --- Plesk servers ---\n"+zoneText), 0o640)
+	if _, err := e.Apply("example", nil); err != nil {
+		t.Fatalf("a panel name in a comment must not block an edit: %v", err)
+	}
+	if _, err := e.Preflight("example"); err != nil {
+		t.Fatalf("...nor the enable preflight: %v", err)
+	}
+	e.HostPanel = func() string { return "cPanel" }
+	if _, err := e.Apply("example", nil); err == nil || !strings.Contains(err.Error(), "runs cPanel") {
+		t.Fatalf("a server running a panel must refuse, got %v", err)
+	}
+	if _, err := e.Preflight("example"); err == nil || !strings.Contains(err.Error(), "runs cPanel") {
+		t.Fatalf("preflight on a panel server must refuse, got %v", err)
 	}
 }
 

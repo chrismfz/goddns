@@ -42,8 +42,9 @@ type Manager struct {
 	LockDir   string // advisory lock lives here (default /var/lib/goddns/zonelocks)
 
 	// The static-zone edit allowlist's other halves, for SetEditable.
-	EditableFile   string   // the editable-zones file (editable_zones_file)
-	ConfigEditable []string // goddns.conf editable_zones
+	EditableFile   string        // the editable-zones file (editable_zones_file)
+	ConfigEditable []string      // goddns.conf editable_zones
+	HostPanel      func() string // enable preflight's panel check; nil = filezone.HostPanel (tests pin it)
 
 	Inv        func() (*named.Inventory, error)        // default: named-checkconf -p + Parse
 	CheckZone  func(zone string, content []byte) error // default: named-checkzone

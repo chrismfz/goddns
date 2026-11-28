@@ -33,7 +33,8 @@ func editRig(t *testing.T) (*Manager, string) {
 	m := &Manager{
 		NamedConf: filepath.Join(dir, "named.conf"), Include: inc, LockDir: filepath.Join(dir, "l"),
 		EditableFile: filepath.Join(dir, "editable-zones"), ConfigEditable: []string{"conf.example"},
-		Inv: func() (*named.Inventory, error) { return inv, nil },
+		Inv:       func() (*named.Inventory, error) { return inv, nil },
+		HostPanel: func() string { return "" }, // hermetic
 	}
 	return m, dir
 }
