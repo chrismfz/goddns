@@ -717,7 +717,10 @@ line(s) (your comments / `$TTL` / ordering survive), bumps the serial,
 `rndc reload`s. It **coexists with `nano`**: an edit is done under an advisory
 lock with a byte-compare, so a concurrent hand-edit is refused ("changed under
 you — reload"), never clobbered. It never touches a dynamic zone (those use
-`record`), a slave, a panel-managed zone, a zone **signed in its file**
+`record`), a slave, a panel-managed zone (a file under a panel's tree, or any
+zone on a server that runs cPanel/DirectAdmin/Plesk/ISPConfig/Virtualmin — a
+zone merely *copied* from a panel box, header comments and all, is fine), a
+zone **signed in its file**
 (RRSIG/DNSKEY present — edit those via `named`'s inline-signing, whose *unsigned*
 source goddns happily edits and lets named re-sign), or one you didn't enable.
 

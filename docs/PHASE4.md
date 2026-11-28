@@ -216,6 +216,16 @@ goddns now **writes static zone files** — the thing to be careful about.
   war starts. A `dns.RR` Op can't smuggle `$INCLUDE`/`$GENERATE` (directives, not
   rdata), but an `AddRR` of `NS`/`DNAME`/`CNAME` can still break the zone
   semantically — caught by the §3-step-10 verify, not checkzone.
+  **Revised 2026-11:** the check looks at the **server**, not the file's text.
+  The old marker test refused any file mentioning a panel name anywhere — a
+  zone copied over from a cPanel/Plesk box (it keeps their header comments)
+  or just a `; --- cPanel Servers ---` comment, as in myip.gr, which nothing
+  manages here. Now goddns refuses (still fail closed) when a panel is
+  INSTALLED on this server (/usr/local/cpanel, /usr/local/directadmin,
+  /usr/local/psa or /opt/psa, /usr/local/ispconfig, /etc/webmin/virtual-server),
+  since then any zone in the shared zone directory may be the panel's; plus
+  the existing panel-tree path check. Plain Webmin (BIND module) is not a
+  panel: it edits the file in place, like nano.
 
 ## 8. Decisions
 

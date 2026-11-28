@@ -7,8 +7,8 @@
 //
 // It refuses anything outside its remit: a zone not in named.conf, a dynamic
 // zone (that's RFC2136 / recordmut), a slave, a zone not on the operator's
-// editable allowlist, a symlinked file, a file that looks panel-managed, or one
-// signed IN the file (DNSSEC) — goddns edits only unsigned sources, leaving
+// editable allowlist, a symlinked file, a file under a panel's tree, any zone
+// on a server that runs a control panel, or one signed IN the file (DNSSEC) — goddns edits only unsigned sources, leaving
 // named's inline-signing to re-sign on reload.
 package filezone
 
@@ -46,7 +46,8 @@ type Editor struct {
 	CheckZone   func(zone string, content []byte) error // default: zonefile.CheckZone (named-checkzone)
 	Reload      func(zone string) error                 // default: rndc reload <zone>
 	Verify      func(zone string, wantSerial uint32) error
-	beforeWrite func() // test hook: runs after checkzone, before the nano-guard re-read
+	HostPanel   func() string // default: HostPanel() (a control panel installed on THIS server)
+	beforeWrite func()        // test hook: runs after checkzone, before the nano-guard re-read
 }
 
 // Result describes a (previewed or applied) edit.
@@ -187,6 +188,9 @@ func EnableBlocker(z *named.Zone) string {
 	if p := panelPath(z.Path); p != "" {
 		return "its file is under a panel tree (" + p + ")"
 	}
+	if p := HostPanel(); p != "" {
+		return "this server runs " + p + " (its zones are the panel's)"
+	}
 	fi, err := os.Lstat(z.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -215,7 +219,7 @@ func PreflightEnable(namedConf, zone string) (string, error) {
 func (e *Editor) Preflight(zone string) (string, error) {
 	// Reuse resolve by pretending the zone is already enabled (resolve's only
 	// allowlist use is the membership gate, which doesn't apply pre-enable).
-	e = &Editor{NamedConf: e.NamedConf, Inv: e.Inv, Editable: []string{zone}}
+	e = &Editor{NamedConf: e.NamedConf, Inv: e.Inv, HostPanel: e.HostPanel, Editable: []string{zone}}
 	z, err := e.resolve(zone)
 	if err != nil {
 		return "", err
@@ -224,7 +228,7 @@ func (e *Editor) Preflight(zone string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := screen(z.Path, orig, zone); err != nil {
+	if err := e.screen(z.Path, orig, zone); err != nil {
 		return "", err
 	}
 	if _, err := zonefile.Parse(orig, zone); err != nil {
@@ -243,7 +247,7 @@ func (e *Editor) Preview(zone string, ops []ddns.Op) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := screen(z.Path, orig, zone); err != nil {
+	if err := e.screen(z.Path, orig, zone); err != nil {
 		return nil, err
 	}
 	newBytes, err := e.compute(zone, orig, ops)
@@ -271,7 +275,7 @@ func (e *Editor) Apply(zone string, ops []ddns.Op) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := screen(z.Path, orig, zone); err != nil {
+	if err := e.screen(z.Path, orig, zone); err != nil {
 		return nil, err
 	}
 
@@ -312,7 +316,7 @@ func (e *Editor) ReplaceRaw(zone string, newBytes, base []byte) (*Result, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := screen(z.Path, cur, zone); err != nil {
+	if err := e.screen(z.Path, cur, zone); err != nil {
 		return nil, err
 	}
 	if base != nil && !bytes.Equal(cur, base) {
@@ -337,7 +341,7 @@ func (e *Editor) PreviewRaw(zone string, newBytes []byte) (*Result, []byte, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := screen(z.Path, cur, zone); err != nil {
+	if err := e.screen(z.Path, cur, zone); err != nil {
 		return nil, nil, err
 	}
 	newBytes, err = normalizeRawSerial(zone, cur, newBytes)
@@ -598,15 +602,48 @@ func writePreserving(path string, content []byte) error {
 	return nil
 }
 
-var panelNames = []string{"cpanel", "directadmin", "virtualmin", "plesk", "ispconfig"}
+// hostPanels are control panels that keep zones in the SHARED zone directory
+// (/var/named) and own them there, keyed by a path that exists only where the
+// panel is installed. Panels with their own zone trees are caught by panelPath.
+var hostPanels = []struct{ marker, name string }{
+	{"/usr/local/cpanel", "cPanel"},
+	{"/usr/local/directadmin", "DirectAdmin"},
+	{"/usr/local/psa", "Plesk"},
+	{"/opt/psa", "Plesk"},
+	{"/usr/local/ispconfig", "ISPConfig"},
+	{"/etc/webmin/virtual-server", "Virtualmin"},
+}
 
-// screen rejects content goddns must not edit: a panel-managed file (panelMarker)
-// or a zone it can't certify is an unsigned source (unsignedConcern). A zone
-// using named's inline-signing / dnssec-policy has an UNSIGNED source — no DNSSEC
-// records, fully parseable — so it passes here and named re-signs it on reload.
-func screen(path string, content []byte, zone string) error {
-	if m := panelMarker(content); m != "" {
-		return fmt.Errorf("%s looks panel-managed (%s) — goddns won't edit a panel's zone", path, m)
+// HostPanel returns the control panel installed on this server ("" = none).
+// Where one runs, a zone in the shared zone directory may be the panel's, so
+// goddns refuses to file-edit (fail closed). Plain Webmin (BIND module) is not
+// a panel here: it edits the file in place, like nano.
+func HostPanel() string {
+	for _, p := range hostPanels {
+		if _, err := os.Stat(p.marker); err == nil {
+			return p.name
+		}
+	}
+	return ""
+}
+
+func (e *Editor) hostPanel() string {
+	if e.HostPanel != nil {
+		return e.HostPanel()
+	}
+	return HostPanel()
+}
+
+// screen rejects what goddns must not edit: any static zone on a server that
+// runs a control panel (its zones live in the same directory and the panel
+// owns them), or a zone it can't certify is an unsigned source
+// (unsignedConcern). It does NOT look for panel names in the file: a zone
+// copied over from a cPanel/Plesk box keeps that panel's header comments, but
+// nothing manages it here. A zone using named's inline-signing / dnssec-policy
+// has an UNSIGNED source, so it passes and named re-signs it on reload.
+func (e *Editor) screen(path string, content []byte, zone string) error {
+	if p := e.hostPanel(); p != "" {
+		return fmt.Errorf("this server runs %s — a zone in its zone directory may be the panel's, so goddns won't edit %s in place", p, path)
 	}
 	if reason := unsignedConcern(content, zone); reason != "" {
 		return fmt.Errorf("%s %s — goddns edits only unsigned sources it can fully read; "+
@@ -632,21 +669,6 @@ func unsignedConcern(content []byte, zone string) string {
 	}
 	if err := zp.Err(); err != nil {
 		return fmt.Sprintf("can't be fully parsed (%v) — possibly $INCLUDE'd key material", err)
-	}
-	return ""
-}
-
-// panelMarker returns a recognizable control-panel signature found anywhere in
-// the zone file (best-effort), or "" — goddns refuses to edit a panel's zone.
-// The operator's allowlist is the PRIMARY guard; this is the secondary,
-// fail-on-detection one (panel zones often carry no marker, so a clean result
-// is not proof a zone is unmanaged).
-func panelMarker(content []byte) string {
-	low := strings.ToLower(string(content))
-	for _, m := range panelNames {
-		if strings.Contains(low, m) {
-			return m
-		}
 	}
 	return ""
 }
