@@ -185,7 +185,7 @@ func (m *Manager) SetEditable(zone string, on, apply bool) (*EditablePlan, error
 	}
 	p := &EditablePlan{Zone: z, List: m.EditableFile}
 	if on {
-		fed := &filezone.Editor{NamedConf: m.NamedConf, Inv: m.Inv}
+		fed := &filezone.Editor{NamedConf: m.NamedConf, Inv: m.Inv, HostPanel: m.HostPanel}
 		path, err := fed.Preflight(z)
 		if err != nil {
 			return nil, refused("cannot enable %s for editing: %v", z, err)

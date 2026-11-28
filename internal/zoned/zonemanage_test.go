@@ -75,7 +75,7 @@ func TestZonedEditable(t *testing.T) {
 	srv := &Server{
 		Cfg: func() (*config.Config, error) { return &config.Config{}, nil },
 		zoneMgr: func(*config.Config) *zonemgr.Manager {
-			return &zonemgr.Manager{LockDir: filepath.Join(dir, "l"), EditableFile: list,
+			return &zonemgr.Manager{LockDir: filepath.Join(dir, "l"), EditableFile: list, HostPanel: func() string { return "" },
 				Inv: func() (*named.Inventory, error) { return inv, nil }}
 		},
 	}

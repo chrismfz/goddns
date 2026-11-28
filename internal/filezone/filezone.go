@@ -8,8 +8,9 @@
 // It refuses anything outside its remit: a zone not in named.conf, a dynamic
 // zone (that's RFC2136 / recordmut), a slave, a zone not on the operator's
 // editable allowlist, a symlinked file, a file under a panel's tree, any zone
-// on a server that runs a control panel, or one signed IN the file (DNSSEC) — goddns edits only unsigned sources, leaving
-// named's inline-signing to re-sign on reload.
+// on a server that runs a control panel, or one signed IN the file (DNSSEC) —
+// goddns edits only unsigned sources, leaving named's inline-signing to
+// re-sign on reload.
 package filezone
 
 import (

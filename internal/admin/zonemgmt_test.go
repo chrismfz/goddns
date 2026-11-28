@@ -83,7 +83,7 @@ func TestZoneEditableUI(t *testing.T) {
 	inv := &named.Inventory{Zones: []named.Zone{{Name: "static.example", Type: "master", Path: zf}}}
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
 	h.svc.ZoneMgr = func(cfg *config.Config) *zonemgr.Manager {
-		return &zonemgr.Manager{LockDir: filepath.Join(dir, "l"), EditableFile: cfg.EditableZonesFile,
+		return &zonemgr.Manager{LockDir: filepath.Join(dir, "l"), EditableFile: cfg.EditableZonesFile, HostPanel: func() string { return "" },
 			Inv: func() (*named.Inventory, error) { return inv, nil }}
 	}
 	admin := login(t, h)

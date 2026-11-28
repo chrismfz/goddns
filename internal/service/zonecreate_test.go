@@ -111,6 +111,7 @@ func TestZoneSetEditable(t *testing.T) {
 	s.ZoneMgr = func(c *config.Config) *zonemgr.Manager {
 		m := base(c)
 		m.EditableFile, m.ConfigEditable = c.EditableZonesFile, c.EditableZones
+		m.HostPanel = func() string { return "" } // hermetic
 		return m
 	}
 	*lines = nil
