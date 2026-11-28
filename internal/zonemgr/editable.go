@@ -112,16 +112,15 @@ func readEditableLines(path string) ([]string, error) {
 }
 
 // editLines adds (on) or removes zone z in the raw lines, keeping every
-// other line (comments, blank lines, the operator's order) as it was, and
-// dropping the lines of zones in stale. A new file gets the header.
-func editLines(lines []string, z string, on bool, stale []string) []string {
+// other line (comments, blank lines, the operator's order) as it was. A new
+// file gets the header.
+func editLines(lines []string, z string, on bool) []string {
 	if len(lines) == 0 {
 		lines = strings.Split(strings.TrimSuffix(editableHeader, "\n"), "\n")
 	}
 	out := make([]string, 0, len(lines)+1)
 	for _, l := range lines {
-		lz := lineZone(l)
-		if lz != "" && (slices.Contains(stale, lz) || (!on && lz == z)) {
+		if lz := lineZone(l); !on && lz == z {
 			continue
 		}
 		out = append(out, l)
@@ -156,7 +155,7 @@ type EditablePlan struct {
 	File    string   // the zone's file (enable)
 	List    string   // the editable-zones file that is changed
 	Changed bool     // false: it already was in that state (no write)
-	Pruned  []string // stale entries dropped on this write (no longer in named.conf)
+	Stale   []string // other listed zones named.conf doesn't serve now (reported, never removed)
 }
 
 // SetEditable enables (on) or disables in-place editing of a static master
@@ -213,23 +212,25 @@ func (m *Manager) SetEditable(zone string, on, apply bool) (*EditablePlan, error
 		return nil, refused("%s is not enabled for editing", z)
 	}
 	p.Changed = on != has
-	if !apply || !p.Changed {
-		return p, nil
-	}
-	// Drop entries for zones named.conf no longer serves, so a zone of the
-	// same name configured later isn't editable without a fresh enable (and
-	// its preflight). Only with a readable inventory: never prune on a guess.
+	// Report (never remove) other entries named.conf doesn't serve right now:
+	// the zone may only be commented out for maintenance, or in a construct
+	// the parser misses. A stale entry is harmless on its own — every edit
+	// re-runs the resolve/screen checks on the zone as it is then — but the
+	// operator should see it and `zone disable` it if it's gone for good.
 	if inv, err := m.inventory(); err == nil {
 		for _, x := range cur {
 			if x != z && inv.ZoneByName(x) == nil {
-				p.Pruned = append(p.Pruned, x)
+				p.Stale = append(p.Stale, x)
 			}
 		}
+	}
+	if !apply || !p.Changed {
+		return p, nil
 	}
 	if _, err := os.Stat(filepath.Dir(m.EditableFile)); err != nil {
 		return nil, fmt.Errorf("editable_zones_file directory: %w", err)
 	}
-	out := strings.Join(editLines(lines, z, on, p.Pruned), "\n") + "\n"
+	out := strings.Join(editLines(lines, z, on), "\n") + "\n"
 	if err := atomicWrite(m.EditableFile, out); err != nil {
 		return nil, fmt.Errorf("write %s: %w", m.EditableFile, err)
 	}

@@ -139,27 +139,34 @@ func TestReadEditableFile(t *testing.T) {
 	}
 }
 
-func TestEditableKeepsCommentsAndPrunes(t *testing.T) {
+func TestEditableKeepsCommentsAndReportsStale(t *testing.T) {
 	m, _ := editRig(t)
 	os.WriteFile(m.EditableFile, []byte("# mine\nstatic.example   # company zone, ask first\n\ngone.example\n"), 0o640)
-	// Enabling another zone keeps the operator's lines and drops the stale
-	// entry (gone.example isn't in named.conf any more).
 	inv, _ := m.Inv()
 	inv.Zones = append(inv.Zones, inv.Zones[0])
 	inv.Zones[len(inv.Zones)-1].Name = "other.example"
+	// The preview already reports the stale entry (gone.example isn't in
+	// named.conf now); the apply keeps it — and every operator line.
+	if p, err := m.SetEditable("other.example", true, false); err != nil || !slices.Equal(p.Stale, []string{"gone.example"}) {
+		t.Fatalf("preview: %+v %v", p, err)
+	}
 	p, err := m.SetEditable("other.example", true, true)
-	if err != nil || !slices.Equal(p.Pruned, []string{"gone.example"}) {
+	if err != nil || !slices.Equal(p.Stale, []string{"gone.example"}) {
 		t.Fatalf("enable: %+v %v", p, err)
 	}
 	b, _ := os.ReadFile(m.EditableFile)
-	if got := string(b); got != "# mine\nstatic.example   # company zone, ask first\n\nother.example\n" {
+	if got := string(b); got != "# mine\nstatic.example   # company zone, ask first\n\ngone.example\nother.example\n" {
 		t.Fatalf("file:\n%s", got)
+	}
+	// A stale entry can be disabled (disable needs no preflight).
+	if _, err := m.SetEditable("gone.example", false, true); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := m.SetEditable("other.example", false, true); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(m.EditableFile); !strings.Contains(string(b), "# company zone, ask first") || strings.Contains(string(b), "other.example") {
-		t.Fatalf("after disable:\n%s", b)
+	if b, _ := os.ReadFile(m.EditableFile); string(b) != "# mine\nstatic.example   # company zone, ask first\n\n" {
+		t.Fatalf("after disable:\n%q", b)
 	}
 }
 

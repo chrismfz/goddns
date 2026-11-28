@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -187,10 +188,15 @@ func EnableBlocker(z *named.Zone) string {
 		return "its file is under a panel tree (" + p + ")"
 	}
 	fi, err := os.Lstat(z.Path)
-	if err != nil {
-		return "zone file: " + err.Error()
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "its zone file " + z.Path + " doesn't exist"
+	case err != nil:
+		// Most often EACCES: a hardened daemon can't look into the zone
+		// directory at all (that's what goddns-zoned is for). Unknown is not
+		// a refusal here — the root-side preflight decides.
+		return ""
+	case fi.Mode()&os.ModeSymlink != 0:
 		return "its zone file is a symlink"
 	}
 	return ""

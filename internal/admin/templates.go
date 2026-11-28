@@ -375,6 +375,7 @@ read-only view, add it to the named group:<br>
 <div class="muted" style="margin-top:.3rem">file: <code>{{.File}}</code></div>
 <div style="margin-top:.5rem">Enabling adds it to <code>{{.List}}</code> (through the root helper). From then on record add/del and restore here edit the zone file in place: only the changed lines are rewritten, it is checkzoned, backed up and reloaded, and a concurrent hand edit is refused, not clobbered. Your own <code>nano</code> edits keep working.</div>
 {{else}}<div>Disabling removes <b>{{.Zone}}</b> from <code>{{.List}}</code>. The zone itself is not touched; goddns just stops editing it (read-only view and history stay).</div>{{end}}
+{{if .Stale}}<div class="warn" style="margin-top:.5rem">Also in <code>{{.List}}</code> but not served by named.conf right now: {{range $i, $z := .Stale}}{{if $i}}, {{end}}<code>{{$z}}</code>{{end}}. They stay listed (maybe just commented out); if one is gone for good, <code>goddns zone disable &lt;zone&gt;</code>.</div>{{end}}
 <form method="post" action="/zone/editable" style="margin-top:.8rem"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Zone}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="confirm" value="1">
 <button {{if eq .Action "disable"}}class="danger" {{end}}type="submit">{{.Action}} {{.Zone}}</button> <a href="/zone?name={{.Zone}}" style="margin-left:.6rem">cancel</a></form>
 </div></main></body></html>{{end}}{{end}}

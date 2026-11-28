@@ -125,22 +125,26 @@ outage, so these gates are not optional, for humans or agents.
 
 ### Before every deploy to sdns (`rpm -U` / `yum update`, a migration)
 
-The user asks for it in this conversation (§0). Then:
+The user asks for it in this conversation (§0). Then, from the checkout (`cd /root/goddns`):
 
 ```bash
-TS=$(date +%Y%m%d-%H%M%S)
+TS=$(date +%Y%m%d-%H%M%S); mkdir -p /root/deploy-snap; echo "$TS" > /root/deploy-snap/LAST
 cp -a /etc/goddns/goddns.conf /etc/goddns/goddns.conf.bak-$TS
 sqlite3 /var/lib/goddns/goddns.db ".backup /var/lib/goddns/goddns.db.bak-$TS"
-scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export
+scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export; must exit 0
 rpm -q goddns                                             # note the rollback version
 ```
+
+`TS` is saved to `/root/deploy-snap/LAST` because the after-deploy steps
+usually run in another shell (an agent's shell state does not persist).
 
 ### After every deploy
 
 ```bash
+TS=$(cat /root/deploy-snap/LAST); [ -n "$TS" ] || echo "no LAST — run the before-deploy steps first"
 systemctl is-active goddns goddns-zoned
 journalctl -u goddns -n 50 --no-pager      # no WARNING/fatal you didn't expect
-scripts/zone-snapshot.sh /root/deploy-snap/$TS-after
+scripts/zone-snapshot.sh /root/deploy-snap/$TS-after       # must exit 0
 diff -r /root/deploy-snap/$TS-before /root/deploy-snap/$TS-after
 ```
 

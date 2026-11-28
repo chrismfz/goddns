@@ -196,9 +196,10 @@ func asInvalid(err error) error {
 // does (apply) or would do.
 type EditableChange struct {
 	Zone    string
-	File    string // the zone's file (enable)
-	List    string // the editable-zones file
-	Changed bool   // false: it already was in that state
+	File    string   // the zone's file (enable)
+	List    string   // the editable-zones file
+	Changed bool     // false: it already was in that state
+	Stale   []string // other listed zones named.conf doesn't serve now (shown, not removed)
 }
 
 // ZoneSetEditable enables (on) or disables in-place editing of a static
@@ -229,13 +230,13 @@ func (s *Service) ZoneSetEditable(a Actor, zone string, on, apply bool) (*Editab
 			}
 			return nil, err
 		}
-		out = &EditableChange{Zone: zone, File: resp.File, List: resp.List, Changed: resp.Changed}
+		out = &EditableChange{Zone: zone, File: resp.File, List: resp.List, Changed: resp.Changed, Stale: resp.Stale}
 	} else {
 		p, err := s.zoneManager(cfg).SetEditable(zone, on, apply)
 		if err != nil {
 			return nil, asInvalid(err)
 		}
-		out = &EditableChange{Zone: p.Zone, File: p.File, List: p.List, Changed: p.Changed}
+		out = &EditableChange{Zone: p.Zone, File: p.File, List: p.List, Changed: p.Changed, Stale: p.Stale}
 	}
 	if apply && out.Changed {
 		s.Audit(a, "%s zone=%s", action, zone)

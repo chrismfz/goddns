@@ -429,7 +429,7 @@ func (h *Handler) handleZoneEditable(w http.ResponseWriter, r *http.Request, a s
 		h.renderOpErr(w, err)
 		return
 	}
-	if (!apply && p.Changed) || !p.Changed {
+	if !apply || !p.Changed {
 		// Preview, or nothing to do: the root helper already has it in that
 		// state — say so instead of a silent redirect (if this page claimed
 		// otherwise, the daemon couldn't read the list).
@@ -437,6 +437,7 @@ func (h *Handler) handleZoneEditable(w http.ResponseWriter, r *http.Request, a s
 			"Version": h.version, "User": user, "Active": "zones", "CSRF": h.csrfFor(user),
 			"Zone": p.Zone, "Action": action, "File": p.File, "List": p.List,
 			"Already": !p.Changed, "ListErr": zonemgr.EditableFileProblem(h.cfg().EditableZonesFile),
+			"Stale": p.Stale,
 		})
 		return
 	}

@@ -55,8 +55,9 @@ type Response struct {
 	Refused bool   `json:"refused,omitempty"` // the error is a refusal of the request, not a failure
 
 	// zone-enable / zone-disable
-	List    string `json:"list,omitempty"`    // the editable-zones file
-	Changed bool   `json:"changed,omitempty"` // false: already in that state
+	List    string   `json:"list,omitempty"`    // the editable-zones file
+	Changed bool     `json:"changed,omitempty"` // false: already in that state
+	Stale   []string `json:"stale,omitempty"`   // other listed zones named.conf doesn't serve now
 }
 
 // Server is the helper. Cfg loads the CURRENT config each request (so
@@ -238,7 +239,7 @@ func (s *Server) processEditable(req Request) Response {
 	if req.Apply && p.Changed {
 		log.Printf("zoned-audit: %s zone=%s list=%s file=%s", req.Action, p.Zone, p.List, p.File)
 	}
-	return Response{OK: true, File: p.File, List: p.List, Changed: p.Changed}
+	return Response{OK: true, File: p.File, List: p.List, Changed: p.Changed, Stale: p.Stale}
 }
 
 func writeResp(conn net.Conn, r Response) {

@@ -137,6 +137,10 @@ func cmdZoneEditable(sub string, args []string) {
 	} else {
 		fmt.Printf("Disabling removes %s from %s: it becomes read-only in goddns.\n", p.Zone, p.List)
 	}
+	if len(p.Stale) > 0 {
+		fmt.Printf("note: also listed but not served by named.conf now: %s (kept; `goddns zone disable <zone>` if gone for good)\n",
+			strings.Join(p.Stale, ", "))
+	}
 	if !*yes && !confirmPrompt(sub+" "+p.Zone+"?") {
 		fmt.Println("aborted")
 		return

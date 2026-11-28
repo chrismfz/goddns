@@ -401,9 +401,28 @@ func TestEnableBlocker(t *testing.T) {
 		{&named.Zone{Name: "a", Type: "master", Path: "/var/cpanel/zones/a.db"}, "panel"},
 		{&named.Zone{Name: "a", Type: "master", Path: ln}, "symlink"},
 		{&named.Zone{Name: "a", Type: "master"}, "no resolvable file"},
+		{&named.Zone{Name: "a", Type: "master", Path: filepath.Join(dir, "absent.hosts")}, "doesn't exist"},
 	} {
 		if got := EnableBlocker(c.z); (c.want == "" && got != "") || !strings.Contains(got, c.want) {
 			t.Errorf("%+v: got %q, want %q", c.z, got, c.want)
 		}
+	}
+}
+
+// A daemon that can't look into the zone directory (EACCES) must still be
+// offered enable: the root helper's preflight decides.
+func TestEnableBlockerPermissionIsUnknown(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "named")
+	os.Mkdir(sub, 0o700)
+	f := filepath.Join(sub, "z.hosts")
+	os.WriteFile(f, []byte("x"), 0o640)
+	os.Chmod(sub, 0o000)
+	defer os.Chmod(sub, 0o700)
+	if got := EnableBlocker(&named.Zone{Name: "a", Type: "master", Path: f}); got != "" {
+		t.Fatalf("EACCES must not block: %q", got)
 	}
 }
