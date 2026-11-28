@@ -174,8 +174,18 @@ func healDBOwnership(dbPath string) {
 // like goddns.db, so the unprivileged daemon can open them. After a CLI run
 // call healAccountsOwnership too (SQLite may create -wal/-shm on close).
 func openAccounts(cfg *config.Config) *goauth.Manager {
+	m, err := tryOpenAccounts(cfg)
+	if err != nil {
+		fatal("%v", err)
+	}
+	return m
+}
+
+// tryOpenAccounts is openAccounts returning the error instead of exiting
+// (serve keeps DDNS running when only the auth store is broken).
+func tryOpenAccounts(cfg *config.Config) (*goauth.Manager, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o750); err != nil {
-		fatal("create db dir: %v", err)
+		return nil, fmt.Errorf("create db dir: %w", err)
 	}
 	p := accounts.PathsFor(cfg.DBPath)
 	o := accounts.Options{Paths: p, SessionTTL: time.Duration(cfg.Admin.SessionTTL) * time.Hour, Issuer: "goddns"}
@@ -190,10 +200,10 @@ func openAccounts(cfg *config.Config) *goauth.Manager {
 	}
 	m, err := accounts.Open(o)
 	if err != nil {
-		fatal("open accounts (goauth): %v", err)
+		return nil, fmt.Errorf("open accounts (goauth): %w", err)
 	}
 	healAccountsOwnership(cfg)
-	return m
+	return m, nil
 }
 
 func healAccountsOwnership(cfg *config.Config) {

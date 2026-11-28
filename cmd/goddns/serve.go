@@ -151,10 +151,19 @@ func cmdServe(args []string) {
 	// Logins, sessions and second factors live in goauth (auth.db,
 	// sessions.db, mfa.key next to goddns.db). Opened even without the admin
 	// UI: every API token belongs to a login.
-	am := openAccounts(cfg)
-	defer am.Close()
-	acct := accounts.Store{U: am.Users}
-	migrateLegacyUsers(cfg, st, acct)
+	// If the auth store can't open (a corrupt auth.db or mfa.key), DDNS,
+	// the proxy and zone serving don't depend on it: they keep running, and
+	// only the admin UI and API tokens are off until it's fixed.
+	am, err := tryOpenAccounts(cfg)
+	var acct service.Accounts
+	if err != nil {
+		log.Printf("ERROR: %v — the admin UI and API tokens are DISABLED until this is fixed; DDNS keeps running", err)
+	} else {
+		defer am.Close()
+		a := accounts.Store{U: am.Users}
+		acct = a
+		migrateLegacyUsers(cfg, st, a)
+	}
 	if len(cfg.Admin.Users) > 0 {
 		log.Printf("WARNING: goddns.conf [admin] users is no longer used (logins live in goauth's auth.db) — " +
 			"remove the line; `goddns user list` shows the logins")
@@ -178,7 +187,10 @@ func cmdServe(args []string) {
 			fatal("proxy: %v", err)
 		}
 		var adminH http.Handler
-		if cfg.Admin.Enabled {
+		if cfg.Admin.Enabled && am == nil {
+			log.Printf("ERROR: admin UI not started: the account store (goauth) didn't open")
+		}
+		if cfg.Admin.Enabled && am != nil {
 			secret, err := admin.LoadSecret(filepath.Join(filepath.Dir(cfg.DBPath), "admin.secret"))
 			if err != nil {
 				fatal("admin secret: %v", err)

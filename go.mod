@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/caddyserver/certmagic v0.25.3
-	github.com/chrismfz/goauth v0.0.0-00010101000000-000000000000
+	github.com/chrismfz/goauth v0.0.0-20261128201245-23e61eff30e1
 	github.com/libdns/rfc2136 v1.0.1
 	github.com/miekg/dns v1.1.72
 	go.uber.org/zap v1.27.1
@@ -50,5 +50,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/chrismfz/goauth => /root/scratch-goauth
