@@ -100,7 +100,35 @@ func (s *Service) Login(name, pass string) (Principal, bool, error) {
 	if err := auth.Verify(u.PassHash, pass); err != nil {
 		return Principal{}, false, busyOnly(err)
 	}
+	s.upgradeHash(u, pass)
 	return Principal{Name: u.Name, Role: u.Role}, true, nil
+}
+
+// upgradeHash re-hashes a database user's bcrypt password (imported from
+// goddns.conf by `user import-config`) as argon2id after a successful login,
+// while the plaintext is at hand. goauth — the auth layer this is moving to —
+// accepts only argon2id, so this lets those logins migrate without a password
+// reset. Best effort: a failure keeps the (still valid) bcrypt hash. Changing
+// the hash ends the user's OTHER sessions (their fingerprint was the hash);
+// the session being created now is made after this, with the new hash.
+func (s *Service) upgradeHash(u store.User, pass string) {
+	if !strings.HasPrefix(u.PassHash, "$2") {
+		return
+	}
+	hash, err := auth.Hash(pass)
+	if err != nil {
+		return
+	}
+	userMu.Lock()
+	defer userMu.Unlock()
+	// Only if it is still the hash we verified (no concurrent change).
+	if cur, err := s.store.UserGet(u.Name); err != nil || cur.PassHash != u.PassHash {
+		return
+	}
+	if err := s.store.UserSetPassword(u.Name, hash); err != nil {
+		return
+	}
+	s.Audit(Actor{User: u.Name, Peer: "login"}, "password-rehash name=%s bcrypt->argon2id", u.Name)
 }
 
 func busyOnly(err error) error {

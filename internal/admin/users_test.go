@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/service"
@@ -274,5 +276,25 @@ func TestAccountAPITokens(t *testing.T) {
 	}
 	if rr := do(h, "POST", "/account/apitoken", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "revoke", "id": fmt.Sprint(toks[0].ID)}, fay); rr.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", rr.Code)
+	}
+}
+
+// A bcrypt login imported from goddns.conf is re-hashed to argon2id at login,
+// and the session that login creates is bound to the NEW hash (it works).
+func TestLoginRehashKeepsNewSession(t *testing.T) {
+	c := mkConfig(t, "")
+	h, _ := newHandler(t, c)
+	hash, _ := bcrypt.GenerateFromPassword([]byte("bobpass123"), bcrypt.MinCost)
+	c.Admin.Users = []string{"bob:" + string(hash)}
+	if _, err := h.svc.ImportConfigUsers(service.Actor{User: "t", Role: service.RoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	c.Admin.Users = nil
+	bob := loginAs(t, h, "bob", "bobpass123")
+	if rr := do(h, "GET", "/account", "127.0.0.1:1", nil, bob); rr.Code != http.StatusOK {
+		t.Fatalf("session after rehash: %d", rr.Code)
+	}
+	if u, _, _ := h.svc.Lookup("bob"); u.Name != "bob" {
+		t.Fatal("bob gone")
 	}
 }
