@@ -52,10 +52,6 @@ func TestGrantValidation(t *testing.T) {
 	if err := s.Grant(who, "ghost", "other.net"); !IsInvalid(err) {
 		t.Fatalf("grant to a missing user: %v", err)
 	}
-	s.cfg().Admin.Users = []string{confAdmin(t, "root", "rootpass1")}
-	if err := s.Grant(who, "root", "other.net"); !IsInvalid(err) {
-		t.Fatalf("grant to a goddns.conf admin: %v", err)
-	}
 	if err := s.Revoke(who, "alice", "other.net"); !IsInvalid(err) {
 		t.Fatalf("revoking a grant that isn't there: %v", err)
 	}

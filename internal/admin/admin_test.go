@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -8,12 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/chrismfz/goddns/internal/accounts"
+	"github.com/chrismfz/goddns/internal/accounts/acctest"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
@@ -21,48 +25,24 @@ import (
 	"github.com/chrismfz/goddns/internal/zoned"
 )
 
-func TestSessionRoundTrip(t *testing.T) {
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	const fp = "$2a$10$hashfingerprint"
-	look := func(u string) (string, bool) {
-		if u == "chris" {
-			return fp, true
-		}
-		return "", false
-	}
-	tok := newSession(secret, fp, "chris", time.Hour)
-	if u, ok := parseSession(secret, tok, look); !ok || u != "chris" {
-		t.Fatalf("valid session: %q %v", u, ok)
-	}
-	if _, ok := parseSession([]byte("different-key-different-key-1234"), tok, look); ok {
-		t.Fatal("session verified under wrong key")
-	}
-	if _, ok := parseSession(secret, tok+"x", look); ok {
-		t.Fatal("tampered session accepted")
-	}
-	// password change -> different fingerprint -> session invalid
-	look2 := func(u string) (string, bool) { return "$2a$10$DIFFERENThash", u == "chris" }
-	if _, ok := parseSession(secret, tok, look2); ok {
-		t.Fatal("session survived a credential change")
-	}
-	// user removed -> lookup fails -> invalid
-	if _, ok := parseSession(secret, tok, func(string) (string, bool) { return "", false }); ok {
-		t.Fatal("session survived user removal")
-	}
-	exp := newSession(secret, fp, "chris", -time.Hour)
-	if _, ok := parseSession(secret, exp, look); ok {
-		t.Fatal("expired session accepted")
-	}
+// loginStatus posts goauth's JSON login and returns the status.
+func loginStatus(h *Handler, remote, user, pass string) int {
+	b, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+	req := httptest.NewRequest("POST", "/auth/login", bytes.NewReader(b))
+	req.RemoteAddr = remote
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr.Code
 }
 
+// goauth rate-limits the login per source IP (and per username); a fresh IP
+// trying another name is unaffected.
 func TestLoginThrottle(t *testing.T) {
 	h, _ := newHandler(t, mkConfig(t, ""))
-	// hammer wrong passwords from one IP until it locks
 	locked := false
-	for i := 0; i < throttleThreshold+2; i++ {
-		rr := do(h, "POST", "/login", "203.0.113.9:1",
-			map[string]string{"user": "admin", "pass": "wrong"}, nil)
-		if rr.Code == http.StatusTooManyRequests {
+	for i := 0; i < 40; i++ {
+		if loginStatus(h, "203.0.113.9:1", "admin", "wrong-"+strconv.Itoa(i)) == http.StatusTooManyRequests {
 			locked = true
 			break
 		}
@@ -70,11 +50,8 @@ func TestLoginThrottle(t *testing.T) {
 	if !locked {
 		t.Fatal("login never throttled after repeated failures")
 	}
-	// a different IP is unaffected (gets normal 401, not 429)
-	rr := do(h, "POST", "/login", "198.51.100.7:1",
-		map[string]string{"user": "admin", "pass": "wrong"}, nil)
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("fresh IP should not be pre-throttled: %d", rr.Code)
+	if c := loginStatus(h, "198.51.100.7:1", "nobody", "wrong"); c != http.StatusUnauthorized {
+		t.Fatalf("fresh IP should not be pre-throttled: %d", c)
 	}
 }
 
@@ -94,7 +71,6 @@ func TestAdminAllowIgnoresXFF(t *testing.T) {
 
 func mkConfig(t *testing.T, extra string) *config.Config {
 	t.Helper()
-	hash, _ := bcrypt.GenerateFromPassword([]byte("s3cretpass"), bcrypt.MinCost)
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "goddns.conf")
 	body := `
@@ -104,7 +80,6 @@ proxy_enabled = true
 [admin]
 enabled = true
 host = "admin.myip.gr"
-users = ["admin:` + string(hash) + `"]
 ` + extra
 	if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -126,7 +101,36 @@ func newHandler(t *testing.T, c *config.Config) (*Handler, *store.Store) {
 	}
 	t.Cleanup(func() { st.Close() })
 	secret := []byte("0123456789abcdef0123456789abcdef")
-	return New(func() *config.Config { return c }, st, secret, "test"), st
+	h := New(func() *config.Config { return c }, st, acctest.Manager(t), secret, "test")
+	// The bootstrap admin every test signs in as (goauth, argon2id).
+	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	return h, st
+}
+
+// sessionCookie is goauth's session cookie name.
+const sessionCookie = "__Host-sid"
+
+// signIn posts goauth's JSON login and returns the session cookie.
+func signIn(t *testing.T, h *Handler, user, pass string) *http.Cookie {
+	t.Helper()
+	b, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+	req := httptest.NewRequest("POST", "/auth/login", bytes.NewReader(b))
+	req.RemoteAddr = "127.0.0.1:1"
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("login %s: %d %s", user, rr.Code, rr.Body.String())
+	}
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == sessionCookie {
+			return c
+		}
+	}
+	t.Fatal("no session cookie set")
+	return nil
 }
 
 func do(h *Handler, method, target, remote string, form map[string]string, cookie *http.Cookie) *httptest.ResponseRecorder {
@@ -155,17 +159,7 @@ func do(h *Handler, method, target, remote string, form map[string]string, cooki
 
 func login(t *testing.T, h *Handler) *http.Cookie {
 	t.Helper()
-	rr := do(h, "POST", "/login", "127.0.0.1:1", map[string]string{"user": "admin", "pass": "s3cretpass"}, nil)
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("login: %d", rr.Code)
-	}
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == cookieName {
-			return c
-		}
-	}
-	t.Fatal("no session cookie set")
-	return nil
+	return signIn(t, h, "admin", "s3cretpass")
 }
 
 func TestTrafficPage(t *testing.T) {
@@ -329,8 +323,8 @@ func TestLoginAndDashboard(t *testing.T) {
 		t.Fatalf("no session should redirect: %d", rr.Code)
 	}
 	// wrong password -> 401
-	if rr := do(h, "POST", "/login", "127.0.0.1:1", map[string]string{"user": "admin", "pass": "nope"}, nil); rr.Code != http.StatusUnauthorized {
-		t.Fatalf("bad login: %d", rr.Code)
+	if c := loginStatus(h, "127.0.0.1:1", "admin", "nope"); c != http.StatusUnauthorized {
+		t.Fatalf("bad login: %d", c)
 	}
 
 	cookie := login(t, h)
@@ -546,5 +540,34 @@ func TestStaticEditNoDirectFallbackWhenSocketDown(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(zonePath); strings.Contains(string(b), "9.9.9.9") {
 		t.Fatal("the zone file was written directly despite zoned_socket being set")
+	}
+}
+
+// Login CSRF: the JSON login refuses a non-JSON body (a plain cross-site
+// form) and a foreign browser Origin; this UI's own Origin is fine.
+func TestLoginRefusesCrossSite(t *testing.T) {
+	h, _ := newHandler(t, mkConfig(t, ""))
+	post := func(ct, origin string) int {
+		req := httptest.NewRequest("POST", "/auth/login", strings.NewReader(`{"username":"admin","password":"s3cretpass"}`))
+		req.RemoteAddr = "127.0.0.1:1"
+		req.Header.Set("Content-Type", ct)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	if c := post("text/plain", ""); c != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain form: %d", c)
+	}
+	if c := post("application/json", "https://evil.example"); c != http.StatusForbidden {
+		t.Fatalf("foreign origin: %d", c)
+	}
+	if c := post("application/json", "http://admin.myip.gr"); c != http.StatusForbidden {
+		t.Fatalf("plain-http origin: %d", c)
+	}
+	if c := post("application/json", "https://admin.myip.gr"); c != http.StatusOK {
+		t.Fatalf("own origin: %d", c)
 	}
 }

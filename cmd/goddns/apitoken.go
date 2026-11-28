@@ -40,6 +40,7 @@ func cmdAPIToken(args []string) {
 	defer healDBOwnership(cfg.DBPath)
 	defer st.Close()
 	svc := service.New(func() *config.Config { return cfg }, st)
+	defer withAccounts(cfg, st, svc)()
 	logf, closeLog := cliAuditLog(cfg)
 	defer closeLog()
 	svc.Logf = logf

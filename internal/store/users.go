@@ -147,3 +147,27 @@ func (s *Store) UserDel(name string) error {
 	}
 	return tx.Commit()
 }
+
+// PurgeUser removes everything goddns keeps for a login — its zone grants,
+// the DDNS records and API tokens it owns, and its row in the old users table
+// if one is left from before goauth — in one transaction, so nothing comes
+// back to life for a later login of the same name. A name with nothing to
+// remove is not an error (the login itself lives in goauth).
+func (s *Store) PurgeUser(name string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM zone_grants WHERE user = ?`,
+		`DELETE FROM records WHERE owner = ?`,
+		`DELETE FROM api_tokens WHERE user = ?`,
+		`DELETE FROM users WHERE name = ?`,
+	} {
+		if _, err := tx.Exec(q, name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

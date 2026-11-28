@@ -9,10 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
 
+	"github.com/chrismfz/goauth"
+
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/store"
@@ -35,7 +39,7 @@ Usage:
   goddns token list [-config ...]
   goddns token rotate -fqdn home.example.com [-config ...]  # new token, old stops
   goddns token del  -fqdn home.example.com [-config ...]
-  goddns passwd -user chris        # bcrypt entry for proxy basic_auth / [admin] users
+  goddns passwd -user chris        # bcrypt entry for a basic_auth gate (proxy vhost / admin)
   goddns user list|add|del|passwd|role|disable|enable|grant|revoke ...  # admin UI logins, roles, zone grants
   goddns apitoken list|add|revoke ...                                  # machine-API (/api/v1) tokens
   goddns rotate-key [name]         # rotate a TSIG key in tsig_keys_file + rndc reconfig
@@ -162,6 +166,65 @@ func healDBOwnership(dbPath string) {
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		_ = os.Chown(dbPath+suffix, int(st.Uid), int(st.Gid))
+	}
+}
+
+// openAccounts opens goauth (logins, sessions, MFA) next to goddns.db. As
+// root (the CLI) the files it creates are handed to the db directory's owner,
+// like goddns.db, so the unprivileged daemon can open them. After a CLI run
+// call healAccountsOwnership too (SQLite may create -wal/-shm on close).
+func openAccounts(cfg *config.Config) *goauth.Manager {
+	m, err := tryOpenAccounts(cfg)
+	if err != nil {
+		fatal("%v", err)
+	}
+	return m
+}
+
+// tryOpenAccounts is openAccounts returning the error instead of exiting
+// (serve keeps DDNS running when only the auth store is broken).
+func tryOpenAccounts(cfg *config.Config) (*goauth.Manager, error) {
+	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o750); err != nil {
+		return nil, fmt.Errorf("create db dir: %w", err)
+	}
+	p := accounts.PathsFor(cfg.DBPath)
+	o := accounts.Options{Paths: p, SessionTTL: time.Duration(cfg.Admin.SessionTTL) * time.Hour, Issuer: "goddns"}
+	if cfg.Admin.Enabled && cfg.Admin.Host != "" {
+		o.Issuer = "goddns " + cfg.Admin.Host
+		o.RPID = cfg.Admin.Host
+		origin := "https://" + cfg.Admin.Host
+		if _, port, err := net.SplitHostPort(cfg.ProxyListen); err == nil && port != "" && port != "443" {
+			origin += ":" + port
+		}
+		o.Origins = []string{origin}
+	}
+	m, err := accounts.Open(o)
+	if err != nil {
+		return nil, fmt.Errorf("open accounts (goauth): %w", err)
+	}
+	healAccountsOwnership(cfg)
+	return m, nil
+}
+
+func healAccountsOwnership(cfg *config.Config) {
+	p := accounts.PathsFor(cfg.DBPath)
+	healDBOwnership(p.AuthDB)
+	healDBOwnership(p.SessionDB)
+	healDBOwnership(p.MFAKey)
+}
+
+// withAccounts gives a CLI service the goauth logins (and moves the old
+// goddns.db logins over first, like serve does, so the CLI works before the
+// daemon has restarted). The returned func closes goauth and hands its files
+// to the daemon's user.
+func withAccounts(cfg *config.Config, st *store.Store, svc *service.Service) func() {
+	am := openAccounts(cfg)
+	acct := accounts.Store{U: am.Users}
+	migrateLegacyUsers(cfg, st, acct)
+	svc.Accounts = acct
+	return func() {
+		am.Close()
+		healAccountsOwnership(cfg)
 	}
 }
 

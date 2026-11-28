@@ -124,7 +124,7 @@ func (s *Service) Grant(a Actor, user, zone string) error {
 	if user == "" || zone == "" {
 		return missing("user and zone are required")
 	}
-	u, err := s.dbUser(user)
+	u, err := s.account(user)
 	if err != nil {
 		return err
 	}

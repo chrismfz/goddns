@@ -4,12 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
-
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/named"
@@ -18,17 +15,7 @@ import (
 
 func loginAs(t *testing.T, h *Handler, user, pass string) *http.Cookie {
 	t.Helper()
-	rr := do(h, "POST", "/login", "127.0.0.1:1", map[string]string{"user": user, "pass": url.QueryEscape(pass)}, nil)
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("login %s: %d", user, rr.Code)
-	}
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == cookieName {
-			return c
-		}
-	}
-	t.Fatal("no session cookie")
-	return nil
+	return signIn(t, h, user, pass)
 }
 
 func TestUsersPageAndUserRole(t *testing.T) {
@@ -72,22 +59,31 @@ func TestUsersPageAndUserRole(t *testing.T) {
 		t.Fatal("a user-role login created an account")
 	}
 
-	// changing alice's role ends her session
+	// A role change applies to her open session on the very next request
+	// (the role is resolved per request): promoted, she reaches /users...
 	if rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "role", "name": "alice", "role": "admin"}, admin); rr.Code != http.StatusSeeOther {
 		t.Fatalf("set role: %d", rr.Code)
 	}
-	if rr := do(h, "GET", "/", "127.0.0.1:1", nil, alice); rr.Code != http.StatusSeeOther {
-		t.Fatalf("old session survived a role change: %d", rr.Code)
+	if rr := do(h, "GET", "/users", "127.0.0.1:1", nil, alice); rr.Code != http.StatusOK {
+		t.Fatalf("promoted session: %d", rr.Code)
 	}
-	// disabling ends it and blocks login
+	// ...demoted again, she doesn't.
+	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "role", "name": "alice", "role": "user"}, admin)
+	if rr := do(h, "GET", "/users", "127.0.0.1:1", nil, alice); rr.Code != http.StatusForbidden {
+		t.Fatalf("demoted session still reaches /users: %d", rr.Code)
+	}
+	// disabling ends her session and blocks login
 	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "disable", "name": "alice"}, admin)
-	if rr := do(h, "POST", "/login", "127.0.0.1:2", map[string]string{"user": "alice", "pass": "alicepass1"}, nil); rr.Code != http.StatusUnauthorized {
-		t.Fatalf("disabled login: %d", rr.Code)
+	if rr := do(h, "GET", "/", "127.0.0.1:1", nil, alice); rr.Code != http.StatusSeeOther {
+		t.Fatalf("disabled session survived: %d", rr.Code)
 	}
-	// a goddns.conf admin can't be edited from the page
+	if c := loginStatus(h, "127.0.0.1:2", "alice", "alicepass1"); c == http.StatusOK {
+		t.Fatalf("disabled login accepted: %d", c)
+	}
+	// you can't demote yourself (the last-admin guard)
 	rr = do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "role", "name": "admin", "role": "user"}, admin)
-	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "goddns.conf") {
-		t.Fatalf("editing a conf admin: %d", rr.Code)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "your own account") {
+		t.Fatalf("self-demote: %d", rr.Code)
 	}
 	// delete is two-phase
 	rr = do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "del", "name": "alice"}, admin)
@@ -106,7 +102,9 @@ func TestUsersPageAndUserRole(t *testing.T) {
 	}
 }
 
-func TestAccountPasswordChangeKeepsSession(t *testing.T) {
+// Changing your own password signs out every session of the login, this one
+// too (goauth); the new password works, the old session doesn't.
+func TestAccountPasswordChangeEndsSessions(t *testing.T) {
 	h, _ := newHandler(t, mkConfig(t, ""))
 	admin := login(t, h)
 	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": h.csrfFor("admin"), "op": "add", "name": "bob", "pass": "bobpass123", "role": "user"}, admin)
@@ -117,25 +115,16 @@ func TestAccountPasswordChangeKeepsSession(t *testing.T) {
 		t.Fatalf("mismatched repeat: %d", rr.Code)
 	}
 	rr = do(h, "POST", "/account", "127.0.0.1:1", map[string]string{"csrf": csrf, "current": "bobpass123", "new": "newpass123", "repeat": "newpass123"}, bob)
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Password changed") {
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Password changed") || !strings.Contains(rr.Body.String(), "sign in again") {
 		t.Fatalf("change: %d %s", rr.Code, rr.Body.String())
 	}
-	var fresh *http.Cookie
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == cookieName {
-			fresh = c
-		}
-	}
-	if fresh == nil {
-		t.Fatal("no re-issued session cookie")
-	}
 	if rr := do(h, "GET", "/", "127.0.0.1:1", nil, bob); rr.Code != http.StatusSeeOther {
-		t.Fatal("the pre-change session still works")
+		t.Fatalf("the pre-change session still works: %d", rr.Code)
 	}
+	fresh := loginAs(t, h, "bob", "newpass123")
 	if rr := do(h, "GET", "/", "127.0.0.1:1", nil, fresh); rr.Code != http.StatusOK {
-		t.Fatalf("re-issued session: %d", rr.Code)
+		t.Fatalf("new session: %d", rr.Code)
 	}
-	loginAs(t, h, "bob", "newpass123")
 }
 
 // The current-password check is throttled per account, and error pages keep
@@ -166,30 +155,28 @@ func TestAccountThrottleAndErrorHeaders(t *testing.T) {
 	if rr := do(h, "POST", "/account", "127.0.0.1:9", map[string]string{"csrf": csrf, "current": "bobpass123", "new": "newpass123", "repeat": "newpass123"}, bob); rr.Code != http.StatusTooManyRequests {
 		t.Fatalf("per-account throttle didn't hold from another IP: %d", rr.Code)
 	}
-	if rr := do(h, "POST", "/login", "192.0.2.50:7", map[string]string{"user": "nobody", "pass": "whatever1"}, nil); rr.Code != http.StatusUnauthorized ||
+	// The login page itself: CSP allows only this server's script.
+	if rr := do(h, "GET", "/login", "192.0.2.50:7", nil, nil); rr.Code != http.StatusOK ||
+		!strings.Contains(rr.Header().Get("Content-Security-Policy"), "script-src 'self'") ||
 		!strings.Contains(rr.Header().Get("Content-Security-Policy"), "default-src 'none'") {
-		t.Fatalf("failed-login page: %d csp=%q", rr.Code, rr.Header().Get("Content-Security-Policy"))
+		t.Fatalf("login page: %d csp=%q", rr.Code, rr.Header().Get("Content-Security-Policy"))
 	}
 }
 
-func TestOwnResetOnUsersPageKeepsSession(t *testing.T) {
+// Resetting your own password on the users page signs you out too.
+func TestOwnResetOnUsersPageEndsSession(t *testing.T) {
 	h, _ := newHandler(t, mkConfig(t, ""))
 	admin := login(t, h)
 	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": h.csrfFor("admin"), "op": "add", "name": "carol", "pass": "carolpass1", "role": "admin"}, admin)
 	carol := loginAs(t, h, "carol", "carolpass1")
 	rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": h.csrfFor("carol"), "op": "passwd", "name": "carol", "pass": "carolpass2"}, carol)
-	var fresh *http.Cookie
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == cookieName {
-			fresh = c
-		}
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("own reset: %d", rr.Code)
 	}
-	if rr.Code != http.StatusSeeOther || fresh == nil {
-		t.Fatalf("own reset: %d cookie=%v", rr.Code, fresh)
+	if rr := do(h, "GET", "/users", "127.0.0.1:1", nil, carol); rr.Code != http.StatusSeeOther {
+		t.Fatalf("old session after own reset: %d", rr.Code)
 	}
-	if rr := do(h, "GET", "/users", "127.0.0.1:1", nil, fresh); rr.Code != http.StatusOK {
-		t.Fatalf("re-issued session after own reset: %d", rr.Code)
-	}
+	loginAs(t, h, "carol", "carolpass2")
 }
 
 func TestGrantedUserUI(t *testing.T) {
@@ -276,25 +263,5 @@ func TestAccountAPITokens(t *testing.T) {
 	}
 	if rr := do(h, "POST", "/account/apitoken", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "revoke", "id": fmt.Sprint(toks[0].ID)}, fay); rr.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", rr.Code)
-	}
-}
-
-// A bcrypt login imported from goddns.conf is re-hashed to argon2id at login,
-// and the session that login creates is bound to the NEW hash (it works).
-func TestLoginRehashKeepsNewSession(t *testing.T) {
-	c := mkConfig(t, "")
-	h, _ := newHandler(t, c)
-	hash, _ := bcrypt.GenerateFromPassword([]byte("bobpass123"), bcrypt.MinCost)
-	c.Admin.Users = []string{"bob:" + string(hash)}
-	if _, err := h.svc.ImportConfigUsers(service.Actor{User: "t", Role: service.RoleAdmin}); err != nil {
-		t.Fatal(err)
-	}
-	c.Admin.Users = nil
-	bob := loginAs(t, h, "bob", "bobpass123")
-	if rr := do(h, "GET", "/account", "127.0.0.1:1", nil, bob); rr.Code != http.StatusOK {
-		t.Fatalf("session after rehash: %d", rr.Code)
-	}
-	if u, _, _ := h.svc.Lookup("bob"); u.Name != "bob" {
-		t.Fatal("bob gone")
 	}
 }

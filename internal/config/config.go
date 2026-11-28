@@ -142,7 +142,7 @@ type AdminConfig struct {
 	Host       string   `toml:"host"`        // vhost served on the proxy listener, e.g. admin.example.com
 	Allow      []string `toml:"allow"`       // client CIDRs (a real filter, not obscurity); empty = anywhere
 	BasicAuth  []string `toml:"basic_auth"`  // optional outer HTTP Basic gate ("user:bcrypt"); keeps scanners off the login form
-	Users      []string `toml:"users"`       // bootstrap admins, "user:bcrypt" (goddns passwd); more logins: goddns user add
+	Users      []string `toml:"users"`       // DEPRECATED, not read: logins live in goauth (goddns user add); kept so an old config still loads (serve warns)
 	SessionTTL int      `toml:"session_ttl"` // session lifetime in hours (default 8)
 
 	allowNets []*net.IPNet
@@ -408,12 +408,13 @@ func Load(path string) (*Config, error) {
 		if _, dup := c.Proxy[c.Admin.Host]; dup {
 			return nil, fmt.Errorf("admin: %s %q also has a [proxy] rule — pick a distinct name", source, c.Admin.Host)
 		}
-		// [admin] users is optional: logins can live in the SQLite store
-		// (goddns user add). serve warns when no admin can log in at all.
-		for _, cred := range append(append([]string{}, c.Admin.Users...), c.Admin.BasicAuth...) {
+		// [admin] users is no longer read (logins live in goauth) and isn't
+		// validated, so a stale line can't stop goddns from starting; serve
+		// warns while it is there. basic_auth is still the outer gate.
+		for _, cred := range c.Admin.BasicAuth {
 			user, hash, ok := strings.Cut(cred, ":")
 			if !ok || user == "" || !strings.HasPrefix(hash, "$2") {
-				return nil, fmt.Errorf("admin: users/basic_auth entries must be \"user:bcrypt-hash\" (generate with: goddns passwd)")
+				return nil, fmt.Errorf("admin: basic_auth entries must be \"user:bcrypt-hash\" (generate with: goddns passwd)")
 			}
 			// '|' is the session field separator and whitespace is a footgun;
 			// the username is everything before the first ':' so ':' is moot.

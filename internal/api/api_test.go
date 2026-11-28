@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chrismfz/goddns/internal/accounts/acctest"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
@@ -48,6 +49,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	svc := service.New(func() *config.Config { return cfg }, st)
+	svc.Accounts = acctest.Store(t)              // a real goauth in the temp dir
 	inv := &named.Inventory{Zones: []named.Zone{ // dynamic: DDNS lives in them
 		{Name: "example.com", Type: "master", Path: "/x/example.com.db", Dynamic: true},
 		{Name: "other.net", Type: "master", Path: "/x/other.net.db", Dynamic: true},

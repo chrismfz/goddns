@@ -3,9 +3,11 @@ package service
 import (
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/auth"
 	"github.com/chrismfz/goddns/internal/store"
 )
@@ -14,8 +16,8 @@ import (
 // and manage only the zones granted to it (grants.go): view, history, record
 // edits, restore, and the DDNS tokens in those zones. Nothing server-wide.
 const (
-	RoleAdmin = "admin"
-	RoleUser  = "user"
+	RoleAdmin = accounts.RoleAdmin
+	RoleUser  = accounts.RoleUser
 )
 
 // ErrForbidden is returned when the actor's role does not allow the call.
@@ -45,97 +47,49 @@ var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
 
 func validRole(r string) bool { return r == RoleAdmin || r == RoleUser }
 
+// Accounts is where logins live: goauth (accounts.Store). Passwords go in as
+// plaintext and goauth hashes them (argon2id).
+type Accounts interface {
+	Get(name string) (accounts.Account, error)
+	List() ([]accounts.Account, error)
+	Create(name, pass, role string) error
+	CreateWithHash(name, hash, role string) error
+	SetPassword(name, pass string) error
+	SetRole(name, role string) error
+	SetActive(name string, on bool) error
+	Delete(name string) error
+	ResetMFA(name string) error
+	Verify(name, pass string) error
+}
+
 // Principal is an authenticated identity.
 type Principal struct {
-	Name   string
-	Role   string
-	Config bool // a bootstrap admin from goddns.conf [admin] users (read-only here)
+	Name string
+	Role string
 }
 
-// configHash returns the bcrypt hash of a goddns.conf [admin] users entry.
-func (s *Service) configHash(name string) (string, bool) {
-	for _, c := range s.cfg().Admin.Users {
-		u, hash, ok := strings.Cut(c, ":")
-		if ok && u == name {
-			return hash, true
-		}
+func (s *Service) accounts() (Accounts, error) {
+	if s.Accounts == nil {
+		return nil, errors.New("no account store configured")
 	}
-	return "", false
+	return s.Accounts, nil
 }
 
-// Lookup resolves a session's user to its current principal, plus a
-// credential fingerprint that sessions and CSRF tokens are bound to. The
-// fingerprint changes when the password or the role changes, so either one
-// ends every outstanding session; a disabled or deleted user is !ok. A
-// goddns.conf user wins over a database user of the same name.
+// Lookup resolves a login to its current principal, plus a fingerprint that
+// CSRF tokens are bound to. The fingerprint moves on a role, active or
+// password change (goauth bumps updated_at), so those invalidate outstanding
+// forms; goauth itself ends the sessions. A disabled, deleted or role-less
+// login is !ok.
 func (s *Service) Lookup(name string) (p Principal, fingerprint string, ok bool) {
-	if hash, ok := s.configHash(name); ok {
-		return Principal{Name: name, Role: RoleAdmin, Config: true}, hash, true
-	}
-	u, err := s.store.UserGet(name)
-	if err != nil || u.Disabled || !validRole(u.Role) {
+	acc, err := s.accounts()
+	if err != nil || name == "" {
 		return Principal{}, "", false
 	}
-	return Principal{Name: u.Name, Role: u.Role}, "db|" + u.Role + "|" + u.PassHash, true
-}
-
-// Login verifies a name and password. An unknown, disabled or broken user
-// still costs one argon2id verify, the same as a database user with a wrong
-// password. (goddns.conf users are bcrypt, so their timing differs; the
-// admin vhost's CIDR allowlist, Basic gate and IP throttle sit in front.)
-//
-// It returns (principal, true, nil) on success, (_, false, nil) on bad
-// credentials, and ErrBusy when the check couldn't run at all.
-func (s *Service) Login(name, pass string) (Principal, bool, error) {
-	if hash, ok := s.configHash(name); ok {
-		if err := auth.Verify(hash, pass); err != nil {
-			return Principal{}, false, busyOnly(err)
-		}
-		return Principal{Name: name, Role: RoleAdmin, Config: true}, true, nil
+	u, err := acc.Get(name)
+	if err != nil || !u.Active || !validRole(u.Role) {
+		return Principal{}, "", false
 	}
-	u, err := s.store.UserGet(name)
-	if err != nil || u.Disabled || !validRole(u.Role) {
-		return Principal{}, false, auth.Burn(pass)
-	}
-	if err := auth.Verify(u.PassHash, pass); err != nil {
-		return Principal{}, false, busyOnly(err)
-	}
-	s.upgradeHash(u, pass)
-	return Principal{Name: u.Name, Role: u.Role}, true, nil
-}
-
-// upgradeHash re-hashes a database user's bcrypt password (imported from
-// goddns.conf by `user import-config`) as argon2id after a successful login,
-// while the plaintext is at hand. goauth — the auth layer this is moving to —
-// accepts only argon2id, so this lets those logins migrate without a password
-// reset. Best effort: a failure keeps the (still valid) bcrypt hash. Changing
-// the hash ends the user's OTHER sessions (their fingerprint was the hash);
-// the session being created now is made after this, with the new hash.
-func (s *Service) upgradeHash(u store.User, pass string) {
-	if !strings.HasPrefix(u.PassHash, "$2") {
-		return
-	}
-	hash, err := auth.Hash(pass)
-	if err != nil {
-		return
-	}
-	userMu.Lock()
-	defer userMu.Unlock()
-	// Only if it is still the hash we verified (no concurrent change).
-	if cur, err := s.store.UserGet(u.Name); err != nil || cur.PassHash != u.PassHash {
-		return
-	}
-	if err := s.store.UserSetPassword(u.Name, hash); err != nil {
-		return
-	}
-	s.Audit(Actor{User: u.Name, Peer: "login"}, "password-rehash name=%s bcrypt->argon2id", u.Name)
-}
-
-func busyOnly(err error) error {
-	if errors.Is(err, ErrBusy) {
-		return err
-	}
-	return nil
+	return Principal{Name: u.Name, Role: u.Role}, u.Role + "|" + strconv.FormatInt(u.Updated.UnixNano(), 10), true
 }
 
 // UserInfo is a login as the users page lists it (never the hash).
@@ -143,26 +97,21 @@ type UserInfo struct {
 	Name     string
 	Role     string
 	Disabled bool
-	Config   bool // from goddns.conf: shown, not editable here
-	Shadowed bool // a database user hidden by a goddns.conf user of the same name
+	MFA      bool
 	Created  string
 	Zones    []string // granted zones (they apply while the role is "user")
 }
 
-// Users lists every login: goddns.conf admins first, then the database users.
+// Users lists every login.
 func (s *Service) Users(a Actor) ([]UserInfo, error) {
 	if err := s.requireAdmin(a); err != nil {
 		return nil, err
 	}
-	var out []UserInfo
-	conf := map[string]bool{}
-	for _, c := range s.cfg().Admin.Users {
-		if u, _, ok := strings.Cut(c, ":"); ok {
-			conf[u] = true
-			out = append(out, UserInfo{Name: u, Role: RoleAdmin, Config: true})
-		}
+	acc, err := s.accounts()
+	if err != nil {
+		return nil, err
 	}
-	db, err := s.store.UserList()
+	list, err := acc.List()
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +119,10 @@ func (s *Service) Users(a Actor) ([]UserInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, u := range db {
-		out = append(out, UserInfo{Name: u.Name, Role: u.Role, Disabled: u.Disabled, Shadowed: conf[u.Name],
-			Created: u.CreatedAt.Format("2006-01-02"), Zones: grants[u.Name]})
+	out := make([]UserInfo, 0, len(list))
+	for _, u := range list {
+		out = append(out, UserInfo{Name: u.Name, Role: u.Role, Disabled: !u.Active, MFA: u.MFA,
+			Created: u.Created.Format("2006-01-02"), Zones: grants[u.Name]})
 	}
 	return out, nil
 }
@@ -184,53 +134,41 @@ var userMu sync.Mutex
 
 // enabledAdmins counts the logins that can act as admin right now.
 func (s *Service) enabledAdmins() (int, error) {
-	n := 0
-	conf := map[string]bool{}
-	for _, c := range s.cfg().Admin.Users {
-		if u, _, ok := strings.Cut(c, ":"); ok {
-			conf[u] = true
-			n++
-		}
-	}
-	db, err := s.store.UserList()
+	acc, err := s.accounts()
 	if err != nil {
 		return 0, err
 	}
-	for _, u := range db {
-		if u.Role == RoleAdmin && !u.Disabled && !conf[u.Name] {
+	list, err := acc.List()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, u := range list {
+		if u.Role == RoleAdmin && u.Active {
 			n++
 		}
 	}
 	return n, nil
 }
 
-// dbUser loads a database user that this layer may change: not a goddns.conf
-// user (those belong to the operator's file), and existing.
-func (s *Service) dbUser(name string) (store.User, error) { return s.dbUserShadow(name, false) }
-
-// dbUserShadow is dbUser that, with allowShadowed, also returns a database
-// row hidden by a goddns.conf user of the same name — so that dead row can
-// still be deleted (it can't log in, and would otherwise come back to life,
-// with its old password, the day the goddns.conf line is removed).
-func (s *Service) dbUserShadow(name string, allowShadowed bool) (store.User, error) {
-	if _, ok := s.configHash(name); ok && !allowShadowed {
-		return store.User{}, invalid("%q is defined in goddns.conf [admin] users — change it there", name)
+// account loads a login this layer may change.
+func (s *Service) account(name string) (accounts.Account, error) {
+	acc, err := s.accounts()
+	if err != nil {
+		return accounts.Account{}, err
 	}
-	u, err := s.store.UserGet(name)
-	if errors.Is(err, store.ErrNoUser) {
-		return store.User{}, invalid("no user %q", name)
+	u, err := acc.Get(strings.TrimSpace(name))
+	if errors.Is(err, accounts.ErrNotFound) {
+		return accounts.Account{}, invalid("no user %q", name)
 	}
 	return u, err
 }
 
 // guardAdminLoss refuses a change that takes admin power away from u when
 // that would leave no admin able to log in, and refuses it on yourself.
-func (s *Service) guardAdminLoss(a Actor, u store.User, verb string) error {
-	if u.Role != RoleAdmin || u.Disabled {
+func (s *Service) guardAdminLoss(a Actor, u accounts.Account, verb string) error {
+	if u.Role != RoleAdmin || !u.Active {
 		return nil
-	}
-	if _, shadowed := s.configHash(u.Name); shadowed {
-		return nil // can't log in as this row; the goddns.conf admin stays
 	}
 	if a.User == u.Name {
 		return invalid("you can't %s your own account", verb)
@@ -246,7 +184,7 @@ func (s *Service) guardAdminLoss(a Actor, u store.User, verb string) error {
 	return nil
 }
 
-// UserAdd creates a database user with an argon2id password hash.
+// UserAdd creates a login.
 func (s *Service) UserAdd(a Actor, name, pass, role string) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
@@ -261,21 +199,18 @@ func (s *Service) UserAdd(a Actor, name, pass, role string) error {
 	if !validRole(role) {
 		return invalid("role must be %q or %q", RoleAdmin, RoleUser)
 	}
-	if _, ok := s.configHash(name); ok {
-		return invalid("%q is already a goddns.conf [admin] user", name)
-	}
 	if err := auth.CheckPolicy(pass); err != nil {
 		return invalid("%v", err)
 	}
-	hash, err := auth.Hash(pass)
+	acc, err := s.accounts()
 	if err != nil {
 		return err
 	}
 	userMu.Lock()
 	defer userMu.Unlock()
-	if _, err := s.store.UserAdd(name, hash, role); err != nil {
-		if strings.Contains(err.Error(), "already exists") {
-			return invalid("%v", err)
+	if err := acc.Create(name, pass, role); err != nil {
+		if errors.Is(err, accounts.ErrExists) {
+			return invalid("user %q already exists", name)
 		}
 		return err
 	}
@@ -283,7 +218,7 @@ func (s *Service) UserAdd(a Actor, name, pass, role string) error {
 	return nil
 }
 
-// UserSetRole changes a database user's role (ends their sessions).
+// UserSetRole changes a login's role.
 func (s *Service) UserSetRole(a Actor, name, role string) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
@@ -293,7 +228,7 @@ func (s *Service) UserSetRole(a Actor, name, role string) error {
 	}
 	userMu.Lock()
 	defer userMu.Unlock()
-	u, err := s.dbUser(name)
+	u, err := s.account(name)
 	if err != nil {
 		return err
 	}
@@ -305,26 +240,26 @@ func (s *Service) UserSetRole(a Actor, name, role string) error {
 			return err
 		}
 	}
-	if err := s.store.UserSetRole(u.Name, role); err != nil {
+	if err := s.Accounts.SetRole(u.Name, role); err != nil {
 		return err
 	}
 	s.Audit(a, "user-role name=%s role=%s", u.Name, role)
 	return nil
 }
 
-// UserSetDisabled disables or re-enables a database user. Disabling ends
-// their sessions at once (Lookup refuses a disabled user).
+// UserSetDisabled disables or re-enables a login. goauth ends a disabled
+// login's sessions at once.
 func (s *Service) UserSetDisabled(a Actor, name string, disabled bool) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
 	}
 	userMu.Lock()
 	defer userMu.Unlock()
-	u, err := s.dbUser(name)
+	u, err := s.account(name)
 	if err != nil {
 		return err
 	}
-	if u.Disabled == disabled {
+	if !u.Active == disabled {
 		return nil
 	}
 	if disabled {
@@ -332,7 +267,7 @@ func (s *Service) UserSetDisabled(a Actor, name string, disabled bool) error {
 			return err
 		}
 	}
-	if err := s.store.UserSetDisabled(u.Name, disabled); err != nil {
+	if err := s.Accounts.SetActive(u.Name, !disabled); err != nil {
 		return err
 	}
 	verb := "user-enable"
@@ -343,7 +278,7 @@ func (s *Service) UserSetDisabled(a Actor, name string, disabled bool) error {
 	return nil
 }
 
-// UserSetPassword sets a database user's password (admin reset; ends their
+// UserSetPassword sets a login's password (admin reset; goauth ends their
 // sessions). The password is never logged.
 func (s *Service) UserSetPassword(a Actor, name, pass string) error {
 	if err := s.requireAdmin(a); err != nil {
@@ -356,46 +291,66 @@ func (s *Service) setPassword(a Actor, name, pass, verb string) error {
 	if err := auth.CheckPolicy(pass); err != nil {
 		return invalid("%v", err)
 	}
-	hash, err := auth.Hash(pass)
-	if err != nil {
-		return err
-	}
 	userMu.Lock()
 	defer userMu.Unlock()
-	u, err := s.dbUser(name)
+	u, err := s.account(name)
 	if err != nil {
 		return err
 	}
-	if err := s.store.UserSetPassword(u.Name, hash); err != nil {
+	if err := s.Accounts.SetPassword(u.Name, pass); err != nil {
 		return err
 	}
 	s.Audit(a, "%s name=%s", verb, u.Name)
 	return nil
 }
 
-// UserDel removes a database user.
+// UserResetMFA removes a login's second factors (TOTP, recovery codes,
+// passkeys) — the admin's way out for someone who lost their phone.
+func (s *Service) UserResetMFA(a Actor, name string) error {
+	if err := s.requireAdmin(a); err != nil {
+		return err
+	}
+	userMu.Lock()
+	defer userMu.Unlock()
+	u, err := s.account(name)
+	if err != nil {
+		return err
+	}
+	if err := s.Accounts.ResetMFA(u.Name); err != nil {
+		return err
+	}
+	s.Audit(a, "user-mfa-reset name=%s", u.Name)
+	return nil
+}
+
+// UserDel removes a login and everything goddns keeps for it: its zone
+// grants, its DDNS records and its API tokens.
 func (s *Service) UserDel(a Actor, name string) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
 	}
 	userMu.Lock()
 	defer userMu.Unlock()
-	u, err := s.dbUserShadow(name, true)
+	u, err := s.account(name)
 	if err != nil {
 		return err
 	}
 	if err := s.guardAdminLoss(a, u, "delete"); err != nil {
 		return err
 	}
-	if err := s.store.UserDel(u.Name); err != nil {
+	if err := s.Accounts.Delete(u.Name); err != nil {
+		return err
+	}
+	if err := s.store.PurgeUser(u.Name); err != nil {
 		return err
 	}
 	s.Audit(a, "user-del name=%s", u.Name)
 	return nil
 }
 
-// ChangeOwnPassword lets any database user change their own password after
-// proving the current one. A goddns.conf user changes theirs in the file.
+// ChangeOwnPassword lets any login change its own password after proving the
+// current one. goauth ends every session of the login, this one included,
+// so the caller signs in again.
 func (s *Service) ChangeOwnPassword(a Actor, current, next string) error {
 	if a.User == "" {
 		return ErrForbidden
@@ -403,18 +358,14 @@ func (s *Service) ChangeOwnPassword(a Actor, current, next string) error {
 	if current == "" || next == "" {
 		return missing("current and new password are required")
 	}
-	if _, ok := s.configHash(a.User); ok {
-		return invalid("your login is defined in goddns.conf [admin] users — change it there (goddns passwd)")
-	}
-	u, err := s.store.UserGet(a.User)
-	if err != nil || u.Disabled {
+	if _, _, ok := s.Lookup(a.User); !ok {
 		return ErrForbidden
 	}
-	if err := auth.Verify(u.PassHash, current); err != nil {
-		if errors.Is(err, ErrBusy) {
-			return err
+	if err := s.Accounts.Verify(a.User, current); err != nil {
+		if errors.Is(err, accounts.ErrBadPassword) {
+			return ErrWrongPassword
 		}
-		return ErrWrongPassword
+		return err
 	}
 	return s.setPassword(a, a.User, next, "account-passwd")
 }
@@ -425,73 +376,71 @@ func (s *Service) HasAdminLogin() (bool, error) {
 	return n > 0, err
 }
 
-// ImportedUser is one goddns.conf [admin] users entry as ImportConfigUsers
-// handled it. Action is "added", "updated" (a shadowed database row now
-// carries the goddns.conf password, admin role, enabled) or "skipped".
-type ImportedUser struct {
-	Name, Action, Reason string
+// MigratedUser is one goddns.db login as MigrateLegacyUsers handled it.
+type MigratedUser struct {
+	Name   string
+	Action string // "migrated" | "needs-password" | "exists"
 }
 
-// ImportAlreadyDone is the Reason of a "skipped" entry that is already in
-// the database as the same admin login (nothing left to do for it).
-const ImportAlreadyDone = "already imported"
+// LegacyUsers is the old goddns.db users table, read for the migration.
+type LegacyUsers interface {
+	UserList() ([]store.User, error)
+}
 
-// ImportConfigUsers copies the goddns.conf [admin] users into the database
-// as admin logins with the SAME bcrypt hash, so nobody's password changes.
-// While the goddns.conf line exists it still wins (Lookup/Login check it
-// first), so the import is a no-op for logins until the operator deletes the
-// users = line; from then on the database row takes over. Sessions end at
-// that switch (their fingerprint was the goddns.conf hash). Idempotent.
-func (s *Service) ImportConfigUsers(a Actor) ([]ImportedUser, error) {
-	if err := s.requireAdmin(a); err != nil {
+// MigrateLegacyUsers copies the logins of goddns.db's old users table into
+// goauth, once: an argon2id hash goes over as-is (same password); a bcrypt one
+// (a goddns.conf import that never logged in since) can't — goauth verifies
+// only argon2id — so that login is created with a random password nobody
+// knows, keeping its name, role, grants and tokens, and reported as
+// "needs-password" (goddns user passwd <name>). A login that already exists
+// in goauth is left alone, so this is idempotent. The old table is NOT
+// changed: the previous goddns version still finds its users on a rollback.
+func (s *Service) MigrateLegacyUsers(legacy LegacyUsers) ([]MigratedUser, error) {
+	acc, err := s.accounts()
+	if err != nil {
+		return nil, err
+	}
+	old, err := legacy.UserList()
+	if err != nil {
 		return nil, err
 	}
 	userMu.Lock()
 	defer userMu.Unlock()
-	var out []ImportedUser
-	for _, c := range s.cfg().Admin.Users {
-		name, hash, ok := strings.Cut(c, ":")
-		if !ok {
-			continue // config.Load already rejects these
-		}
-		if !usernameRe.MatchString(name) {
-			out = append(out, ImportedUser{name, "skipped",
-				"not a valid database username (a-z 0-9 . _ -, up to 32) — add it by hand with goddns user add"})
+	var out []MigratedUser
+	for _, u := range old {
+		if !validRole(u.Role) {
 			continue
 		}
-		u, err := s.store.UserGet(name)
-		switch {
-		case errors.Is(err, store.ErrNoUser):
-			if _, err := s.store.UserAdd(name, hash, RoleAdmin); err != nil {
+		if _, err := acc.Get(u.Name); err == nil {
+			out = append(out, MigratedUser{u.Name, "exists"})
+			continue
+		} else if !errors.Is(err, accounts.ErrNotFound) {
+			return out, err
+		}
+		action := "migrated"
+		if strings.HasPrefix(u.PassHash, "$argon2id$") {
+			err = acc.CreateWithHash(u.Name, u.PassHash, u.Role)
+		} else {
+			action = "needs-password"
+			var pw string
+			if pw, err = auth.RandomPassword(); err == nil {
+				err = acc.Create(u.Name, pw, u.Role)
+			}
+		}
+		if errors.Is(err, accounts.ErrExists) { // a concurrent migration (CLI vs serve) got there first
+			out = append(out, MigratedUser{u.Name, "exists"})
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		if u.Disabled {
+			if err := acc.SetActive(u.Name, false); err != nil {
 				return out, err
 			}
-			s.Audit(a, "user-import name=%s role=admin", name)
-			out = append(out, ImportedUser{Name: name, Action: "added"})
-		case err != nil:
-			return out, err
-		case u.PassHash == hash && u.Role == RoleAdmin && !u.Disabled:
-			out = append(out, ImportedUser{name, "skipped", ImportAlreadyDone})
-		default:
-			// A shadowed row: make it match the goddns.conf login, so removing
-			// the users = line doesn't revive an old password or role.
-			if u.PassHash != hash {
-				if err := s.store.UserSetPassword(name, hash); err != nil {
-					return out, err
-				}
-			}
-			if u.Role != RoleAdmin {
-				if err := s.store.UserSetRole(name, RoleAdmin); err != nil {
-					return out, err
-				}
-			}
-			if u.Disabled {
-				if err := s.store.UserSetDisabled(name, false); err != nil {
-					return out, err
-				}
-			}
-			s.Audit(a, "user-import name=%s role=admin (replaced the shadowed row)", name)
-			out = append(out, ImportedUser{Name: name, Action: "updated"})
 		}
+		s.Audit(Actor{User: "migration", Peer: "local"}, "user-migrate name=%s role=%s result=%s", u.Name, u.Role, action)
+		out = append(out, MigratedUser{u.Name, action})
 	}
 	return out, nil
 }

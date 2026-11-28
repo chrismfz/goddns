@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/admin"
 	"github.com/chrismfz/goddns/internal/api"
 	"github.com/chrismfz/goddns/internal/config"
@@ -147,9 +148,31 @@ func cmdServe(args []string) {
 		Store:   st,
 		GetCert: src.getCert,
 	}
+	// Logins, sessions and second factors live in goauth (auth.db,
+	// sessions.db, mfa.key next to goddns.db). Opened even without the admin
+	// UI: every API token belongs to a login.
+	// If the auth store can't open (a corrupt auth.db or mfa.key), DDNS,
+	// the proxy and zone serving don't depend on it: they keep running, and
+	// only the admin UI and API tokens are off until it's fixed.
+	am, err := tryOpenAccounts(cfg)
+	var acct service.Accounts
+	if err != nil {
+		log.Printf("ERROR: %v — the admin UI and API tokens are DISABLED until this is fixed; DDNS keeps running", err)
+	} else {
+		defer am.Close()
+		a := accounts.Store{U: am.Users}
+		acct = a
+		migrateLegacyUsers(cfg, st, a)
+	}
+	if len(cfg.Admin.Users) > 0 {
+		log.Printf("WARNING: goddns.conf [admin] users is no longer used (logins live in goauth's auth.db) — " +
+			"remove the line; `goddns user list` shows the logins")
+	}
+
 	// Machine API (/api/v1/) on the same listener, over the same service
 	// layer as the admin UI: same role/grant rules, same audit lines.
 	apiSvc := service.New(func() *config.Config { return cur.Load().cfg }, st)
+	apiSvc.Accounts = acct
 	if cfg.ProxyEnabled { // vhost endpoints only where the proxy (and so proxy.d/) is in use
 		apiSvc.ConfPath = *cfgPath
 		apiSvc.Reload = func() { _ = syscall.Kill(os.Getpid(), syscall.SIGHUP) }
@@ -164,12 +187,15 @@ func cmdServe(args []string) {
 			fatal("proxy: %v", err)
 		}
 		var adminH http.Handler
-		if cfg.Admin.Enabled {
+		if cfg.Admin.Enabled && am == nil {
+			log.Printf("ERROR: admin UI not started: the account store (goauth) didn't open")
+		}
+		if cfg.Admin.Enabled && am != nil {
 			secret, err := admin.LoadSecret(filepath.Join(filepath.Dir(cfg.DBPath), "admin.secret"))
 			if err != nil {
 				fatal("admin secret: %v", err)
 			}
-			ah := admin.New(func() *config.Config { return cur.Load().cfg }, st, secret, Version)
+			ah := admin.New(func() *config.Config { return cur.Load().cfg }, st, am, secret, Version)
 			// Live per-host proxy traffic counters for the dashboard panel.
 			ah.SetProxyStats(px.Stats)
 			// Let the admin UI manage proxy.d/ vhost fragments, and reload
@@ -197,9 +223,8 @@ func cmdServe(args []string) {
 					"other web service on that name (any port, e.g. a Webmin on :10000). If one runs "+
 					"there, give the admin its own name: [admin] host = \"admin.<domain>\"", cfg.Admin.Host)
 			}
-			if ok, err := service.New(func() *config.Config { return cfg }, st).HasAdminLogin(); err == nil && !ok {
-				log.Printf("WARNING: admin UI has no admin login — no [admin] users in goddns.conf and no " +
-					"enabled admin in the database. Create one: goddns user add <name> -role admin")
+			if ok, err := ah.Service().HasAdminLogin(); err == nil && !ok {
+				log.Printf("WARNING: admin UI has no enabled admin login. Create one: goddns user add <name> -role admin")
 			}
 			if len(cfg.Admin.Allow) == 0 && len(cfg.Admin.BasicAuth) == 0 {
 				log.Printf("WARNING: admin has no 'allow' CIDR list and no 'basic_auth' — the login " +
@@ -316,6 +341,27 @@ func hybridNames(cfg *config.Config) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// migrateLegacyUsers moves the logins of goddns.db's old users table into
+// goauth on the first start of this version (idempotent: an existing goauth
+// login is left alone, the old table is kept for a rollback).
+func migrateLegacyUsers(cfg *config.Config, st *store.Store, acct accounts.Store) {
+	svc := service.New(func() *config.Config { return cfg }, st)
+	svc.Accounts = acct
+	res, err := svc.MigrateLegacyUsers(st)
+	if err != nil {
+		log.Printf("WARNING: moving logins to goauth: %v (the ones done so far stay)", err)
+	}
+	for _, r := range res {
+		switch r.Action {
+		case "migrated":
+			log.Printf("login %s moved to goauth (same password)", r.Name)
+		case "needs-password":
+			log.Printf("WARNING: login %s moved to goauth WITHOUT a usable password (its old bcrypt hash can't be "+
+				"verified by goauth) — set one: goddns user passwd %s", r.Name, r.Name)
+		}
+	}
 }
 
 // runProxy blocks serving the reverse-proxy listener; fatal on exit, same
