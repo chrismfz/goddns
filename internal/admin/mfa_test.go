@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,7 @@ type client struct {
 	t      *testing.T
 	h      *Handler
 	cookie *http.Cookie
+	remote string // default 127.0.0.1:1
 }
 
 func (c *client) req(method, path string, body any) *httptest.ResponseRecorder {
@@ -60,6 +62,9 @@ func (c *client) req(method, path string, body any) *httptest.ResponseRecorder {
 	}
 	r := httptest.NewRequest(method, path, rd)
 	r.RemoteAddr = "127.0.0.1:1"
+	if c.remote != "" {
+		r.RemoteAddr = c.remote
+	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", mfaOrigin)
 	if c.cookie != nil {
@@ -153,30 +158,31 @@ func TestTOTPEnrolAndLogin(t *testing.T) {
 		t.Fatalf("an admin must not turn off its own MFA under require_mfa: %d", rr.Code)
 	}
 
-	// Next login: password, then the authenticator code (the next step's
-	// code — the one used to confirm can't be replayed).
+	// Next login: user + password + code in ONE request. A password alone
+	// (or with a wrong code) doesn't sign in, and the confirm code can't be
+	// replayed; the next step's code works.
 	c2 := &client{t: t, h: h}
-	if out := c2.ok("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass"}); out["mfa_required"] != true {
-		t.Fatalf("login without asking for MFA: %v", out)
-	}
-	if rr := c2.get("/"); rr.Code != http.StatusSeeOther {
-		t.Fatalf("a password alone must not open the UI: %d", rr.Code)
-	}
-	if rr := c2.req("POST", "/auth/login/mfa/verify", map[string]string{"method": "totp", "code": "000000"}); rr.Code == http.StatusOK {
-		t.Fatal("a wrong code was accepted")
+	for _, code := range []string{"", "000000", code} {
+		if rr := c2.req("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass", "code": code}); rr.Code != http.StatusUnauthorized {
+			t.Fatalf("code %q: %d", code, rr.Code)
+		}
+		if rr := c2.get("/"); rr.Code != http.StatusSeeOther {
+			t.Fatalf("code %q left a usable session: %d", code, rr.Code)
+		}
 	}
 	next, _ := totp.GenerateCode(secret, time.Now().Add(30*time.Second))
-	c2.ok("POST", "/auth/login/mfa/verify", map[string]string{"method": "totp", "code": next})
+	if out := c2.ok("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass", "code": next}); out["username"] != "admin" {
+		t.Fatalf("login: %v", out)
+	}
 	if rr := c2.get("/"); rr.Code != http.StatusOK {
 		t.Fatalf("after the code: %d", rr.Code)
 	}
 
-	// A recovery code works once.
+	// A recovery code works once (in the same code field).
 	rc := codes[0].(string)
 	for i, want := range []int{http.StatusOK, http.StatusUnauthorized} {
 		c3 := &client{t: t, h: h}
-		c3.ok("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass"})
-		if rr := c3.req("POST", "/auth/login/mfa/verify", map[string]string{"method": "recovery_code", "code": rc}); rr.Code != want {
+		if rr := c3.req("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass", "code": rc}); rr.Code != want {
 			t.Fatalf("recovery code use %d: %d", i+1, rr.Code)
 		}
 	}
@@ -187,9 +193,7 @@ func TestTOTPEnrolAndLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	c4 := &client{t: t, h: h}
-	if out := c4.ok("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass"}); out["mfa_required"] == true {
-		t.Fatal("MFA still asked after a reset")
-	}
+	c4.ok("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass"}) // no code needed after a reset
 }
 
 // The security endpoints keep the login's CSRF guard.
@@ -223,4 +227,86 @@ func TestSecurityEndpointsRefuseCrossSite(t *testing.T) {
 
 func adminActor(name string) service.Actor {
 	return service.Actor{User: name, Peer: "local", Role: service.RoleAdmin}
+}
+
+// enrolTOTP signs name in (no MFA yet) and enrols an authenticator; it
+// returns the secret.
+func enrolTOTP(t *testing.T, h *Handler, name, pass string) string {
+	t.Helper()
+	c := &client{t: t, h: h}
+	c.ok("POST", "/auth/login", map[string]string{"username": name, "password": pass})
+	start := c.ok("POST", "/me/security/mfa/totp/enroll/start", map[string]string{"password": pass})
+	secret := secretOf(t, start["otpauth_uri"].(string))
+	code, _ := totp.GenerateCode(secret, time.Now().Add(-30*time.Second))
+	c.ok("POST", "/me/security/mfa/totp/enroll/confirm", map[string]string{"code": code})
+	return secret
+}
+
+// No answer may tell a right password from a wrong one: unknown user, wrong
+// password, a disabled account, the right password with no code, a wrong
+// code, or with the second-factor limit hit — all get the same status, body
+// and cookie. (Only the hook sees the difference.)
+func TestLoginFailuresLookIdentical(t *testing.T) {
+	h := mfaHandler(t, true)
+	enrolTOTP(t, h, "admin", "s3cretpass")
+	h.svc.Accounts.Create("off", "offpass123", accounts.RoleUser)
+	h.svc.Accounts.SetActive("off", false)
+	var reasons []string
+	h.onLoginFail = func(r string) { reasons = append(reasons, r) }
+
+	type answer struct {
+		code   int
+		body   string
+		cookie string
+	}
+	n := 0
+	try := func(user, pass, code string) answer {
+		// A new source IP each time, so goauth's per-IP limit on the first
+		// step (applied before the password is checked: no oracle) stays
+		// out of the way and only the second-factor limit is exercised.
+		n++
+		c := &client{t: t, h: h, remote: "198.51.100." + strconv.Itoa(n) + ":1"}
+		rr := c.req("POST", "/auth/login", map[string]string{"username": user, "password": pass, "code": code})
+		return answer{rr.Code, strings.TrimSpace(rr.Body.String()), strings.Join(rr.Header().Values("Set-Cookie"), "|")}
+	}
+	cases := map[string]answer{
+		"unknown user":         try("ghost", "whatever12", "123456"),
+		"wrong password":       try("admin", "wrongpass1", "123456"),
+		"disabled":             try("off", "offpass123", ""),
+		"right pw, no code":    try("admin", "s3cretpass", ""),
+		"right pw, wrong code": try("admin", "s3cretpass", "000000"),
+		"right pw, junk code":  try("admin", "s3cretpass", "not-a-code"),
+	}
+	// Then hammer wrong codes with the right password until goauth's
+	// second-factor limit trips: still the same answer, never a 429.
+	for i := 0; i < 8; i++ {
+		cases["mfa limit "+string(rune('0'+i))] = try("admin", "s3cretpass", "111111")
+	}
+	ref := cases["wrong password"]
+	for name, a := range cases {
+		if a != ref {
+			t.Errorf("%s answers differently:\n  %+v\nvs %+v", name, a, ref)
+		}
+	}
+	if ref.code != http.StatusUnauthorized || !strings.Contains(ref.body, loginFailed) {
+		t.Fatalf("failure answer: %+v", ref)
+	}
+	seen := map[string]bool{}
+	for _, r := range reasons {
+		seen[r] = true
+	}
+	if !seen["password"] || !seen["no-code"] || !seen["code"] || !seen["code-throttled"] {
+		t.Fatalf("the hook should see the real reasons: %v", reasons)
+	}
+}
+
+// The old second step is gone: a pending login can't be finished separately.
+func TestNoSeparateMFAStep(t *testing.T) {
+	h := mfaHandler(t, true)
+	enrolTOTP(t, h, "admin", "s3cretpass")
+	c := &client{t: t, h: h}
+	c.req("POST", "/auth/login", map[string]string{"username": "admin", "password": "s3cretpass"})
+	if rr := c.req("POST", "/auth/login/mfa/verify", map[string]string{"method": "totp", "code": "123456"}); rr.Code == http.StatusOK {
+		t.Fatal("the two-step verify endpoint still answers")
+	}
 }

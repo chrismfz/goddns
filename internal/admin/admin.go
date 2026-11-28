@@ -8,7 +8,6 @@ package admin
 import (
 	"bufio"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -58,6 +57,8 @@ type Handler struct {
 	throttle *loginThrottle // current-password re-checks on the account page
 	inner    http.Handler   // the session-wrapped router
 	secMux   http.Handler   // goauth's /me/security routes
+
+	onLoginFail func(reason string) // test hook: why a login failed (the answer hides it)
 
 	// proxyStats returns the live per-host traffic snapshot; nil ⇒ the proxy is
 	// off (or stats not wired) and the dashboard hides the traffic panel.
@@ -187,11 +188,8 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(loginJS)
 		return
-	case "/auth/login":
-		h.auditedLogin(w, r, peerStr, h.auth.LoginHandler())
-		return
-	case "/auth/login/mfa/verify":
-		h.auditedLogin(w, r, peerStr, h.auth.LoginMFAVerifyHandler())
+	case "/auth/login": // user + password + code in one step (login.go)
+		h.handleAuthLogin(w, r, peerStr)
 		return
 	case "/static/security.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -634,37 +632,6 @@ func nsVerdictView(v service.NSVerdict) (status, class string) {
 		return "no NS", "muted"
 	default:
 		return "", ""
-	}
-}
-
-// auditedLogin runs one of goauth's JSON login steps and writes the outcome
-// to goddns's admin-audit log too (goauth's own auth_log has every attempt).
-func (h *Handler) auditedLogin(w http.ResponseWriter, r *http.Request, peer string, next http.Handler) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	// Login CSRF: a cross-site page must not sign the victim's browser into
-	// another account (see jsonGuard).
-	if !h.jsonGuard(w, r, peer) {
-		return
-	}
-	rec := &loginRecorder{ResponseWriter: w, status: http.StatusOK}
-	next.ServeHTTP(rec, r)
-	var body struct {
-		Username    string `json:"username"`
-		MFARequired bool   `json:"mfa_required"`
-	}
-	_ = json.Unmarshal(rec.body, &body)
-	switch {
-	case rec.status == http.StatusOK && body.MFARequired:
-		h.audit("?", peer, "login-password-ok mfa-pending")
-	case rec.status == http.StatusOK:
-		h.audit(body.Username, peer, "login-ok")
-	case rec.status == http.StatusTooManyRequests:
-		h.audit("?", peer, "login-throttled")
-	default:
-		h.audit("?", peer, "login-failed status=%d", rec.status)
 	}
 }
 

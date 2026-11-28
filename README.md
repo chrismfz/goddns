@@ -427,8 +427,10 @@ someone who lost their phone.
 **Two-factor sign-in (TOTP).** On the **account** page any login can set up
 an authenticator app: scan the QR code (Google Authenticator, Aegis,
 1Password, ...), confirm one code, and save the recovery codes shown once.
-From then on the login asks for a 6-digit code after the password (or a
-recovery code, each usable once). Every change there re-checks the password.
+From then on the login form takes the 6-digit code together with the
+password, in one step (or a recovery code, each usable once) — so a wrong
+password and a right one with a wrong code get the **same** answer, and
+guessing passwords learns nothing without the phone. Every change there re-checks the password.
 **Admins must have it** (`[admin] require_mfa`, on by default): an admin
 without an authenticator is sent to the account page to set one up and can't
 reach anything else until it does, and can't turn it off again — if a phone is
