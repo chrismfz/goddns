@@ -572,3 +572,21 @@ func TestLoginRefusesCrossSite(t *testing.T) {
 		t.Fatalf("own origin: %d", c)
 	}
 }
+
+// The login form is shaped like gsc-mcp's, which password managers fill
+// completely (user, password AND the TOTP code): ids + <label for>,
+// username/password/code names, and a 6-digit numeric code field.
+func TestLoginFormIsAutofillFriendly(t *testing.T) {
+	h, _ := newHandler(t, mkConfig(t, ""))
+	body := do(h, "GET", "/login", "127.0.0.1:1", nil, nil).Body.String()
+	for _, want := range []string{
+		`<label for="login-username">`, `id="login-username" name="username" type="text" autocomplete="username"`,
+		`<label for="login-password">`, `id="login-password" name="password" type="password" autocomplete="current-password"`,
+		`<label for="login-code"`, `id="login-code" name="code" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]*" maxlength="6"`,
+		`id="use-recovery"`, `autocomplete="on"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("login page lacks %s", want)
+		}
+	}
+}
