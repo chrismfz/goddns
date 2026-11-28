@@ -115,10 +115,11 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 <main style="max-width:340px;margin-top:12vh">
 <div class="b" style="color:#18bcf2;font-size:1.3rem;margin-bottom:1rem">goddns admin</div>
 <div id="msg" class="card" style="border-color:#5a2230;color:#ff8aa6;display:none"></div>
-<form id="pw-form" class="card" method="post" action="/auth/login">
-<div><label>user</label><input name="user" autofocus autocomplete="username" style="width:100%"></div>
-<div style="margin-top:.6rem"><label>password</label><input name="pass" type="password" autocomplete="current-password" style="width:100%"></div>
-<div style="margin-top:.6rem"><label>authenticator code <span class="muted">(or a recovery code; empty if you have none)</span></label><input name="code" inputmode="numeric" autocomplete="one-time-code" style="width:100%"></div>
+<form id="pw-form" class="card" method="post" action="/auth/login" autocomplete="on">
+<div><label for="login-username">user</label><input id="login-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required style="width:100%"></div>
+<div style="margin-top:.6rem"><label for="login-password">password</label><input id="login-password" name="password" type="password" autocomplete="current-password" required style="width:100%"></div>
+<div style="margin-top:.6rem"><label for="login-code" id="login-code-label">code</label><input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]*" maxlength="6" style="width:100%;font-size:1.2rem;letter-spacing:.35em;text-align:center"></div>
+<div class="muted" style="font-size:.72rem;margin-top:.3rem"><a href="#" id="use-recovery">use a recovery code instead</a> · leave empty if your login has no authenticator</div>
 <div style="margin-top:.9rem"><button type="submit">sign in</button></div>
 </form>
 <noscript><div class="card warn">Signing in needs JavaScript (one small script from this server).</div></noscript>
