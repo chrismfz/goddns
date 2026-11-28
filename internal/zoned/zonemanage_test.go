@@ -60,3 +60,55 @@ func TestZonedZoneCreateDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// zone-enable / zone-disable through the helper: it runs the preflight on
+// ITS config, writes only on apply, and flags a refusal.
+func TestZonedEditable(t *testing.T) {
+	dir := t.TempDir()
+	zf := filepath.Join(dir, "static.example.hosts")
+	os.WriteFile(zf, []byte("$TTL 3600\n@ IN SOA ns1.example.com. h.example.com. 1 3600 600 2419200 300\n@ IN NS ns1.example.com.\n"), 0o640)
+	list := filepath.Join(dir, "editable-zones")
+	inv := &named.Inventory{Zones: []named.Zone{
+		{Name: "static.example", Type: "master", Path: zf},
+		{Name: "dyn.example", Type: "master", Dynamic: true, Path: zf},
+	}}
+	srv := &Server{
+		Cfg: func() (*config.Config, error) { return &config.Config{}, nil },
+		zoneMgr: func(*config.Config) *zonemgr.Manager {
+			return &zonemgr.Manager{LockDir: filepath.Join(dir, "l"), EditableFile: list,
+				Inv: func() (*named.Inventory, error) { return inv, nil }}
+		},
+	}
+	sock := filepath.Join(dir, "zoned.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Serve(ctx, ln)
+
+	resp, err := Call(sock, Request{Zone: "static.example", Action: "zone-enable"})
+	if err != nil || !resp.Changed || resp.File != zf {
+		t.Fatalf("preview: %+v %v", resp, err)
+	}
+	if _, err := os.Stat(list); !os.IsNotExist(err) {
+		t.Fatal("preview wrote the list")
+	}
+	if _, err := Call(sock, Request{Zone: "static.example", Action: "zone-enable", Apply: true}); err != nil {
+		t.Fatal(err)
+	}
+	if z, _ := zonemgr.ReadEditableFile(list); len(z) != 1 || z[0] != "static.example" {
+		t.Fatalf("list: %v", z)
+	}
+	resp, err = Call(sock, Request{Zone: "dyn.example", Action: "zone-enable", Apply: true})
+	if err == nil || resp == nil || !resp.Refused {
+		t.Fatalf("a dynamic zone must be a flagged refusal: %+v %v", resp, err)
+	}
+	if _, err := Call(sock, Request{Zone: "static.example", Action: "zone-disable", Apply: true}); err != nil {
+		t.Fatal(err)
+	}
+	if z, _ := zonemgr.ReadEditableFile(list); len(z) != 0 {
+		t.Fatalf("after disable: %v", z)
+	}
+}

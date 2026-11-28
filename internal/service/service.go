@@ -181,7 +181,7 @@ func RecordEditor(cfg *config.Config, snap recordmut.Snapshotter) *recordmut.Edi
 // FileEditor builds the file-as-truth editor for enabled static zones.
 func FileEditor(cfg *config.Config) *filezone.Editor {
 	return &filezone.Editor{NamedConf: cfg.NamedConf, DNSServer: cfg.DNSServer,
-		Editable: zonemgr.EditableZones(cfg.EditableZones, cfg.ManagedInclude), Keep: cfg.HistoryKeep}
+		Editable: zonemgr.EditableZonesFor(cfg), Keep: cfg.HistoryKeep}
 }
 
 // EditsInPlace is THE routing rule for a record edit: true when zone is an

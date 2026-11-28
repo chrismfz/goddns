@@ -113,6 +113,7 @@ users = ["admin:` + string(hash) + `"]
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	c.EditableZonesFile = filepath.Join(filepath.Dir(conf), "editable-zones") // never the live /etc/goddns one
 	return c
 }
 

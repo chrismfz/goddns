@@ -41,6 +41,10 @@ type Manager struct {
 	ZoneDir   string // where new zone files go
 	LockDir   string // advisory lock lives here (default /var/lib/goddns/zonelocks)
 
+	// The static-zone edit allowlist's other halves, for SetEditable.
+	EditableFile   string   // the editable-zones file (editable_zones_file)
+	ConfigEditable []string // goddns.conf editable_zones
+
 	Inv        func() (*named.Inventory, error)        // default: named-checkconf -p + Parse
 	CheckZone  func(zone string, content []byte) error // default: named-checkzone
 	CheckConf  func() error                            // default: named-checkconf <NamedConf>
@@ -133,24 +137,7 @@ func (m *Manager) now() time.Time {
 	return time.Now()
 }
 
-func (m *Manager) lock() (func(), error) {
-	dir := m.LockDir
-	if dir == "" {
-		dir = "/var/lib/goddns/zonelocks"
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "managed-include.lock"), os.O_CREATE|os.O_RDWR, 0o640)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
-}
+func (m *Manager) lock() (func(), error) { return m.lockName("managed-include.lock") }
 
 func (m *Manager) ready() error {
 	if m.Include == "" || m.ZoneDir == "" {
@@ -584,17 +571,27 @@ func ExplainCheckConf(err error, namedConf, include string) error {
 // ForConfig builds the production Manager from goddns's config.
 func ForConfig(cfg *config.Config) *Manager {
 	return &Manager{NamedConf: cfg.NamedConf, Include: cfg.ManagedInclude, ZoneDir: cfg.ManagedZoneDir,
-		DNSServer: cfg.DNSServer, Hostmaster: cfg.ZoneHostmaster}
+		DNSServer: cfg.DNSServer, Hostmaster: cfg.ZoneHostmaster,
+		EditableFile: cfg.EditableZonesFile, ConfigEditable: cfg.EditableZones}
 }
 
 // EditableZones is the static-zone edit allowlist: the operator's
-// editable_zones plus every zone in the managed include (goddns created
-// them for editing). An unreadable include adds nothing — never a reason to
-// widen the list.
-func EditableZones(configured []string, include string) []string {
+// editable_zones, every zone in the managed include (goddns created them for
+// editing) and the zones in the editable-zones file (enabled from the UI or
+// `goddns zone enable`). An unreadable include or file adds nothing — never a
+// reason to widen the list.
+func EditableZones(configured []string, include, file string) []string {
 	out := append([]string(nil), configured...)
 	if z, err := ManagedZones(include); err == nil {
 		out = append(out, z...)
 	}
+	if z, err := ReadEditableFile(file); err == nil {
+		out = append(out, z...)
+	}
 	return out
+}
+
+// EditableZonesFor is EditableZones for cfg.
+func EditableZonesFor(cfg *config.Config) []string {
+	return EditableZones(cfg.EditableZones, cfg.ManagedInclude, cfg.EditableZonesFile)
 }

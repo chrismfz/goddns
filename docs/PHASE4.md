@@ -224,6 +224,16 @@ goddns now **writes static zone files** — the thing to be careful about.
    not-panel-managed check that **fails closed** on unknown (S4). goddns never
    edits a zone not on it, nor a panel/dynamic zone. The option-(b) helper reads
    the allowlist from a path the daemon cannot write.
+   **Revised 2026-11:** the admin UI may now *ask* for a zone to be enabled or
+   disabled. The allowlist moved out of goddns.conf into `editable_zones_file`,
+   still written only by root: the request goes to `goddns-zoned`, which
+   re-runs the fail-closed preflight (static master, not dynamic, real file,
+   no symlink, not panel-managed, parses) against its own config and audits
+   on its side. Cost accepted: a compromised daemon can now enable any static
+   master zone that passes the preflight (before, only ones the operator had
+   listed); it still can't touch dynamic/slave/panel zones or write the list
+   itself. goddns.conf `editable_zones` stays honoured, and can't be changed
+   from the UI.
 2. **Concurrency** → advisory `flock(LOCK_EX)` held across the read-modify-write +
    a **byte-compare under the lock** before writing (M1) — not stat/mtime
    comparison. Stated as a narrowed window vs `nano`, not a guarantee.

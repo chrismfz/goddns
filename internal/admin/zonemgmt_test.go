@@ -70,3 +70,60 @@ func TestZoneCreateDeleteUI(t *testing.T) {
 		t.Fatalf("user create: %d", rr.Code)
 	}
 }
+
+// /zone/editable: a first POST shows what it does and writes nothing,
+// confirm=1 writes the list, and a user-role login never reaches it.
+// (No GET /zone here: the zone view AXFRs from a live server.)
+func TestZoneEditableUI(t *testing.T) {
+	c := mkConfig(t, "")
+	h, _ := newHandler(t, c)
+	dir := t.TempDir()
+	zf := filepath.Join(dir, "static.example.hosts")
+	os.WriteFile(zf, []byte("$TTL 3600\n@ IN SOA ns1.example.com. h.example.com. 1 3600 600 2419200 300\n@ IN NS ns1.example.com.\n"), 0o640)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "static.example", Type: "master", Path: zf}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	h.svc.ZoneMgr = func(cfg *config.Config) *zonemgr.Manager {
+		return &zonemgr.Manager{LockDir: filepath.Join(dir, "l"), EditableFile: cfg.EditableZonesFile,
+			Inv: func() (*named.Inventory, error) { return inv, nil }}
+	}
+	admin := login(t, h)
+	csrf := h.csrfFor("admin")
+
+	rr := do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "enable"}, admin)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), zf) || !strings.Contains(rr.Body.String(), `name="confirm" value="1"`) {
+		t.Fatalf("preview: %d %s", rr.Code, rr.Body.String())
+	}
+	if _, err := os.Stat(c.EditableZonesFile); !os.IsNotExist(err) {
+		t.Fatal("preview wrote the list")
+	}
+	rr = do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "enable", "confirm": "1"}, admin)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply: %d %s", rr.Code, rr.Body.String())
+	}
+	if z, _ := zonemgr.ReadEditableFile(c.EditableZonesFile); len(z) != 1 || z[0] != "static.example" {
+		t.Fatalf("list: %v", z)
+	}
+	// Enabling again: no silent redirect, it says it already is.
+	rr = do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "enable", "confirm": "1"}, admin)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "already enabled") {
+		t.Fatalf("already: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "bogus"}, admin); rr.Code != http.StatusBadRequest {
+		t.Fatalf("bad action: %d", rr.Code)
+	}
+	if rr := do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": "nope", "zone": "static.example", "action": "disable", "confirm": "1"}, admin); rr.Code != http.StatusBadRequest {
+		t.Fatalf("bad csrf: %d", rr.Code)
+	}
+	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "add", "name": "lee", "pass": "leepass123", "role": "user"}, admin)
+	lee := loginAs(t, h, "lee", "leepass123")
+	if rr := do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": h.csrfFor("lee"), "zone": "static.example", "action": "disable", "confirm": "1"}, lee); rr.Code != http.StatusForbidden {
+		t.Fatalf("user: %d", rr.Code)
+	}
+	rr = do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "disable", "confirm": "1"}, admin)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("disable: %d", rr.Code)
+	}
+	if z, _ := zonemgr.ReadEditableFile(c.EditableZonesFile); len(z) != 0 {
+		t.Fatalf("after disable: %v", z)
+	}
+}

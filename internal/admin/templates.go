@@ -27,6 +27,7 @@ const (
 	accountTmpl        = "account"
 	userHomeTmpl       = "userhome"
 	zoneConfirmTmpl    = "zoneconfirm"
+	editableConfTmpl   = "editableconfirm"
 )
 
 var tmpls = template.Must(template.Must(template.Must(template.New("").Parse(pages)).Parse(userPages)).Parse(zonePages))
@@ -363,6 +364,22 @@ read-only view, add it to the named group:<br>
 {{end}}
 </main></body></html>{{end}}
 
+{{define "editableconfirm"}}{{template "head" .}}{{template "topbar" .}}
+<div class="subnav"><a href="/zone?name={{.Zone}}">&larr; {{.Zone}}</a><span class="here">{{.Action}} in-place editing</span></div>
+<main><div class="card" style="font-size:.86rem">
+{{if .Already}}<div><b>{{.Zone}}</b> is already {{.Action}}d for in-place editing (per the root helper).</div>
+{{if .ListErr}}<div class="warn" style="margin-top:.4rem">The daemon can't read <code>{{.List}}</code>: {{.ListErr}}</div>{{end}}
+<div style="margin-top:.8rem"><a href="/zone?name={{.Zone}}">back to {{.Zone}}</a></div>
+</div></main></body></html>{{else}}
+{{if eq .Action "enable"}}<div><b>{{.Zone}}</b> is a static master zone goddns can edit in place.</div>
+<div class="muted" style="margin-top:.3rem">file: <code>{{.File}}</code></div>
+<div style="margin-top:.5rem">Enabling adds it to <code>{{.List}}</code> (through the root helper). From then on record add/del and restore here edit the zone file in place: only the changed lines are rewritten, it is checkzoned, backed up and reloaded, and a concurrent hand edit is refused, not clobbered. Your own <code>nano</code> edits keep working.</div>
+{{else}}<div>Disabling removes <b>{{.Zone}}</b> from <code>{{.List}}</code>. The zone itself is not touched; goddns just stops editing it (read-only view and history stay).</div>{{end}}
+{{if .Stale}}<div class="warn" style="margin-top:.5rem">Also in <code>{{.List}}</code> but not served by named.conf right now: {{range $i, $z := .Stale}}{{if $i}}, {{end}}<code>{{$z}}</code>{{end}}. They stay listed (maybe just commented out); if one is gone for good, <code>goddns zone disable &lt;zone&gt;</code>.</div>{{end}}
+<form method="post" action="/zone/editable" style="margin-top:.8rem"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Zone}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="confirm" value="1">
+<button {{if eq .Action "disable"}}class="danger" {{end}}type="submit">{{.Action}} {{.Zone}}</button> <a href="/zone?name={{.Zone}}" style="margin-left:.6rem">cancel</a></form>
+</div></main></body></html>{{end}}{{end}}
+
 {{define "zoneview"}}{{template "head" .}}{{template "topbar" .}}
 <div class="subnav"><a href="/zones">&larr; zones</a><span class="here">{{.Name}}</span><span class="muted">read-only</span><span class="sp"></span><a href="/zone?name={{.Name}}&amp;history=1">history</a><a href="/zone?name={{.Name}}">refresh</a></div>
 <main>
@@ -386,6 +403,14 @@ This page never edits BIND — it only reads.</div>
 {{if .InConf}}{{if .Dynamic}}<div class="ok" style="margin-top:.3rem">DYNAMIC — updated live{{if .Keys}} via key(s): {{.Keys}}{{end}}. The records below are journal-merged (what BIND actually serves), so you don't need to freeze/thaw to see them.</div>
 {{else if .FileEdit}}<div class="ok" style="margin-top:.3rem">static — enabled for in-place editing. goddns rewrites only the changed line(s) (comments/formatting kept), checkzones, backs up and reloads — and coexists with your <code>nano</code> edits (a concurrent change is refused, not clobbered).</div>
 {{else}}<div class="muted" style="margin-top:.3rem">static — edited by hand in the zone file (nano &rarr; serial+1 &rarr; rndc reload).</div>{{end}}{{end}}
+{{if .EditCSRF}}<div style="margin-top:.4rem;font-size:.8rem">
+{{if .ListErr}}<span class="warn">can't read the editable-zones list: {{.ListErr}}</span>
+{{else if eq .EditSource "managed"}}<span class="muted">a zone goddns created — always editable</span>
+{{else if .CanEnable}}{{if eq .EditSource "config"}}<span class="muted">enabled by <code>editable_zones</code> in goddns.conf. Copy it to the UI-managed list, then drop it from that line:</span> {{end}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="enable"><button type="submit">{{if eq .EditSource "config"}}manage here{{else}}enable in-place editing{{end}}</button></form>
+{{else if eq .EditSource "config"}}<span class="muted">in the UI-managed list and in goddns.conf <code>editable_zones</code> — drop it from that line to be able to disable it here</span>
+{{else if .InList}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="disable"><button class="danger" type="submit">disable in-place editing</button></form>
+{{else if .Blocked}}<span class="muted">in-place editing can't be enabled: {{.Blocked}}</span>{{end}}
+</div>{{end}}
 </div>
 
 <table><thead><tr><th>name</th><th>TTL</th><th>type</th><th>data</th>{{if .Editable}}<th></th>{{end}}</tr></thead><tbody>
