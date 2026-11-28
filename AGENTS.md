@@ -20,7 +20,7 @@ What lives on that host (do not touch unless the user explicitly asks):
 | BIND config | `/etc/named.conf` (hand-owned), `/etc/named/goddns-zones.conf` (goddns-managed include) |
 | Zones | `/var/named/*` — `myip.gr`, `ddns.myip.gr`, `_acme-challenge.*`, `syscode.gr`, `i-eglezakis.gr`, reverse `49.54.84.in-addr.arpa`, `116.153.194.in-addr.arpa`, `2a14:4281/4280::` ip6.arpa |
 | goddns config | `/etc/goddns/goddns.conf`, `/etc/goddns/proxy.d/*.conf`, `/etc/goddns/tsig.keys`, `/etc/goddns/goddns.env`, `/etc/goddns/certs/` |
-| goddns state | `/var/lib/goddns/goddns.db` (DDNS tokens, users, grants, API tokens, zone snapshots), `admin.secret`, `acme/`, `zonebackups/`, `zonelocks/` |
+| goddns state | `/var/lib/goddns/goddns.db` (DDNS records, grants, API tokens, zone snapshots, the pre-goauth users table), `auth.db` + `sessions.db` + `mfa.key` (goauth: logins, sessions, TOTP — `mfa.key` encrypts the TOTP secrets), `admin.secret` (CSRF key), `acme/`, `zonebackups/`, `zonelocks/` |
 | Services | `goddns.service` (`serve`, user `goddns`, :8245 DDNS, :443/:80 proxy+admin, :5900 iDRAC console), `goddns-zoned.service` (root helper, `/run/goddns/zoned.sock`) |
 | Binary | `/usr/bin/goddns` — installed from the rpm, never from a local build |
 | Hand backups in `/root` | `*.hosts.bak*`, `*.pre-ngmtest-*`, `named.conf.bak.*`, `ddns.key.bak.*` — **never delete or "clean up"** |
@@ -81,7 +81,8 @@ command, against what path, and how to roll it back.
 - `internal/config` — TOML loader, hot reload, proxy.d merge.
 - `internal/service` — the one funnel for operator actions.
 - `internal/admin` — web UI (thin front over service). `internal/api` — `/api/v1`.
-- `internal/store` — SQLite (records, users, grants, api_tokens, snapshots, proxy_traffic).
+- `internal/store` — SQLite goddns.db (records, grants, api_tokens, snapshots, proxy_traffic; the old users table only for the one-time migration).
+- `internal/accounts` — logins via goauth (github.com/chrismfz/goauth); `acctest` opens one in a test's temp dir.
 - `internal/zonemgr`, `zonefile`, `filezone`, `zoned`, `recordmut`, `named` — zone side.
 - `internal/proxy`, `vhostmut`, `tlsmgr` — reverse proxy, proxy.d fragments, certs.
 - `BACKLOG.md` is the roadmap; `docs/PHASE*.md` the design notes.
@@ -131,6 +132,8 @@ The user asks for it in this conversation (§0). Then, from the checkout (`cd /r
 TS=$(date +%Y%m%d-%H%M%S); mkdir -p /root/deploy-snap; echo "$TS" > /root/deploy-snap/LAST
 cp -a /etc/goddns/goddns.conf /etc/goddns/goddns.conf.bak-$TS
 sqlite3 /var/lib/goddns/goddns.db ".backup /var/lib/goddns/goddns.db.bak-$TS"
+[ -f /var/lib/goddns/auth.db ] && sqlite3 /var/lib/goddns/auth.db ".backup /var/lib/goddns/auth.db.bak-$TS"
+[ -f /var/lib/goddns/mfa.key ] && cp -a /var/lib/goddns/mfa.key /var/lib/goddns/mfa.key.bak-$TS
 scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export; must exit 0
 rpm -q goddns                                             # note the rollback version
 ```
@@ -152,7 +155,11 @@ diff -r /root/deploy-snap/$TS-before /root/deploy-snap/$TS-after
   change was meant to edit it: `myip.gr`, the reverse zones, `syscode.gr`, etc.
   Dynamic ones (`ddns.*`, `_acme-challenge.*`) may differ.
 - Also check: the DDNS endpoint on :8245 and the admin login page answer as before.
+- Logins: `goddns user list` shows every expected login, and an admin can sign
+  in to the UI.
 - If anything is off, roll back first, investigate second:
   - `dnf downgrade goddns-<previous>`
   - restore the `.bak-$TS` config
   - `systemctl restart goddns goddns-zoned`
+  - A rollback to a version before goauth uses goddns.db's old users table
+    again: logins added, removed or re-passworded since then are not in it.

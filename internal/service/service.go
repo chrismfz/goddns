@@ -46,13 +46,11 @@ type Store interface {
 	SnapshotByID(id int64) (store.Snapshot, bool, error)
 	SnapshotPut(zone string, serial uint32, content string, keep int) (int64, error)
 
-	UserAdd(name, passHash, role string) (store.User, error)
-	UserGet(name string) (store.User, error)
+	// The old users table (logins now live in goauth): read once by
+	// MigrateLegacyUsers; PurgeUser drops what goddns keeps for a deleted
+	// login (grants, DDNS records, API tokens, and its old users row).
 	UserList() ([]store.User, error)
-	UserSetPassword(name, passHash string) error
-	UserSetRole(name, role string) error
-	UserSetDisabled(name string, disabled bool) error
-	UserDel(name string) error
+	PurgeUser(name string) error
 
 	APITokenAdd(user, name string, scopes, allowNets []string, expires time.Time) (store.APIToken, string, error)
 	APITokenLookup(tok string) (store.APIToken, error)
@@ -83,6 +81,9 @@ type Actor struct {
 type Service struct {
 	cfg   func() *config.Config // live config (hot-reloaded)
 	store Store
+
+	// Accounts is where logins live (goauth, via accounts.Store).
+	Accounts Accounts
 
 	// ConfPath locates goddns.conf (and so proxy.d/); empty ⇒ vhost editing off.
 	ConfPath string

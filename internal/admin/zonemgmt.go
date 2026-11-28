@@ -19,7 +19,7 @@ func (h *Handler) assignable(a service.Actor) []string {
 	}
 	var out []string
 	for _, u := range us {
-		if u.Role == service.RoleUser && !u.Config && !u.Shadowed && !u.Disabled {
+		if u.Role == service.RoleUser && !u.Disabled {
 			out = append(out, u.Name)
 		}
 	}

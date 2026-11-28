@@ -93,7 +93,7 @@ func (s *Service) ZoneCreate(a Actor, zone string, ns []string, assignTo string,
 	}
 	assignTo = strings.TrimSpace(assignTo)
 	if assignTo != "" {
-		if _, err := s.dbUser(assignTo); err != nil {
+		if _, err := s.account(assignTo); err != nil {
 			return nil, err
 		}
 	}

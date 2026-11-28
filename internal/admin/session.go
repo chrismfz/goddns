@@ -8,9 +8,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
-	"time"
 )
 
 const minSecretLen = 16
@@ -49,47 +46,6 @@ func macB64(secret []byte, parts ...string) string {
 		m.Write([]byte{0})
 	}
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
-}
-
-// newSession returns "b64(user)|exp.sig". The user is base64-encoded so the
-// '|' separator can never be ambiguous. The MAC also covers credFP (the
-// user's current bcrypt hash), so changing the password invalidates every
-// existing session for that user.
-func newSession(secret []byte, credFP, user string, ttl time.Duration) string {
-	exp := time.Now().Add(ttl).Unix()
-	msg := base64.RawURLEncoding.EncodeToString([]byte(user)) + "|" + strconv.FormatInt(exp, 10)
-	return msg + "." + macB64(secret, msg, credFP)
-}
-
-// parseSession validates a token. lookup returns the user's current credFP
-// (bcrypt hash) and whether the user still exists — so removing a user, or
-// changing their password, invalidates outstanding sessions immediately.
-func parseSession(secret []byte, tok string, lookup func(string) (string, bool)) (string, bool) {
-	msg, sig, ok := strings.Cut(tok, ".")
-	if !ok {
-		return "", false
-	}
-	b64user, expS, ok := strings.Cut(msg, "|")
-	if !ok {
-		return "", false
-	}
-	userB, err := base64.RawURLEncoding.DecodeString(b64user)
-	if err != nil {
-		return "", false
-	}
-	user := string(userB)
-	exp, err := strconv.ParseInt(expS, 10, 64)
-	if err != nil || time.Now().Unix() > exp {
-		return "", false
-	}
-	credFP, ok := lookup(user)
-	if !ok {
-		return "", false
-	}
-	if subtle.ConstantTimeCompare([]byte(macB64(secret, msg, credFP)), []byte(sig)) != 1 {
-		return "", false
-	}
-	return user, true
 }
 
 // csrfToken binds the CSRF value to the user AND their current credential,

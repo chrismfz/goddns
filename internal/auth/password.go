@@ -216,3 +216,13 @@ func Burn(pass string) error {
 	}
 	return nil
 }
+
+// RandomPassword returns a password nobody knows (24 random bytes, base64):
+// for an account that must exist but can't log in until an admin sets one.
+func RandomPassword() (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}

@@ -36,10 +36,11 @@ func (h *Handler) handleUsers(w http.ResponseWriter, r *http.Request, a service.
 	case "enable":
 		err = h.svc.UserSetDisabled(a, name, false)
 	case "passwd":
+		// Resetting your own password here ends your session too (goauth
+		// signs out every session of a login whose password changes).
 		err = h.svc.UserSetPassword(a, name, r.FormValue("pass"))
-		if err == nil && name == a.User {
-			h.setSession(w, a.User) // own reset rotated the fingerprint: stay signed in
-		}
+	case "mfareset":
+		err = h.svc.UserResetMFA(a, name)
 	case "grant":
 		err = h.svc.Grant(a, name, r.FormValue("zone"))
 	case "revoke":
@@ -82,11 +83,10 @@ func (h *Handler) renderUsers(w http.ResponseWriter, a service.Actor, code int, 
 // re-issued afterwards, because the password change rotates the credential
 // fingerprint the old cookie was bound to.
 func (h *Handler) accountData(a service.Actor) map[string]any {
-	p, _, _ := h.svc.Lookup(a.User)
 	toks, _ := h.svc.APITokens(a, a.User)
 	return map[string]any{
 		"Version": h.version, "User": a.User, "Active": "account", "CSRF": h.csrfFor(a.User),
-		"Role": a.Role, "Config": p.Config, "Restricted": a.Role != service.RoleAdmin,
+		"Role": a.Role, "Restricted": a.Role != service.RoleAdmin,
 		"Tokens": toks, "Scopes": service.ScopesFor(a.Role),
 	}
 }
@@ -185,9 +185,8 @@ func (h *Handler) handleAccount(w http.ResponseWriter, r *http.Request, a servic
 		return
 	}
 	h.throttle.ok("acct:" + a.User)
-	h.setSession(w, a.User)
+	// goauth has ended every session of this login, this one included.
 	data["Done"] = true
-	data["CSRF"] = h.csrfFor(a.User)
 	render(w, accountTmpl, data)
 }
 
@@ -216,23 +215,23 @@ const userPages = `
 <main>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
 <div class="card"><table>
-<tr><th>user</th><th>role</th><th>state</th><th>source</th><th>created</th><th>zones</th><th></th></tr>
+<tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>zones</th><th></th></tr>
 {{range .Users}}<tr>
 <td><b>{{.Name}}</b></td><td>{{.Role}}</td>
 <td>{{if .Disabled}}<span class="warn">disabled</span>{{else}}enabled{{end}}</td>
-<td>{{if .Config}}<span class="muted" title="[admin] users in goddns.conf">goddns.conf</span>{{else if .Shadowed}}<span class="warn" title="a goddns.conf user of the same name wins">db (shadowed)</span>{{else}}db{{end}}</td>
+<td>{{if .MFA}}<span class="ok">on</span>{{else}}<span class="muted">off</span>{{end}}</td>
 <td class="muted">{{.Created}}</td>
-<td>{{$u := .Name}}{{range .Zones}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="zone" value="{{.}}"><span>{{.}}</span><button type="submit" title="revoke">×</button></form> {{end}}{{if and (not .Config) (not .Shadowed)}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="grant"><input name="zone" placeholder="zone" size="14"><button type="submit">grant</button></form>{{end}}{{if and .Zones (eq .Role "admin")}} <span class="muted" title="an admin reaches every zone">(unused while admin)</span>{{end}}</td>
-<td>{{if .Shadowed}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="del"><button class="danger" type="submit" title="this row can't log in; delete it so it can't come back if the goddns.conf line is removed">delete</button></form>
-{{else if not .Config}}
+<td>{{$u := .Name}}{{range .Zones}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="zone" value="{{.}}"><span>{{.}}</span><button type="submit" title="revoke">×</button></form> {{end}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="grant"><input name="zone" placeholder="zone" size="14"><button type="submit">grant</button></form>{{if and .Zones (eq .Role "admin")}} <span class="muted" title="an admin reaches every zone">(unused while admin)</span>{{end}}</td>
+<td>
 <form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="role">
 <select name="role"><option value="admin" {{if eq .Role "admin"}}selected{{end}}>admin</option><option value="user" {{if eq .Role "user"}}selected{{end}}>user</option></select><button type="submit">set role</button></form>
 <form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
 {{if .Disabled}}<input type="hidden" name="op" value="enable"><button type="submit">enable</button>{{else}}<input type="hidden" name="op" value="disable"><button type="submit">disable</button>{{end}}</form>
 <form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="passwd">
 <input name="pass" type="password" placeholder="new password" autocomplete="new-password"><button type="submit">reset</button></form>
+{{if .MFA}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="mfareset"><button class="danger" type="submit" title="remove their authenticator, recovery codes and passkeys (lost phone)">reset MFA</button></form>{{end}}
 <form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="del"><button class="danger" type="submit">delete</button></form>
-{{end}}</td></tr>{{end}}
+</td></tr>{{end}}
 </table></div>
 <div class="card"><form method="post" action="/users">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="op" value="add">
@@ -241,7 +240,7 @@ const userPages = `
 <label>role</label> <select name="role"><option value="user">user</option><option value="admin">admin</option></select>
 <button type="submit">add user</button>
 </form>
-<div class="muted" style="font-size:.72rem;margin-top:.6rem">An <b>admin</b> can do everything. A <b>user</b> manages only the zones granted to it — view, history, record edits, restore, and the DDNS tokens in those zones — plus their own password; nothing server-wide. A grant is one zone, not its subzones. Changing a role, password or state ends that user's sessions. goddns.conf <code>[admin] users</code> are always admins and are edited in the file.</div>
+<div class="muted" style="font-size:.72rem;margin-top:.6rem">An <b>admin</b> can do everything. A <b>user</b> manages only the zones granted to it — view, history, record edits, restore, and the DDNS tokens in those zones — plus their own password; nothing server-wide. A grant is one zone, not its subzones. Changing a role, password or state ends that user's sessions.</div>
 </div>
 </main></body></html>{{end}}
 
@@ -260,8 +259,7 @@ const userPages = `
 <div class="subnav"><span class="here">account</span><span class="sp"></span><span class="muted">{{.User}} · {{.Role}}</span></div>
 <main><h2>change your password</h2>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
-{{if .Done}}<div class="card">Password changed. Your other sessions have been signed out.</div>{{end}}
-{{if .Config}}<div class="card">Your login is defined in goddns.conf <code>[admin] users</code>. Change it there (<code>goddns passwd -user {{.User}}</code>); the file hot-reloads.</div>
+{{if .Done}}<div class="card">Password changed. Every session of your login has been signed out, this one too — <a href="/login">sign in again</a>.</div>
 {{else}}<div class="card"><form method="post" action="/account">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div><label>current password</label><input name="current" type="password" autocomplete="current-password" style="width:100%"></div>

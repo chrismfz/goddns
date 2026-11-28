@@ -44,8 +44,14 @@ func renderStatus(w http.ResponseWriter, code int, name string, data any) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	// Locked-down CSP: no scripts at all, inline styles only, forms only to
 	// self. Defence in depth behind html/template auto-escaping.
+	// The login page alone loads one script from this server (goauth's
+	// JSON login): script-src 'self' there, no scripts anywhere else.
+	script := ""
+	if name == loginTmpl {
+		script = "; script-src 'self'; connect-src 'self'"
+	}
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"+script)
 	if code != 0 {
 		w.WriteHeader(code)
 	}
@@ -107,13 +113,19 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 {{define "login"}}{{template "head" .}}
 <main style="max-width:340px;margin-top:12vh">
 <div class="b" style="color:#18bcf2;font-size:1.3rem;margin-bottom:1rem">goddns admin</div>
-{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
-<form method="post" action="/login" class="card">
+<div id="msg" class="card" style="border-color:#5a2230;color:#ff8aa6;display:none"></div>
+<form id="pw-form" class="card" method="post" action="/auth/login">
 <div><label>user</label><input name="user" autofocus autocomplete="username" style="width:100%"></div>
 <div style="margin-top:.6rem"><label>password</label><input name="pass" type="password" autocomplete="current-password" style="width:100%"></div>
 <div style="margin-top:.9rem"><button type="submit">sign in</button></div>
 </form>
+<form id="mfa-form" class="card" method="post" action="/auth/login/mfa/verify" style="display:none">
+<div><label>authenticator code (or a recovery code)</label><input name="code" inputmode="numeric" autocomplete="one-time-code" style="width:100%"></div>
+<div style="margin-top:.9rem"><button type="submit">verify</button></div>
+</form>
+<noscript><div class="card warn">Signing in needs JavaScript (one small script from this server).</div></noscript>
 <div class="muted" style="font-size:.7rem;margin-top:1rem">goddns {{.Version}}</div>
+<script src="/static/login.js"></script>
 </main></body></html>{{end}}
 
 {{/* ddnstable: the DDNS records with help/rotate/delete — the dashboard and a
@@ -544,7 +556,7 @@ This page never edits BIND — it only reads.</div>
 <main><h2>generate a password hash</h2>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
 {{if .Entry}}<div class="card">
-<div class="muted">bcrypt entry for <b>{{.U}}</b> — paste into <code>[admin] users</code> in goddns.conf, or a vhost's <code>basic_auth</code>:</div>
+<div class="muted">bcrypt entry for <b>{{.U}}</b> — paste into a vhost's or the admin's <code>basic_auth</code> gate:</div>
 <div class="tok">{{.Entry}}</div>
 <div class="warn" style="font-size:.78rem;margin-top:.5rem">goddns never rewrites your goddns.conf — paste this yourself; it hot-reloads. (For a proxy vhost you can skip this and just type the password in the vhost form.)</div>
 </div>{{end}}

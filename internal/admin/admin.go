@@ -1,12 +1,14 @@
 // Package admin is the optional built-in web UI: a read-only dashboard
 // (DDNS records, proxy table, log tail) plus DDNS token CRUD. It is served
 // as a vhost on the proxy listener and gated by, in order: a CIDR allowlist,
-// an optional outer HTTP Basic gate, and a login session (signed cookie).
+// an optional outer HTTP Basic gate, and a goauth login session.
 // It can rewrite DNS, so the layers are deliberate — see README.
 package admin
 
 import (
 	"bufio"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -21,6 +23,9 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/chrismfz/goauth"
+
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/proxy"
@@ -29,7 +34,11 @@ import (
 	"github.com/chrismfz/goddns/internal/zonemgr"
 )
 
-const cookieName = "goddns_admin"
+// The admin session cookie is goauth's: __Host-sid (Secure, HttpOnly,
+// SameSite=Strict, Path=/), held server-side in sessions.db.
+
+//go:embed static/login.js
+var loginJS []byte
 
 // Store is the slice of the token store the admin UI needs.
 type Store = service.Store
@@ -40,18 +49,31 @@ type Store = service.Store
 type Handler struct {
 	cfg      func() *config.Config // live config (admin auth + proxy table)
 	svc      *service.Service
-	secret   []byte
+	auth     *goauth.Manager // logins, sessions, MFA
+	secret   []byte          // signs CSRF tokens
 	version  string
-	throttle *loginThrottle
+	throttle *loginThrottle // current-password re-checks on the account page
+	inner    http.Handler   // the session-wrapped router
 
 	// proxyStats returns the live per-host traffic snapshot; nil ⇒ the proxy is
 	// off (or stats not wired) and the dashboard hides the traffic panel.
 	proxyStats func() []proxy.HostStat
 }
 
-func New(cfg func() *config.Config, st Store, secret []byte, version string) *Handler {
-	return &Handler{cfg: cfg, svc: service.New(cfg, st), secret: secret, version: version, throttle: newLoginThrottle()}
+// New builds the admin UI over st (goddns.db) and auth (goauth: the logins,
+// sessions and second factors).
+func New(cfg func() *config.Config, st Store, auth *goauth.Manager, secret []byte, version string) *Handler {
+	svc := service.New(cfg, st)
+	svc.Accounts = accounts.Store{U: auth.Users}
+	h := &Handler{cfg: cfg, svc: svc, auth: auth, secret: secret, version: version, throttle: newLoginThrottle()}
+	// LoadAndSave must wrap everything that reads or writes the session.
+	h.inner = auth.LoadAndSave(http.HandlerFunc(h.route))
+	return h
 }
+
+// Service is the operation layer the UI runs on (the startup migration and
+// checks use it too).
+func (h *Handler) Service() *service.Service { return h.svc }
 
 // SetProxyStats wires the live per-host proxy traffic counters into the
 // dashboard's "Proxy traffic" panel.
@@ -122,10 +144,6 @@ var userPaths = map[string]bool{
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ad := &h.cfg().Admin
 	peer := clientIP(r)
-	peerStr := "?"
-	if peer != nil {
-		peerStr = peer.String()
-	}
 
 	// Layer 1: CIDR allowlist (a real filter, not obscurity).
 	if !ad.IsAllowed(peer) {
@@ -140,20 +158,65 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Layer 3: login session.
+	h.inner.ServeHTTP(w, r)
+}
+
+// route is everything behind the two gates, inside goauth's session
+// middleware: the public login endpoints, then the authenticated pages.
+func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
+	peerStr := "?"
+	if peer := clientIP(r); peer != nil {
+		peerStr = peer.String()
+	}
 	switch r.URL.Path {
 	case "/login":
-		h.handleLogin(w, r, peerStr)
+		if h.auth.IsAuthenticated(r) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		render(w, loginTmpl, map[string]any{"Version": h.version})
+		return
+	case "/static/login.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(loginJS)
+		return
+	case "/auth/login":
+		h.auditedLogin(w, r, peerStr, h.auth.LoginHandler())
+		return
+	case "/auth/login/mfa/verify":
+		h.auditedLogin(w, r, peerStr, h.auth.LoginMFAVerifyHandler())
 		return
 	case "/logout":
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1,
-			HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+		if h.auth.IsAuthenticated(r) {
+			_ = h.auth.Destroy(r)
+		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	// Not signed in: always the login page (goauth's own Require answers
+	// 401 to a non-browser request; this UI is browser-only).
+	if !h.auth.IsAuthenticated(r) {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	h.auth.Require()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.protected(w, r, peerStr)
+	})).ServeHTTP(w, r)
+}
 
-	p, ok := h.session(r)
+// protected serves an authenticated request: goauth has checked the session
+// (active login, current session epoch); goddns resolves its role.
+func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr string) {
+	u, ok := goauth.UserFromContext(r.Context())
 	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	p, _, ok := h.svc.Lookup(u.Username)
+	if !ok { // no goddns role (or just disabled): not a usable login here
+		_ = h.auth.Destroy(r)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -552,76 +615,66 @@ func nsVerdictView(v service.NSVerdict) (status, class string) {
 	}
 }
 
-func (h *Handler) session(r *http.Request) (service.Principal, bool) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return service.Principal{}, false
+// auditedLogin runs one of goauth's JSON login steps and writes the outcome
+// to goddns's admin-audit log too (goauth's own auth_log has every attempt).
+func (h *Handler) auditedLogin(w http.ResponseWriter, r *http.Request, peer string, next http.Handler) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
 	}
-	var p service.Principal
-	user, ok := parseSession(h.secret, c.Value, func(u string) (string, bool) {
-		var fp string
-		var ok bool
-		p, fp, ok = h.svc.Lookup(u)
-		return fp, ok
-	})
-	if !ok {
-		return service.Principal{}, false
+	// Login CSRF: a cross-site page must not sign the victim's browser into
+	// another account. A JSON body can't come from a plain HTML form (that
+	// would need a CORS preflight), and a browser's Origin must be this UI.
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
 	}
-	p.Name = user
-	return p, true
+	if o := r.Header.Get("Origin"); o != "" && !h.sameOrigin(o) {
+		h.audit("?", peer, "login-refused cross-origin=%q", o)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	rec := &loginRecorder{ResponseWriter: w, status: http.StatusOK}
+	next.ServeHTTP(rec, r)
+	var body struct {
+		Username    string `json:"username"`
+		MFARequired bool   `json:"mfa_required"`
+	}
+	_ = json.Unmarshal(rec.body, &body)
+	switch {
+	case rec.status == http.StatusOK && body.MFARequired:
+		h.audit("?", peer, "login-password-ok mfa-pending")
+	case rec.status == http.StatusOK:
+		h.audit(body.Username, peer, "login-ok")
+	case rec.status == http.StatusTooManyRequests:
+		h.audit("?", peer, "login-throttled")
+	default:
+		h.audit("?", peer, "login-failed status=%d", rec.status)
+	}
 }
 
-// setSession issues a session cookie bound to user's current credential
-// fingerprint (after a login, or to keep a user signed in across their own
-// password change, which rotates the fingerprint).
-func (h *Handler) setSession(w http.ResponseWriter, user string) {
-	ttl := time.Duration(h.cfg().Admin.SessionTTL) * time.Hour
-	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: newSession(h.secret, h.credFP(user), user, ttl), Path: "/",
-		MaxAge: int(ttl.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-	})
+// sameOrigin reports whether a browser Origin header is this admin UI.
+func (h *Handler) sameOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), h.cfg().Admin.Host)
 }
 
-func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, peer string) {
-	if r.Method == http.MethodGet {
-		if _, ok := h.session(r); ok {
-			http.Redirect(w, r, "/", http.StatusSeeOther)
-			return
-		}
-		render(w, loginTmpl, map[string]any{"Version": h.version})
-		return
+// loginRecorder keeps the status and (small, JSON) body of a login step.
+type loginRecorder struct {
+	http.ResponseWriter
+	status int
+	body   []byte
+}
+
+func (l *loginRecorder) WriteHeader(code int) { l.status = code; l.ResponseWriter.WriteHeader(code) }
+func (l *loginRecorder) Write(b []byte) (int, error) {
+	if len(l.body) < 4096 {
+		l.body = append(l.body, b...)
 	}
-	// POST
-	user := strings.TrimSpace(r.FormValue("user"))
-	pass := r.FormValue("pass")
-	// Throttle by client IP only (fail2ban-style): this locks an attacking
-	// source without letting anyone lock out a legit account by failing its
-	// login. Throttling runs BEFORE the (expensive) password hash so a flood
-	// can't pin the CPU, regardless of whether basic_auth is set.
-	ipKey := "ip:" + peer
-	if until := h.throttle.blockedUntil(ipKey); !until.IsZero() {
-		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(until).Seconds())+1))
-		renderStatus(w, http.StatusTooManyRequests, loginTmpl, map[string]any{"Version": h.version, "Error": "too many attempts — wait a minute"})
-		h.audit(user, peer, "login-throttled")
-		return
-	}
-	p, ok, err := h.svc.Login(user, pass)
-	if err != nil { // the check couldn't run (hash slots full): not a wrong password
-		w.Header().Set("Retry-After", "5")
-		renderStatus(w, http.StatusServiceUnavailable, loginTmpl, map[string]any{"Version": h.version, "Error": "busy — try again in a few seconds"})
-		h.audit(user, peer, "login-busy")
-		return
-	}
-	if !ok {
-		h.throttle.fail(ipKey)
-		h.audit(user, peer, "login-failed")
-		renderStatus(w, http.StatusUnauthorized, loginTmpl, map[string]any{"Version": h.version, "Error": "invalid credentials"})
-		return
-	}
-	h.throttle.ok(ipKey)
-	h.setSession(w, p.Name)
-	h.audit(p.Name, peer, "login-ok role=%s", p.Role)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	return l.ResponseWriter.Write(b)
 }
 
 func stampTime(t time.Time) string {

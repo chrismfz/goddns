@@ -3,54 +3,45 @@ package service
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/chrismfz/goddns/internal/auth"
 	"github.com/chrismfz/goddns/internal/config"
 )
 
-func confAdmin(t *testing.T, name, pass string) string {
-	h, _ := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.MinCost)
-	return name + ":" + string(h)
-}
-
-func TestLoginAndLookup(t *testing.T) {
+func TestLookupFollowsTheAccount(t *testing.T) {
 	s, _, _, _ := newSvc(t, "")
-	s.cfg().Admin.Users = []string{confAdmin(t, "root", "rootpass1")}
 	if err := s.UserAdd(who, "alice", "alicepass1", RoleUser); err != nil {
 		t.Fatal(err)
 	}
-	if p, ok, _ := s.Login("root", "rootpass1"); !ok || p.Role != RoleAdmin || !p.Config {
-		t.Fatalf("config admin login: %+v %v", p, ok)
+	p, fp1, ok := s.Lookup("alice")
+	if !ok || p.Role != RoleUser || p.Name != "alice" {
+		t.Fatalf("lookup: %+v %v", p, ok)
 	}
-	if p, ok, _ := s.Login("alice", "alicepass1"); !ok || p.Role != RoleUser || p.Config {
-		t.Fatalf("db user login: %+v %v", p, ok)
+	if _, _, ok := s.Lookup("nobody"); ok {
+		t.Fatal("unknown login resolved")
 	}
-	for _, c := range [][2]string{{"alice", "wrongpass1"}, {"nobody", "whatever1"}, {"root", "alicepass1"}} {
-		if _, ok, _ := s.Login(c[0], c[1]); ok {
-			t.Fatalf("login %v accepted", c)
-		}
-	}
-
-	// The fingerprint changes on a role change, a password change; a
-	// disabled user doesn't resolve at all — each ends existing sessions.
-	_, fp1, ok := s.Lookup("alice")
-	if !ok {
-		t.Fatal("lookup alice")
-	}
+	// The fingerprint (CSRF binding) carries the role, so a role change moves
+	// it at once. (A password change moves goauth's updated_at, whose
+	// resolution is a second — but goauth ends the login's sessions then
+	// anyway.) A disabled login doesn't resolve at all.
 	s.UserSetRole(who, "alice", RoleAdmin)
 	_, fp2, _ := s.Lookup("alice")
-	s.UserSetPassword(who, "alice", "newpass123")
-	_, fp3, _ := s.Lookup("alice")
-	if fp1 == fp2 || fp2 == fp3 {
-		t.Fatal("fingerprint did not change on role/password change")
+	if fp1 == fp2 {
+		t.Fatalf("fingerprint did not move on a role change: %q", fp1)
 	}
+	if err := s.UserSetPassword(who, "alice", "newpass123"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Accounts.Verify("alice", "newpass123"); err != nil {
+		t.Fatalf("new password: %v", err)
+	}
+	s.UserAdd(who, "keep", "keeppass12", RoleAdmin) // so disabling alice passes the guard
 	s.UserSetDisabled(who, "alice", true)
 	if _, _, ok := s.Lookup("alice"); ok {
 		t.Fatal("disabled user still resolves")
-	}
-	if _, ok, _ := s.Login("alice", "newpass123"); ok {
-		t.Fatal("disabled user logged in")
 	}
 }
 
@@ -87,6 +78,7 @@ func TestUserRoleIsFailClosed(t *testing.T) {
 		checks["UserSetDisabled"] = s.UserSetDisabled(a, "alice", true)
 		checks["UserSetPassword"] = s.UserSetPassword(a, "alice", "x12345678")
 		checks["UserDel"] = s.UserDel(a, "alice")
+		checks["UserResetMFA"] = s.UserResetMFA(a, "alice")
 		for name, err := range checks {
 			if !IsForbidden(err) {
 				t.Errorf("%s as %q: want ErrForbidden, got %v", name, a.Role, err)
@@ -103,18 +95,17 @@ func TestUserRoleIsFailClosed(t *testing.T) {
 
 func TestLastAdminGuard(t *testing.T) {
 	s, _, _, _ := newSvc(t, "")
-	// No goddns.conf admins: the database holds the only admins.
 	if err := s.UserAdd(who, "alice", "alicepass1", RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
 	alice := Actor{User: "alice", Role: RoleAdmin}
-	for name, err := range map[string]error{
-		"demote self":  s.UserSetRole(alice, "alice", RoleUser),
-		"disable self": s.UserSetDisabled(alice, "alice", true),
-		"delete self":  s.UserDel(alice, "alice"),
+	for verb, err := range map[string]error{
+		"demote":  s.UserSetRole(alice, "alice", RoleUser),
+		"disable": s.UserSetDisabled(alice, "alice", true),
+		"delete":  s.UserDel(alice, "alice"),
 	} {
-		if !IsInvalid(err) {
-			t.Fatalf("%s: want refusal, got %v", name, err)
+		if err == nil || err.Error() != "you can't "+verb+" your own account" {
+			t.Errorf("%s self: %v", verb, err)
 		}
 	}
 	// Someone else (the CLI) can't remove the last admin either.
@@ -136,12 +127,10 @@ func TestLastAdminGuard(t *testing.T) {
 
 func TestUserAddValidation(t *testing.T) {
 	s, _, lines, _ := newSvc(t, "")
-	s.cfg().Admin.Users = []string{confAdmin(t, "root", "rootpass1")}
 	cases := map[string]error{
 		"bad name":   s.UserAdd(who, "Alice:x", "alicepass1", RoleUser),
 		"bad role":   s.UserAdd(who, "alice", "alicepass1", "owner"),
 		"short pass": s.UserAdd(who, "alice", "short", RoleUser),
-		"conf name":  s.UserAdd(who, "root", "rootpass12", RoleUser),
 	}
 	for name, err := range cases {
 		if !IsInvalid(err) {
@@ -155,8 +144,8 @@ func TestUserAddValidation(t *testing.T) {
 	if err := s.UserAdd(who, "alice", "alicepass2", RoleUser); !IsInvalid(err) {
 		t.Errorf("duplicate: %v", err)
 	}
-	if err := s.UserSetRole(who, "root", RoleUser); !IsInvalid(err) {
-		t.Errorf("a goddns.conf admin must not be editable here: %v", err)
+	if err := s.UserSetRole(who, "ghost", RoleUser); !IsInvalid(err) {
+		t.Errorf("a missing user: %v", err)
 	}
 	if len(*lines) != 1 || !strings.Contains((*lines)[0], "user-add name=alice role=user") {
 		t.Fatalf("audit: %v", *lines)
@@ -170,51 +159,47 @@ func TestUserAddValidation(t *testing.T) {
 
 func TestChangeOwnPassword(t *testing.T) {
 	s, _, _, _ := newSvc(t, "")
-	s.cfg().Admin.Users = []string{confAdmin(t, "root", "rootpass1")}
 	s.UserAdd(who, "alice", "alicepass1", RoleUser)
 	alice := Actor{User: "alice", Role: RoleUser}
-	if err := s.ChangeOwnPassword(alice, "wrongpass1", "newpass123"); !IsInvalid(err) {
+	if err := s.ChangeOwnPassword(alice, "wrongpass1", "newpass123"); err != ErrWrongPassword {
 		t.Fatalf("wrong current password: %v", err)
+	}
+	if err := s.ChangeOwnPassword(alice, "alicepass1", "short"); !IsInvalid(err) {
+		t.Fatalf("policy: %v", err)
 	}
 	if err := s.ChangeOwnPassword(alice, "alicepass1", "newpass123"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := s.Login("alice", "newpass123"); !ok {
-		t.Fatal("new password does not log in")
+	if err := s.Accounts.Verify("alice", "newpass123"); err != nil {
+		t.Fatal("new password does not verify")
 	}
-	if err := s.ChangeOwnPassword(Actor{User: "root", Role: RoleAdmin}, "rootpass1", "newpass123"); !IsInvalid(err) {
-		t.Fatalf("a goddns.conf admin changes it in the file: %v", err)
+	if err := s.ChangeOwnPassword(Actor{User: "ghost", Role: RoleAdmin}, "x", "newpass123"); !IsForbidden(err) {
+		t.Fatalf("unknown login: %v", err)
 	}
 }
 
-func TestShadowedRowAndGuardWording(t *testing.T) {
-	s, _, _, _ := newSvc(t, "")
-	s.UserAdd(who, "chris", "chrispass1", RoleAdmin)
-	s.UserAdd(who, "solo", "solopass12", RoleAdmin)
-	// goddns.conf now defines chris too: the db row is shadowed.
-	s.cfg().Admin.Users = []string{confAdmin(t, "chris", "rootpass1")}
-	if err := s.UserSetRole(who, "chris", RoleUser); !IsInvalid(err) {
-		t.Fatalf("a shadowed row stays read-only except delete: %v", err)
+// Deleting a login removes what goddns keeps for it (grants, DDNS records,
+// API tokens) so nothing comes back for a later login of the same name.
+func TestUserDelPurgesGoddnsState(t *testing.T) {
+	s, st, _, _ := newSvc(t, "")
+	s.UserAdd(who, "alice", "alicepass1", RoleUser)
+	if _, _, err := st.APITokenAdd("alice", "ci", nil, nil, time.Time{}); err != nil {
+		t.Fatal(err)
 	}
-	if err := s.UserDel(who, "chris"); err != nil {
-		t.Fatalf("deleting a shadowed row must work: %v", err)
+	if err := st.GrantAdd("alice", "example.com"); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.store.UserGet("chris"); err == nil {
-		t.Fatal("shadowed row not deleted")
+	if err := s.UserDel(who, "alice"); err != nil {
+		t.Fatal(err)
 	}
-	// the goddns.conf chris still logs in
-	if _, ok, _ := s.Login("chris", "rootpass1"); !ok {
-		t.Fatal("goddns.conf chris lost")
+	if _, err := s.Accounts.Get("alice"); err == nil {
+		t.Fatal("login still in goauth")
 	}
-	solo := Actor{User: "solo", Role: RoleAdmin}
-	for verb, err := range map[string]error{
-		"demote":  s.UserSetRole(solo, "solo", RoleUser),
-		"disable": s.UserSetDisabled(solo, "solo", true),
-		"delete":  s.UserDel(solo, "solo"),
-	} {
-		if err == nil || err.Error() != "you can't "+verb+" your own account" {
-			t.Errorf("%s self: %v", verb, err)
-		}
+	if toks, _ := st.APITokenList("alice"); len(toks) != 0 {
+		t.Fatalf("tokens left: %v", toks)
+	}
+	if g, _ := st.GrantsFor("alice"); len(g) != 0 {
+		t.Fatalf("grants left: %v", g)
 	}
 }
 
@@ -230,104 +215,64 @@ func TestAuditSanitizesNames(t *testing.T) {
 	}
 }
 
-func TestImportConfigUsers(t *testing.T) {
-	s, _, lines, _ := newSvc(t, "")
-	// bob already has an old, demoted, disabled database row (shadowed).
-	if err := s.UserAdd(who, "bob", "oldbobpass1", RoleAdmin); err != nil {
-		t.Fatal(err)
+// The one-time move of goddns.db's old users table into goauth: argon2id
+// logins keep their password, a bcrypt one gets an unknown password (an
+// admin sets one), disabled stays disabled, and a second run changes nothing.
+func TestMigrateLegacyUsers(t *testing.T) {
+	s, st, lines, _ := newSvc(t, "")
+	argon, _ := auth.Hash("alicepass1")
+	bc, _ := bcrypt.GenerateFromPassword([]byte("ilipass123"), bcrypt.MinCost)
+	argonOff, _ := auth.Hash("offpass123")
+	for _, u := range [][3]string{{"alice", argon, RoleAdmin}, {"ilias", string(bc), RoleAdmin}, {"off", argonOff, RoleUser}} {
+		if _, err := st.UserAdd(u[0], u[1], u[2]); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.UserAdd(who, "keep", "keeppass12", RoleAdmin); err != nil { // so demoting bob passes the guard
-		t.Fatal(err)
-	}
-	if err := s.UserSetRole(who, "bob", RoleUser); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.UserSetDisabled(who, "bob", true); err != nil {
-		t.Fatal(err)
-	}
-	if u, _ := s.store.UserGet("bob"); u.Role != RoleUser || !u.Disabled {
-		t.Fatalf("setup: bob = %+v, want a disabled user", u)
-	}
-	s.cfg().Admin.Users = []string{
-		confAdmin(t, "alice", "alicepass1"),
-		confAdmin(t, "bob", "bobpass123"),
-		confAdmin(t, "Bad Name", "whatever12"),
-	}
-	if _, err := s.ImportConfigUsers(Actor{User: "x", Role: RoleUser}); !IsForbidden(err) {
-		t.Fatalf("a user must not import: %v", err)
-	}
-	got, err := s.ImportConfigUsers(who)
+	st.UserSetDisabled("off", true)
+
+	res, err := s.MigrateLegacyUsers(st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"alice": "added", "bob": "updated", "Bad Name": "skipped"}
-	if len(got) != len(want) {
-		t.Fatalf("results: %+v", got)
+	want := map[string]string{"alice": "migrated", "ilias": "needs-password", "off": "migrated"}
+	if len(res) != 3 {
+		t.Fatalf("results: %+v", res)
 	}
-	for _, r := range got {
+	for _, r := range res {
 		if want[r.Name] != r.Action {
-			t.Fatalf("%s: %s (%s), want %s", r.Name, r.Action, r.Reason, want[r.Name])
+			t.Fatalf("%s: %s, want %s", r.Name, r.Action, want[r.Name])
 		}
 	}
-	if !strings.Contains(strings.Join(*lines, "\n"), "user-import name=alice") {
-		t.Fatalf("no audit line: %v", *lines)
+	if err := s.Accounts.Verify("alice", "alicepass1"); err != nil {
+		t.Fatalf("alice keeps her password: %v", err)
 	}
-
-	// Idempotent.
-	again, _ := s.ImportConfigUsers(who)
-	for _, r := range again {
-		if r.Name != "Bad Name" && (r.Action != "skipped" || r.Reason != ImportAlreadyDone) {
-			t.Fatalf("second run changed %s: %+v", r.Name, r)
-		}
+	if err := s.Accounts.Verify("ilias", "ilipass123"); err == nil {
+		t.Fatal("a bcrypt password can't carry over")
 	}
-
-	// Drop the goddns.conf lines: the database rows take over with the
-	// same passwords, as enabled admins; bob's old password is gone.
-	s.cfg().Admin.Users = nil
-	for name, pass := range map[string]string{"alice": "alicepass1", "bob": "bobpass123"} {
-		p, ok, _ := s.Login(name, pass)
-		if !ok || p.Role != RoleAdmin || p.Config {
-			t.Fatalf("%s after switch: %+v %v", name, p, ok)
-		}
+	if p, _, ok := s.Lookup("ilias"); !ok || p.Role != RoleAdmin {
+		t.Fatalf("ilias keeps name and role: %+v %v", p, ok)
 	}
-	if _, ok, _ := s.Login("bob", "oldbobpass1"); ok {
-		t.Fatal("bob's old database password still works")
+	if _, _, ok := s.Lookup("off"); ok {
+		t.Fatal("a disabled login must stay disabled")
 	}
-}
-
-// A bcrypt database login (imported from goddns.conf) is re-hashed as
-// argon2id on its next successful login; the password keeps working, a wrong
-// one never triggers it, and argon2id users are left alone.
-func TestLoginUpgradesBcryptHash(t *testing.T) {
-	s, _, lines, _ := newSvc(t, "")
-	s.cfg().Admin.Users = []string{confAdmin(t, "bob", "bobpass123")}
-	if _, err := s.ImportConfigUsers(who); err != nil {
-		t.Fatal(err)
-	}
-	s.cfg().Admin.Users = nil
-	if u, _ := s.store.UserGet("bob"); !strings.HasPrefix(u.PassHash, "$2") {
-		t.Fatalf("setup: want bcrypt, got %q", u.PassHash[:4])
-	}
-	if _, ok, _ := s.Login("bob", "wrongpass12"); ok {
-		t.Fatal("wrong password accepted")
-	}
-	if u, _ := s.store.UserGet("bob"); !strings.HasPrefix(u.PassHash, "$2") {
-		t.Fatal("a failed login must not touch the hash")
-	}
-	if _, ok, _ := s.Login("bob", "bobpass123"); !ok {
-		t.Fatal("login")
-	}
-	u, _ := s.store.UserGet("bob")
-	if !strings.HasPrefix(u.PassHash, "$argon2id$") {
-		t.Fatalf("not upgraded: %q", u.PassHash[:10])
-	}
-	if !strings.Contains(strings.Join(*lines, "\n"), "password-rehash name=bob") {
+	if !strings.Contains(strings.Join(*lines, "\n"), "user-migrate name=ilias role=admin result=needs-password") {
 		t.Fatalf("audit: %v", *lines)
 	}
-	if _, ok, _ := s.Login("bob", "bobpass123"); !ok {
-		t.Fatal("login after upgrade")
+	// Idempotent; the old table is untouched (rollback keeps working).
+	res, _ = s.MigrateLegacyUsers(st)
+	for _, r := range res {
+		if r.Action != "exists" {
+			t.Fatalf("second run: %+v", r)
+		}
 	}
-	if u2, _ := s.store.UserGet("bob"); u2.PassHash != u.PassHash {
-		t.Fatal("an argon2id hash must not be re-hashed again")
+	if old, _ := st.UserList(); len(old) != 3 {
+		t.Fatalf("old table changed: %v", old)
+	}
+	// An admin sets ilias a password; it works.
+	if err := s.UserSetPassword(who, "ilias", "fresh-pass-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Accounts.Verify("ilias", "fresh-pass-1"); err != nil {
+		t.Fatal(err)
 	}
 }

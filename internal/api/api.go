@@ -565,16 +565,13 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, c ctxActor) {
 		Name     string   `json:"name"`
 		Role     string   `json:"role"`
 		Disabled bool     `json:"disabled"`
-		Source   string   `json:"source"`
+		MFA      bool     `json:"mfa"`
+		Source   string   `json:"source"` // always "db" now (goddns.conf logins are gone); kept for API compatibility
 		Zones    []string `json:"zones"`
 	}
 	out := make([]userJSON, 0, len(us))
 	for _, u := range us {
-		src := "db"
-		if u.Config {
-			src = "goddns.conf"
-		}
-		out = append(out, userJSON{Name: u.Name, Role: u.Role, Disabled: u.Disabled, Source: src, Zones: u.Zones})
+		out = append(out, userJSON{Name: u.Name, Role: u.Role, Disabled: u.Disabled, MFA: u.MFA, Source: "db", Zones: u.Zones})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }

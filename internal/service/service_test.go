@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chrismfz/goddns/internal/accounts/acctest"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
@@ -35,6 +36,7 @@ func newSvc(t *testing.T, extra string) (*Service, *store.Store, *[]string, stri
 	}
 	t.Cleanup(func() { st.Close() })
 	s := New(func() *config.Config { return c }, st)
+	s.Accounts = acctest.Store(t) // a real goauth in the temp dir
 	var lines []string
 	s.Logf = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
 	return s, st, &lines, conf

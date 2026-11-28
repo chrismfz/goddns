@@ -371,23 +371,20 @@ defined in `goddns.conf` by hand is marked `conf` and stays read-only). For
 `basic_auth` you can just type a username + password in the vhost form and
 goddns bcrypts it for you — no console trip. The same hashing is on a dedicated
 **password** page (the in-UI `goddns passwd`): type a user + password, get a
-`user:bcrypt` line to paste into `[admin] users` (goddns never rewrites your
-`goddns.conf`, so admin logins are placed by you — the page just mints the
-hash). A persistent top nav (dashboard · zones · logs · traffic · users · hash ·
+`user:bcrypt` line for a vhost's or the admin's `basic_auth` gate (goddns
+never rewrites your `goddns.conf` — the page just mints the hash). A persistent top nav (dashboard · zones · logs · traffic · users · hash ·
 account) is on every page, with a per-page sub-bar for context.
 
 ### Users and roles
 
-Logins live in two places:
-
-- **`[admin] users` in goddns.conf** — legacy bootstrap admins (bcrypt). Always
-  the `admin` role, shown read-only in the UI, edited only in the file. Not
-  needed any more: `goddns user add <name> -role admin` makes the first admin.
-  To move existing ones into the database with the **same passwords**, run
-  `goddns user import-config`, then delete the `users =` line and
-  `systemctl reload goddns` (open sessions end once).
-- **The SQLite store** — managed from the **users** page or the CLI, hashed
-  with **argon2id** (the PHC format ngm also uses):
+Logins live in **[goauth](https://github.com/chrismfz/goauth)** — the auth
+library cfm and argus use: argon2id password hashes, server-side sessions,
+login rate limiting, an auth audit log, and second factors (TOTP, recovery
+codes, passkeys). Its files sit next to goddns.db: `auth.db` (logins),
+`sessions.db` and `mfa.key` (the key TOTP secrets are encrypted with — **back
+it up** with auth.db, or enrolled authenticators stop working). goddns keeps
+its own model on top, by login name, in goddns.db: the role, zone grants,
+DDNS records and API tokens. Manage logins from the **users** page or the CLI:
 
       goddns user add chris -role admin       # password prompted (or one line on stdin)
       goddns user add alice                   # -role user is the default
@@ -419,12 +416,22 @@ A DDNS hostname must now be inside its zone (an out-of-zone token could never
 update anything), and a user's hostname must belong to the granted zone
 itself, not to a more specific zone.
 
-Changing a user's role or password, or disabling or deleting them, ends their
-sessions at once. goddns refuses to demote, disable or delete the **last
-admin** that can log in (and you can't do it to yourself), so the UI can't
-lock everyone out. If a goddns.conf user and a database user share a name,
-the goddns.conf one wins (the database row is shown as *shadowed*). At
-startup goddns warns when no admin can log in at all.
+Changing a user's password, or disabling or deleting them, ends their sessions
+at once; a role change applies on their next request. goddns refuses to
+demote, disable or delete the **last admin** that can log in (and you can't do
+it to yourself), so the UI can't lock everyone out. At startup goddns warns
+when no admin can log in at all. `goddns user mfa-reset <name>` (or **reset
+MFA** on the users page) removes a login's second factors — the way back for
+someone who lost their phone.
+
+**Upgrading from a version before goauth:** on its first start goddns moves
+the logins of goddns.db's old `users` table into goauth, once — argon2id ones
+keep their password; a bcrypt one (imported from goddns.conf and never used
+since) can't be verified by goauth, so it arrives without a usable password
+and the log says so: set one with `goddns user passwd <name>`. The old table
+is left as it was, so the previous version still works on a rollback (without
+the changes made since). goddns.conf `[admin] users` is no longer read; serve
+warns while the line is still there.
 
 **It can rewrite DNS, so it is gated in depth** — a custom port would be
 security theatre; layered auth is the real control:
@@ -432,20 +439,20 @@ security theatre; layered auth is the real control:
 1. **`allow`** — client CIDRs. A genuine packet filter, not obscurity.
 2. **`basic_auth`** (optional) — an outer HTTP Basic gate so scanners never
    reach the login form. bcrypt only.
-3. **login session** — a goddns.conf or database login (see Users and
-   roles); a signed, `SameSite=Strict`, HttpOnly cookie. CSRF tokens on every
-   mutating form.
+3. **login session** — a goauth login (see Users and roles): a server-side
+   session behind a `__Host-sid` cookie (Secure, HttpOnly, `SameSite=Strict`),
+   CSRF tokens on every mutating form, and a JSON login that refuses a
+   cross-site form or Origin.
 
 So a single auth bug isn't game over, and every mutation is written to the
-event log as an `admin-audit` line. The login form is **rate-limited per
-client IP** (fail2ban-style: an attacking source locks itself out with
-exponential backoff; legit accounts can't be locked out by others), on top
-of the password hash. Sessions are bound to the user's current credential and
-role, so changing a password or role — or disabling or removing the user —
-invalidates their outstanding sessions immediately. The session key is auto-created at `/var/lib/goddns/admin.secret`
-(or set `GODDNS_ADMIN_SECRET`, min 16 bytes) and persists across restarts.
-`users`/`allow`/`basic_auth` hot-reload; enabling or moving the vhost needs
-a restart.
+event log as an `admin-audit` line (and goauth logs every login attempt in
+auth.db). The login is **rate-limited** per client IP and per username by
+goauth, and the second-factor step has its own tighter limit. The login page
+is the only one that runs JavaScript — one small script from this server
+(CSP `script-src 'self'` there, no scripts anywhere else). The CSRF key is
+auto-created at `/var/lib/goddns/admin.secret` (or set `GODDNS_ADMIN_SECRET`,
+min 16 bytes). `allow`/`basic_auth` hot-reload; enabling or moving the vhost
+needs a restart.
 
 For an **internet-facing** admin host, set a restrictive `allow` and/or
 `basic_auth` (goddns logs a warning at startup if both are empty) — the
