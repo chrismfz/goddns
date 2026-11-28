@@ -169,6 +169,33 @@ func (e *Editor) resolve(zone string) (*named.Zone, error) {
 	return z, nil
 }
 
+// EnableBlocker is the cheap part of the enable preflight (no file read):
+// why this zone can't be enabled for editing, or "" if it might be. The UI
+// uses it to not offer an enable that the full preflight would refuse.
+func EnableBlocker(z *named.Zone) string {
+	switch {
+	case z == nil:
+		return "not in named.conf"
+	case z.Type != "master" && z.Type != "primary":
+		return "a " + z.Kind() + ", not a static master"
+	case z.Dynamic:
+		return "dynamic (edited over RFC2136)"
+	case z.Path == "":
+		return "no resolvable file path in named.conf"
+	}
+	if p := panelPath(z.Path); p != "" {
+		return "its file is under a panel tree (" + p + ")"
+	}
+	fi, err := os.Lstat(z.Path)
+	if err != nil {
+		return "zone file: " + err.Error()
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return "its zone file is a symlink"
+	}
+	return ""
+}
+
 // PreflightEnable validates that a static zone is safe to add to editable_zones
 // (static master, not dynamic, file present and not a symlink, not
 // panel-managed, and parseable). It does NOT check the allowlist — the caller is

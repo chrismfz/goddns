@@ -85,13 +85,14 @@ func TestSetEditableEnableDisable(t *testing.T) {
 func TestSetEditableRefusals(t *testing.T) {
 	m, _ := editRig(t)
 	for zone, want := range map[string]string{
-		"dyn.example":     "dynamic",
-		"slave.example":   "slave",
-		"nope.example":    "not in named.conf",
-		"made.example":    "managed include",
-		"bad zone":        "not valid",
-		"../etc/passwd":   "not valid",
-		"x.example # hid": "not valid",
+		"dyn.example":          "dynamic",
+		"slave.example":        "slave",
+		"nope.example":         "not in named.conf",
+		"made.example":         "managed include",
+		"bad zone":             "not valid",
+		"../etc/passwd":        "not valid",
+		"x.example # hid":      "not valid",
+		"a.example\nb.example": "not valid",
 	} {
 		_, err := m.SetEditable(zone, true, true)
 		if !IsRefused(err) || !strings.Contains(err.Error(), want) {
@@ -135,5 +136,56 @@ func TestReadEditableFile(t *testing.T) {
 	os.Mkdir(p, 0o700)
 	if _, err := ReadEditableFile(p); err == nil {
 		t.Fatal("a directory read as a list")
+	}
+}
+
+func TestEditableKeepsCommentsAndPrunes(t *testing.T) {
+	m, _ := editRig(t)
+	os.WriteFile(m.EditableFile, []byte("# mine\nstatic.example   # company zone, ask first\n\ngone.example\n"), 0o640)
+	// Enabling another zone keeps the operator's lines and drops the stale
+	// entry (gone.example isn't in named.conf any more).
+	inv, _ := m.Inv()
+	inv.Zones = append(inv.Zones, inv.Zones[0])
+	inv.Zones[len(inv.Zones)-1].Name = "other.example"
+	p, err := m.SetEditable("other.example", true, true)
+	if err != nil || !slices.Equal(p.Pruned, []string{"gone.example"}) {
+		t.Fatalf("enable: %+v %v", p, err)
+	}
+	b, _ := os.ReadFile(m.EditableFile)
+	if got := string(b); got != "# mine\nstatic.example   # company zone, ask first\n\nother.example\n" {
+		t.Fatalf("file:\n%s", got)
+	}
+	if _, err := m.SetEditable("other.example", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(m.EditableFile); !strings.Contains(string(b), "# company zone, ask first") || strings.Contains(string(b), "other.example") {
+		t.Fatalf("after disable:\n%s", b)
+	}
+}
+
+func TestValidZoneName(t *testing.T) {
+	for z, ok := range map[string]bool{
+		"example.com": true, "49.54.84.in-addr.arpa": true, "_acme-challenge.example.com": true,
+		"": false, "a b": false, "a\nb.example": false, "a\x00b": false, "x#y": false, "../etc": false, "é.example": false,
+	} {
+		if ValidZoneName(z) != ok {
+			t.Errorf("%q: want %v", z, ok)
+		}
+	}
+	p := filepath.Join(t.TempDir(), "list")
+	os.WriteFile(p, []byte("good.example\nbad zone\n\x01evil.example\n"), 0o640)
+	if z, _ := ReadEditableFile(p); !slices.Equal(z, []string{"good.example"}) {
+		t.Fatalf("invalid lines must be ignored: %v", z)
+	}
+}
+
+func TestEditableFileProblem(t *testing.T) {
+	dir := t.TempDir()
+	if EditableFileProblem(filepath.Join(dir, "absent")) != "" {
+		t.Fatal("a missing file is not a problem")
+	}
+	os.Mkdir(filepath.Join(dir, "d"), 0o700)
+	if !strings.Contains(EditableFileProblem(filepath.Join(dir, "d")), "root:goddns 0640") {
+		t.Fatal("an unreadable list must be reported")
 	}
 }

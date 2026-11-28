@@ -26,6 +26,7 @@ import (
 	"github.com/chrismfz/goddns/internal/proxy"
 	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/store"
+	"github.com/chrismfz/goddns/internal/zonemgr"
 )
 
 const cookieName = "goddns_admin"
@@ -330,11 +331,13 @@ func (h *Handler) handleZone(w http.ResponseWriter, r *http.Request, a service.A
 	if a.Role == service.RoleAdmin { // names the TSIG key used for the transfer
 		data["Auth"] = v.Auth
 	}
-	if a.Role == service.RoleAdmin && (v.CanEnable || v.EditSource != "") {
+	if a.Role == service.RoleAdmin && (v.CanEnable || v.EditSource != "" || v.Blocked != "" || v.ListErr != "") {
 		data["EditCSRF"] = h.csrfFor(user)
 		data["CanEnable"] = v.CanEnable
 		data["EditSource"] = v.EditSource
 		data["InList"] = v.InList
+		data["Blocked"] = v.Blocked
+		data["ListErr"] = v.ListErr
 	}
 	if z := v.Conf; z != nil {
 		if v.Editable {
@@ -426,10 +429,14 @@ func (h *Handler) handleZoneEditable(w http.ResponseWriter, r *http.Request, a s
 		h.renderOpErr(w, err)
 		return
 	}
-	if !apply && p.Changed {
+	if (!apply && p.Changed) || !p.Changed {
+		// Preview, or nothing to do: the root helper already has it in that
+		// state — say so instead of a silent redirect (if this page claimed
+		// otherwise, the daemon couldn't read the list).
 		render(w, editableConfTmpl, map[string]any{
 			"Version": h.version, "User": user, "Active": "zones", "CSRF": h.csrfFor(user),
 			"Zone": p.Zone, "Action": action, "File": p.File, "List": p.List,
+			"Already": !p.Changed, "ListErr": zonemgr.EditableFileProblem(h.cfg().EditableZonesFile),
 		})
 		return
 	}

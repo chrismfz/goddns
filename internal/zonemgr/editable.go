@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/miekg/dns"
+
 	"github.com/chrismfz/goddns/internal/filezone"
 )
 
@@ -22,7 +24,8 @@ import (
 
 const editableHeader = "# goddns: static zones enabled for in-place editing, one per line.\n" +
 	"# Managed by `goddns zone enable|disable` and the admin UI (through goddns-zoned).\n" +
-	"# Hand edits are fine; goddns re-reads this file on every request.\n"
+	"# Hand edits are fine (comments are kept); goddns re-reads this file on\n" +
+	"# every request. Keep it root:goddns 0640 so the daemon can read it.\n"
 
 // Editable-source values: why a zone is editable in place.
 const (
@@ -31,10 +34,64 @@ const (
 	SourceEnabled = "enabled" // the editable-zones file (UI / zone enable)
 )
 
+// ValidZoneName reports whether z (normalized) is a plausible zone name for
+// the line-based list: printable ASCII without spaces, '#' or '/', and a
+// syntactically valid domain name. It keeps one request (or one list line)
+// from ever naming two zones.
+func ValidZoneName(z string) bool {
+	if z == "" || len(z) > 253 {
+		return false
+	}
+	for i := 0; i < len(z); i++ {
+		if c := z[i]; c < 0x21 || c > 0x7e || c == '#' || c == '/' {
+			return false
+		}
+	}
+	_, ok := dns.IsDomainName(z)
+	return ok
+}
+
+// lineZone returns the zone a list line names ("" for a blank or comment
+// line, or one that isn't a valid zone name).
+func lineZone(line string) string {
+	if i := strings.IndexByte(line, '#'); i >= 0 {
+		line = line[:i]
+	}
+	if z := NormName(line); ValidZoneName(z) {
+		return z
+	}
+	return ""
+}
+
 // ReadEditableFile returns the zones listed in the editable-zones file. A
 // missing file (or empty path) is no zones; any other read error is an error,
-// so a writer never mistakes a file it couldn't read for an empty one.
+// so a writer never mistakes a file it couldn't read for an empty one. Lines
+// that don't name a valid zone are ignored.
 func ReadEditableFile(path string) ([]string, error) {
+	lines, err := readEditableLines(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range lines {
+		if z := lineZone(l); z != "" && !slices.Contains(out, z) {
+			out = append(out, z)
+		}
+	}
+	return out, nil
+}
+
+// EditableFileProblem returns why the daemon can't use the editable-zones
+// file ("" when it is fine or simply absent) — shown in the UI and logged at
+// startup, because the allowlist readers treat an unreadable file as empty.
+func EditableFileProblem(path string) string {
+	if _, err := ReadEditableFile(path); err != nil {
+		return fmt.Sprintf("%v — it must be readable by the goddns user (root:goddns 0640)", err)
+	}
+	return ""
+}
+
+func readEditableLines(path string) ([]string, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -49,24 +106,30 @@ func ReadEditableFile(path string) ([]string, error) {
 	var out []string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := sc.Text()
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = line[:i]
-		}
-		if z := NormName(line); z != "" && !slices.Contains(out, z) {
-			out = append(out, z)
-		}
+		out = append(out, sc.Text())
 	}
 	return out, sc.Err()
 }
 
-func writeEditableFile(path string, zones []string) error {
-	var b strings.Builder
-	b.WriteString(editableHeader)
-	for _, z := range zones {
-		b.WriteString(z + "\n")
+// editLines adds (on) or removes zone z in the raw lines, keeping every
+// other line (comments, blank lines, the operator's order) as it was, and
+// dropping the lines of zones in stale. A new file gets the header.
+func editLines(lines []string, z string, on bool, stale []string) []string {
+	if len(lines) == 0 {
+		lines = strings.Split(strings.TrimSuffix(editableHeader, "\n"), "\n")
 	}
-	return atomicWrite(path, b.String())
+	out := make([]string, 0, len(lines)+1)
+	for _, l := range lines {
+		lz := lineZone(l)
+		if lz != "" && (slices.Contains(stale, lz) || (!on && lz == z)) {
+			continue
+		}
+		out = append(out, l)
+	}
+	if on {
+		out = append(out, z)
+	}
+	return out
 }
 
 // EditableSource says why a zone is on the static-edit allowlist ("" = it
@@ -90,9 +153,10 @@ func EditableSource(configured []string, include, file, zone string) string {
 // EditablePlan is what enabling/disabling in-place editing does (or would do).
 type EditablePlan struct {
 	Zone    string
-	File    string // the zone's file (enable)
-	List    string // the editable-zones file that is changed
-	Changed bool   // false: it already was in that state (no write)
+	File    string   // the zone's file (enable)
+	List    string   // the editable-zones file that is changed
+	Changed bool     // false: it already was in that state (no write)
+	Pruned  []string // stale entries dropped on this write (no longer in named.conf)
 }
 
 // SetEditable enables (on) or disables in-place editing of a static master
@@ -104,7 +168,7 @@ type EditablePlan struct {
 // so the line can be dropped. apply=false only validates.
 func (m *Manager) SetEditable(zone string, on, apply bool) (*EditablePlan, error) {
 	z := NormName(zone)
-	if z == "" || strings.ContainsAny(z, " \t#/") {
+	if !ValidZoneName(z) {
 		return nil, refused("zone name %q is not valid", zone)
 	}
 	if m.EditableFile == "" {
@@ -134,9 +198,15 @@ func (m *Manager) SetEditable(zone string, on, apply bool) (*EditablePlan, error
 		return nil, err
 	}
 	defer unlock()
-	cur, err := ReadEditableFile(m.EditableFile)
+	lines, err := readEditableLines(m.EditableFile)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", m.EditableFile, err)
+	}
+	var cur []string
+	for _, l := range lines {
+		if lz := lineZone(l); lz != "" && !slices.Contains(cur, lz) {
+			cur = append(cur, lz)
+		}
 	}
 	has := slices.Contains(cur, z)
 	if !on && !has {
@@ -146,14 +216,21 @@ func (m *Manager) SetEditable(zone string, on, apply bool) (*EditablePlan, error
 	if !apply || !p.Changed {
 		return p, nil
 	}
-	next := slices.DeleteFunc(slices.Clone(cur), func(x string) bool { return x == z })
-	if on {
-		next = append(next, z)
+	// Drop entries for zones named.conf no longer serves, so a zone of the
+	// same name configured later isn't editable without a fresh enable (and
+	// its preflight). Only with a readable inventory: never prune on a guess.
+	if inv, err := m.inventory(); err == nil {
+		for _, x := range cur {
+			if x != z && inv.ZoneByName(x) == nil {
+				p.Pruned = append(p.Pruned, x)
+			}
+		}
 	}
 	if _, err := os.Stat(filepath.Dir(m.EditableFile)); err != nil {
 		return nil, fmt.Errorf("editable_zones_file directory: %w", err)
 	}
-	if err := writeEditableFile(m.EditableFile, next); err != nil {
+	out := strings.Join(editLines(lines, z, on, p.Pruned), "\n") + "\n"
+	if err := atomicWrite(m.EditableFile, out); err != nil {
 		return nil, fmt.Errorf("write %s: %w", m.EditableFile, err)
 	}
 	return p, nil

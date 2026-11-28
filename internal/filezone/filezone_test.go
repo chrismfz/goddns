@@ -383,3 +383,27 @@ func u32(n uint32) string {
 	}
 	return string(b)
 }
+
+func TestEnableBlocker(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "z.hosts")
+	os.WriteFile(f, []byte("x"), 0o640)
+	ln := filepath.Join(dir, "link.hosts")
+	os.Symlink(f, ln)
+	for _, c := range []struct {
+		z    *named.Zone
+		want string
+	}{
+		{&named.Zone{Name: "a", Type: "master", Path: f}, ""},
+		{nil, "not in named.conf"},
+		{&named.Zone{Name: "a", Type: "slave", Path: f}, "not a static master"},
+		{&named.Zone{Name: "a", Type: "master", Dynamic: true, Path: f}, "dynamic"},
+		{&named.Zone{Name: "a", Type: "master", Path: "/var/cpanel/zones/a.db"}, "panel"},
+		{&named.Zone{Name: "a", Type: "master", Path: ln}, "symlink"},
+		{&named.Zone{Name: "a", Type: "master"}, "no resolvable file"},
+	} {
+		if got := EnableBlocker(c.z); (c.want == "" && got != "") || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: got %q, want %q", c.z, got, c.want)
+		}
+	}
+}

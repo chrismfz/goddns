@@ -9,6 +9,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/history"
 	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/zonemgr"
@@ -188,8 +189,10 @@ type ZoneView struct {
 	// (zonemgr.SourceConfig / SourceManaged / SourceEnabled, "" = not), and
 	// whether it is a candidate to enable (static master, not editable yet).
 	EditSource string
-	InList     bool // listed in editable_zones_file (so "disable" applies)
-	CanEnable  bool
+	InList     bool   // listed in editable_zones_file (so "disable" applies)
+	CanEnable  bool   // offer "enable" (the cheap preflight checks pass)
+	Blocked    string // why it can't be enabled (when it would otherwise be offered)
+	ListErr    string // editable_zones_file exists but the daemon can't read it
 
 	Delegation []named.Finding // offline SOA-vs-NS checks
 
@@ -233,10 +236,17 @@ func (s *Service) Zone(a Actor, name string, liveNS bool) (*ZoneView, error) {
 			v.EditSource = zonemgr.EditableSource(cfg.EditableZones, cfg.ManagedInclude, cfg.EditableZonesFile, z.Name)
 			if l, err := zonemgr.ReadEditableFile(cfg.EditableZonesFile); err == nil {
 				v.InList = slices.Contains(l, zonemgr.NormName(z.Name))
+			} else {
+				v.ListErr = zonemgr.EditableFileProblem(cfg.EditableZonesFile)
 			}
 			// A goddns.conf-listed zone can be enabled too: that copies it into
 			// the list, so its goddns.conf line can be dropped.
-			v.CanEnable = !v.InList && (v.EditSource == "" || v.EditSource == zonemgr.SourceConfig)
+			v.CanEnable = v.ListErr == "" && !v.InList && (v.EditSource == "" || v.EditSource == zonemgr.SourceConfig)
+			if v.CanEnable {
+				if b := filezone.EnableBlocker(z); b != "" {
+					v.CanEnable, v.Blocked = false, b
+				}
+			}
 		}
 	}
 	v.Delegation = named.CheckDelegation(name, records)

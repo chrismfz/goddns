@@ -10,6 +10,8 @@ current: when a guardrail or hard-won lesson changes, update it here.
 The repo is often cloned to `/root/goddns` on **sdns** (`sdns.myip.gr`), the
 host that is **authoritative for the company's zones** and runs goddns in
 production. A mistake here is a public DNS outage (mail, websites, PTRs).
+`myip.gr` holds the hostnames of **every server of AS216285**, and the reverse
+zones their PTRs: treat any change that can touch zone data as high-risk.
 
 What lives on that host (do not touch unless the user explicitly asks):
 
@@ -98,3 +100,55 @@ sdns change things outside this checkout: do them only when the user asks in
 this conversation. After an upgrade check `systemctl status goddns goddns-zoned`
 and `journalctl -u goddns -n 50`; rollback is `dnf downgrade goddns` (or
 `rpm -U --oldpackage` of the previous rpm).
+
+---
+
+## 4. Review and deploy gates (mandatory)
+
+goddns edits the zones that name every server of AS216285. A bug here is an
+outage, so these gates are not optional, for humans or agents.
+
+### Before every merge
+
+1. `make test` and `go vet ./...` pass, and new behaviour has tests (hermetic,
+   §0).
+2. **A code review of the PR** (`/code-review high <PR#>` in Claude Code, or a
+   human reviewer). Every finding is either fixed or answered on the PR with
+   why it is skipped. Re-review if the fixes are non-trivial.
+3. A change to anything that **writes zone data or the allowlists**
+   (`filezone`, `recordmut`, `zonemgr`, `zoned`, `ddns`, `service/records`,
+   `service/zone*`) also needs a reviewer to confirm that:
+   - the hard invariants of §1 still hold, and
+   - the write goes through `goddns-zoned` or the service layer, never around them.
+4. A design decision written in `docs/PHASE*.md` or `BACKLOG.md` is changed
+   only with the user's explicit OK, and the doc records the revision.
+
+### Before every deploy to sdns (`rpm -U` / `yum update`, a migration)
+
+The user asks for it in this conversation (§0). Then:
+
+```bash
+TS=$(date +%Y%m%d-%H%M%S)
+cp -a /etc/goddns/goddns.conf /etc/goddns/goddns.conf.bak-$TS
+sqlite3 /var/lib/goddns/goddns.db ".backup /var/lib/goddns/goddns.db.bak-$TS"
+scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export
+rpm -q goddns                                             # note the rollback version
+```
+
+### After every deploy
+
+```bash
+systemctl is-active goddns goddns-zoned
+journalctl -u goddns -n 50 --no-pager      # no WARNING/fatal you didn't expect
+scripts/zone-snapshot.sh /root/deploy-snap/$TS-after
+diff -r /root/deploy-snap/$TS-before /root/deploy-snap/$TS-after
+```
+
+- Every static zone must be **byte-identical** before and after, unless the
+  change was meant to edit it: `myip.gr`, the reverse zones, `syscode.gr`, etc.
+  Dynamic ones (`ddns.*`, `_acme-challenge.*`) may differ.
+- Also check: the DDNS endpoint on :8245 and the admin login page answer as before.
+- If anything is off, roll back first, investigate second:
+  - `dnf downgrade goddns-<previous>`
+  - restore the `.bak-$TS` config
+  - `systemctl restart goddns goddns-zoned`

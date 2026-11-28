@@ -103,6 +103,11 @@ func TestZoneEditableUI(t *testing.T) {
 	if z, _ := zonemgr.ReadEditableFile(c.EditableZonesFile); len(z) != 1 || z[0] != "static.example" {
 		t.Fatalf("list: %v", z)
 	}
+	// Enabling again: no silent redirect, it says it already is.
+	rr = do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "enable", "confirm": "1"}, admin)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "already enabled") {
+		t.Fatalf("already: %d %s", rr.Code, rr.Body.String())
+	}
 	if rr := do(h, "POST", "/zone/editable", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "static.example", "action": "bogus"}, admin); rr.Code != http.StatusBadRequest {
 		t.Fatalf("bad action: %d", rr.Code)
 	}
