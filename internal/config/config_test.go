@@ -525,3 +525,32 @@ func TestZoneHostmasterValidated(t *testing.T) {
 		t.Fatal("bad hostmaster accepted at load")
 	}
 }
+
+func TestAdminHostDefaultsToPublicHost(t *testing.T) {
+	base := "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\nproxy_enabled = true\n"
+	c, err := loadString(t, base+"public_host = \"DNS.Example.com.\"\n[admin]\nenabled = true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Admin.Host != "dns.example.com" {
+		t.Fatalf("admin host = %q, want public_host", c.Admin.Host)
+	}
+	// An explicit [admin] host still wins.
+	c, err = loadString(t, base+"public_host = \"dns.example.com\"\n[admin]\nenabled = true\nhost = \"admin.example.com\"\n")
+	if err != nil || c.Admin.Host != "admin.example.com" {
+		t.Fatalf("explicit host: %q %v", c.Admin.Host, err)
+	}
+	// Neither set: a clear error naming both.
+	if _, err := loadString(t, base+"[admin]\nenabled = true\n"); err == nil || !strings.Contains(err.Error(), "public_host") {
+		t.Fatalf("want public_host error, got %v", err)
+	}
+	// public_host with a port is not a vhost name.
+	if _, err := loadString(t, base+"public_host = \"dns.example.com:8245\"\n[admin]\nenabled = true\n"); err == nil {
+		t.Fatal("public_host with a port should be rejected as the admin vhost")
+	}
+	// public_host colliding with a proxy rule names public_host.
+	_, err = loadString(t, base+"public_host = \"dns.example.com\"\n[admin]\nenabled = true\n[proxy.\"dns.example.com\"]\nupstream = \"https://10.0.0.1\"\n")
+	if err == nil || !strings.Contains(err.Error(), "public_host") {
+		t.Fatalf("want collision error naming public_host, got %v", err)
+	}
+}

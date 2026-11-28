@@ -265,3 +265,29 @@ func TestSetRejectsBadConsolePort(t *testing.T) {
 		t.Fatal("an out-of-range console_ports must be rejected before the fragment is written")
 	}
 }
+
+func TestSetRefusesAdminHost(t *testing.T) {
+	ed := newEditor(t, "")
+	ed.AdminHost = "dns.example.com"
+	rule := config.ProxyRule{Upstream: "http://10.0.0.5:80"}
+	if _, err := ed.Set("DNS.example.com.", rule); err == nil || !strings.Contains(err.Error(), "admin UI") {
+		t.Fatalf("want admin-host refusal, got %v", err)
+	}
+	if _, err := os.Stat(ed.frag("dns.example.com")); !os.IsNotExist(err) {
+		t.Fatalf("fragment written: %v", err)
+	}
+	if _, err := ed.Set("nas.example.com", rule); err != nil {
+		t.Fatalf("other names: %v", err)
+	}
+}
+
+func TestForConfigReservesAdminHost(t *testing.T) {
+	cfg := &config.Config{}
+	if ForConfig("/x", cfg).AdminHost != "" || ForConfig("/x", nil).AdminHost != "" {
+		t.Fatal("admin disabled / no config must reserve nothing")
+	}
+	cfg.Admin.Enabled, cfg.Admin.Host = true, "dns.example.com"
+	if ForConfig("/x", cfg).AdminHost != "dns.example.com" {
+		t.Fatal("admin host not reserved")
+	}
+}

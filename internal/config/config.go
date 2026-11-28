@@ -381,12 +381,23 @@ func Load(path string) (*Config, error) {
 		if !c.ProxyEnabled {
 			return nil, fmt.Errorf("admin requires proxy_enabled = true (it is served as a vhost on proxy_listen)")
 		}
+		// No [admin] host: serve the UI on public_host, the name clients
+		// already use for the DDNS endpoint (it answers on proxy_listen,
+		// the DDNS endpoint on listen — distinct ports, same name and cert).
+		source := "host"
+		if strings.TrimSpace(c.Admin.Host) == "" {
+			c.Admin.Host = c.PublicHost
+			source = "public_host"
+		}
 		c.Admin.Host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(c.Admin.Host)), ".")
-		if c.Admin.Host == "" || strings.ContainsAny(c.Admin.Host, "/: \t") {
-			return nil, fmt.Errorf("admin: host must be a hostname (e.g. admin.example.com)")
+		if c.Admin.Host == "" {
+			return nil, fmt.Errorf("admin: set public_host (the UI is served there) or [admin] host")
+		}
+		if strings.ContainsAny(c.Admin.Host, "/: \t") {
+			return nil, fmt.Errorf("admin: %s %q must be a bare hostname (e.g. dns.example.com)", source, c.Admin.Host)
 		}
 		if _, dup := c.Proxy[c.Admin.Host]; dup {
-			return nil, fmt.Errorf("admin: host %q also has a [proxy] rule — pick a distinct name", c.Admin.Host)
+			return nil, fmt.Errorf("admin: %s %q also has a [proxy] rule — pick a distinct name", source, c.Admin.Host)
 		}
 		// [admin] users is optional: logins can live in the SQLite store
 		// (goddns user add). serve warns when no admin can log in at all.

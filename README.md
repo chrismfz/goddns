@@ -330,11 +330,24 @@ nginx example:
 A built-in dashboard, served as a vhost on the proxy listener (so it shares
 the same TLS and port — no extra listener, no port games):
 
+    public_host = "dns.example.com"
+
     [admin]
     enabled = true
-    host    = "admin.myip.gr"
-    allow   = ["84.54.49.0/24", "94.67.0.0/16"]
-    users   = ["chris:$2a$10$..."]      # optional bootstrap admin: goddns passwd -user chris
+    allow   = ["192.0.2.0/24"]          # optional, recommended
+
+That's it: with no `host` the UI answers on `public_host`
+(`https://dns.example.com/` on `proxy_listen`, next to the DDNS endpoint on
+`listen` — same name, same cert). Set `host = "admin.example.com"` to put it on
+a name of its own instead. Create the first login with
+`goddns user add chris -role admin` (see *Users and roles*).
+
+**Use a separate `host` when other web apps share `public_host`.** Browsers
+scope cookies by host name, not port, so the admin session cookie served on
+`https://dns.example.com/` is also sent to every other HTTPS service on that
+name (a Webmin on `:10000`, for example), and those count as same-site.
+A dedicated name such as `admin.example.com` keeps the cookie to the admin
+alone; `serve` logs a note at startup when the admin shares `public_host`.
 
 It shows the DDNS records (last IP / last seen), the proxy table, a
 **per-host traffic panel** (live active connections, request count, bytes
@@ -367,9 +380,12 @@ account) is on every page, with a per-page sub-bar for context.
 
 Logins live in two places:
 
-- **`[admin] users` in goddns.conf** — bootstrap admins (bcrypt). Always the
-  `admin` role, shown read-only in the UI, edited only in the file. Optional:
-  you can run with none once a database admin exists.
+- **`[admin] users` in goddns.conf** — legacy bootstrap admins (bcrypt). Always
+  the `admin` role, shown read-only in the UI, edited only in the file. Not
+  needed any more: `goddns user add <name> -role admin` makes the first admin.
+  To move existing ones into the database with the **same passwords**, run
+  `goddns user import-config`, then delete the `users =` line and
+  `systemctl reload goddns` (open sessions end once).
 - **The SQLite store** — managed from the **users** page or the CLI, hashed
   with **argon2id** (the PHC format ngm also uses):
 

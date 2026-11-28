@@ -24,6 +24,7 @@ import (
 //	goddns user disable|enable <name>
 //	goddns user grant|revoke <name> <zone>
 //	goddns user del <name>
+//	goddns user import-config
 func cmdUser(args []string) {
 	if len(args) < 1 {
 		userUsage()
@@ -114,6 +115,35 @@ func cmdUser(args []string) {
 		need(1)
 		check(svc.UserDel(a, rest[0]))
 		fmt.Printf("deleted %s\n", rest[0])
+	case "import-config":
+		need(0)
+		res, err := svc.ImportConfigUsers(a)
+		for _, r := range res {
+			if r.Reason != "" {
+				fmt.Printf("%-24s %-8s %s\n", r.Name, r.Action, r.Reason)
+			} else {
+				fmt.Printf("%-24s %s\n", r.Name, r.Action)
+			}
+		}
+		check(err)
+		if len(res) == 0 {
+			fmt.Println("goddns.conf has no [admin] users to import")
+			return
+		}
+		var left []string
+		for _, r := range res {
+			if r.Action == "skipped" && r.Reason != service.ImportAlreadyDone {
+				left = append(left, r.Name)
+			}
+		}
+		if len(left) > 0 {
+			fmt.Printf("\nNOT imported: %s. Keep the [admin] users = line (those logins still\n"+
+				"live only there), or add them by hand with goddns user add first.\n", strings.Join(left, ", "))
+			return
+		}
+		fmt.Println("\nThe goddns.conf lines still win until you remove them. Now delete the\n" +
+			"[admin] users = line and reload (systemctl reload goddns): the same\n" +
+			"passwords keep working from the database; open sessions end once.")
 	default:
 		userUsage()
 		os.Exit(2)
@@ -199,11 +229,13 @@ func userUsage() {
   goddns user grant <name> <zone>             # the zone must be one named.conf serves
   goddns user revoke <name> <zone>
   goddns user del <name>
+  goddns user import-config                   # copy goddns.conf [admin] users into the DB (same passwords)
   (all take [-config path])
 
 An admin can do everything in the admin UI. A user manages only the zones
 granted to it (view, history, record edits, restore, its DDNS tokens) and
 its own password. A grant is one zone, not its subzones.
-goddns.conf [admin] users are always admins and are edited in that file.
+goddns.conf [admin] users are always admins and are edited in that file;
+import-config moves them into the database so that line can be dropped.
 `)
 }

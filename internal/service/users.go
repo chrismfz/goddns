@@ -396,3 +396,74 @@ func (s *Service) HasAdminLogin() (bool, error) {
 	n, err := s.enabledAdmins()
 	return n > 0, err
 }
+
+// ImportedUser is one goddns.conf [admin] users entry as ImportConfigUsers
+// handled it. Action is "added", "updated" (a shadowed database row now
+// carries the goddns.conf password, admin role, enabled) or "skipped".
+type ImportedUser struct {
+	Name, Action, Reason string
+}
+
+// ImportAlreadyDone is the Reason of a "skipped" entry that is already in
+// the database as the same admin login (nothing left to do for it).
+const ImportAlreadyDone = "already imported"
+
+// ImportConfigUsers copies the goddns.conf [admin] users into the database
+// as admin logins with the SAME bcrypt hash, so nobody's password changes.
+// While the goddns.conf line exists it still wins (Lookup/Login check it
+// first), so the import is a no-op for logins until the operator deletes the
+// users = line; from then on the database row takes over. Sessions end at
+// that switch (their fingerprint was the goddns.conf hash). Idempotent.
+func (s *Service) ImportConfigUsers(a Actor) ([]ImportedUser, error) {
+	if err := s.requireAdmin(a); err != nil {
+		return nil, err
+	}
+	userMu.Lock()
+	defer userMu.Unlock()
+	var out []ImportedUser
+	for _, c := range s.cfg().Admin.Users {
+		name, hash, ok := strings.Cut(c, ":")
+		if !ok {
+			continue // config.Load already rejects these
+		}
+		if !usernameRe.MatchString(name) {
+			out = append(out, ImportedUser{name, "skipped",
+				"not a valid database username (a-z 0-9 . _ -, up to 32) — add it by hand with goddns user add"})
+			continue
+		}
+		u, err := s.store.UserGet(name)
+		switch {
+		case errors.Is(err, store.ErrNoUser):
+			if _, err := s.store.UserAdd(name, hash, RoleAdmin); err != nil {
+				return out, err
+			}
+			s.Audit(a, "user-import name=%s role=admin", name)
+			out = append(out, ImportedUser{Name: name, Action: "added"})
+		case err != nil:
+			return out, err
+		case u.PassHash == hash && u.Role == RoleAdmin && !u.Disabled:
+			out = append(out, ImportedUser{name, "skipped", ImportAlreadyDone})
+		default:
+			// A shadowed row: make it match the goddns.conf login, so removing
+			// the users = line doesn't revive an old password or role.
+			if u.PassHash != hash {
+				if err := s.store.UserSetPassword(name, hash); err != nil {
+					return out, err
+				}
+			}
+			if u.Role != RoleAdmin {
+				if err := s.store.UserSetRole(name, RoleAdmin); err != nil {
+					return out, err
+				}
+			}
+			if u.Disabled {
+				if err := s.store.UserSetDisabled(name, false); err != nil {
+					return out, err
+				}
+			}
+			s.Audit(a, "user-import name=%s role=admin (replaced the shadowed row)", name)
+			out = append(out, ImportedUser{Name: name, Action: "updated"})
+		}
+	}
+	return out, nil
+}

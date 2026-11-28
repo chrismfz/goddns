@@ -29,6 +29,22 @@ import (
 // Editor manages proxy.d/ fragments next to a goddns.conf.
 type Editor struct {
 	ConfPath string // path to goddns.conf; proxy.d/ lives in the same directory
+	// AdminHost is the admin UI's vhost name (config.Admin.Host, already
+	// defaulted to public_host) when the admin is enabled, else "". A
+	// fragment for it would make every later config.Load fail — the hot
+	// reload keeps the old config, but the next restart wouldn't start at
+	// all — so Set refuses it.
+	AdminHost string
+}
+
+// ForConfig returns an Editor for the config at path, reserving cfg's admin
+// vhost name. cfg may be nil (no config could be loaded).
+func ForConfig(path string, cfg *config.Config) *Editor {
+	e := &Editor{ConfPath: path}
+	if cfg != nil && cfg.Admin.Enabled {
+		e.AdminHost = cfg.Admin.Host
+	}
+	return e
 }
 
 // Result describes a vhost mutation (or what one would do, for a preview).
@@ -79,6 +95,9 @@ func (e *Editor) PreviewSet(host string, rule config.ProxyRule) (*Result, error)
 	host = normalize(host)
 	if err := proxy.ValidateRule(host, rule); err != nil {
 		return nil, err
+	}
+	if e.AdminHost != "" && host == normalize(e.AdminHost) {
+		return nil, fmt.Errorf("%q is the admin UI's hostname (its [admin] host, or public_host by default) — pick another name", host)
 	}
 	rule.Allow = trimAll(rule.Allow)
 	rule.BasicAuth = trimAll(rule.BasicAuth)

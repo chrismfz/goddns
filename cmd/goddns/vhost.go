@@ -49,7 +49,11 @@ func cmdVhost(args []string) {
 	preserve := fs.Bool("preserve-host", false, "keep the inbound Host header (set)")
 	fs.Parse(flagArgs)
 
-	ed := &vhostmut.Editor{ConfPath: *cfgPath}
+	// The live config (if it loads) tells set which name the admin UI owns.
+	// A config that doesn't load can't be made worse by a fragment, so a
+	// load error here only drops that check; list/show/del don't need it.
+	cfg, _ := config.Load(*cfgPath)
+	ed := vhostmut.ForConfig(*cfgPath, cfg)
 
 	switch sub {
 	case "list":

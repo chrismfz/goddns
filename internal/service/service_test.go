@@ -284,3 +284,23 @@ func TestDDNSAddRefusesAmbiguousName(t *testing.T) {
 		t.Fatalf("full in-zone name without the dot: %+v %v", rec, err)
 	}
 }
+
+// A vhost named like the admin UI's host would make the next config.Load
+// (i.e. the next restart) fail, so it is refused before anything is written.
+func TestVhostRefusesAdminHost(t *testing.T) {
+	s, _, _, conf := newSvc(t, "proxy_listen = \":8443\"\npublic_host = \"dns.example.com\"\n[admin]\nenabled = true\n")
+	s.ConfPath = conf
+	s.Reload = func() {}
+	rule := config.ProxyRule{Upstream: "http://10.0.0.5:80"}
+	for _, h := range []string{"dns.example.com", "DNS.Example.com."} {
+		if _, err := s.VhostSet(who, h, rule, true); err == nil || !strings.Contains(err.Error(), "admin UI") {
+			t.Fatalf("%s: want refusal, got %v", h, err)
+		}
+	}
+	if s.VhostManaged(who)["dns.example.com"] {
+		t.Fatal("fragment written for the admin host")
+	}
+	if _, err := s.VhostSet(who, "nas.example.com", rule, true); err != nil {
+		t.Fatalf("other names still work: %v", err)
+	}
+}
