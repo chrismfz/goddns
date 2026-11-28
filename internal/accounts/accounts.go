@@ -100,6 +100,31 @@ func (s Store) ResetMFA(name string) error {
 	return s.U.ResetMFA(name)
 }
 
+// Factors is a login's second factors, for the account page.
+type Factors struct {
+	TOTP          bool // an authenticator app is enrolled (goauth's mfa_enabled)
+	RecoveryCodes int  // unused recovery codes left
+	Passkeys      int
+}
+
+// Factors reports name's second factors.
+func (s Store) Factors(name string) (Factors, error) {
+	u, err := s.U.GetByUsername(name)
+	if err != nil {
+		return Factors{}, err
+	}
+	f := Factors{TOTP: u.MFAEnabled}
+	if f.RecoveryCodes, err = s.U.CountRecoveryCodes(name); err != nil {
+		return f, err
+	}
+	creds, err := s.U.ListWebAuthnCredentials(name)
+	if err != nil {
+		return f, err
+	}
+	f.Passkeys = len(creds)
+	return f, nil
+}
+
 // Verify checks a password (for "prove your current password" flows).
 func (s Store) Verify(name, pass string) error {
 	_, err := s.U.Authenticate(name, pass)

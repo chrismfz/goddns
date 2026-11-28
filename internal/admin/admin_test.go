@@ -80,6 +80,7 @@ proxy_enabled = true
 [admin]
 enabled = true
 host = "admin.myip.gr"
+require_mfa = false
 ` + extra
 	if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

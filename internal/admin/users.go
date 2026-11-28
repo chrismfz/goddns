@@ -84,9 +84,11 @@ func (h *Handler) renderUsers(w http.ResponseWriter, a service.Actor, code int, 
 // fingerprint the old cookie was bound to.
 func (h *Handler) accountData(a service.Actor) map[string]any {
 	toks, _ := h.svc.APITokens(a, a.User)
+	f, _ := h.factors(a.User)
 	return map[string]any{
 		"Version": h.version, "User": a.User, "Active": "account", "CSRF": h.csrfFor(a.User),
 		"Role": a.Role, "Restricted": a.Role != service.RoleAdmin,
+		"Factors": f, "MFAMissing": h.mfaMissing(a.User), "MFALocked": h.mfaRequiredFor(a.User),
 		"Tokens": toks, "Scopes": service.ScopesFor(a.Role),
 	}
 }
@@ -257,7 +259,33 @@ const userPages = `
 
 {{define "account"}}{{template "head" .}}{{template "topbar" .}}
 <div class="subnav"><span class="here">account</span><span class="sp"></span><span class="muted">{{.User}} · {{.Role}}</span></div>
-<main><h2>change your password</h2>
+<main>
+{{if .MFAMissing}}<div class="card" style="border-color:#5a4a22"><b class="warn">Set up two-factor sign-in to continue.</b> Admin logins need an authenticator app (TOTP) — the rest of the admin UI opens once it's set up.</div>{{end}}
+<h2>two-factor sign-in</h2>
+<div class="card" id="sec" data-totp="{{.Factors.TOTP}}">
+<div>authenticator app (TOTP): {{if .Factors.TOTP}}<span class="ok">on</span> · recovery codes left: <b>{{.Factors.RecoveryCodes}}</b>{{else}}<span class="warn">off</span>{{end}}</div>
+<div style="margin-top:.7rem"><label>your current password</label> <input id="sec-password" type="password" autocomplete="current-password" size="24"> <span class="muted">every change here asks for it</span></div>
+<div style="margin-top:.6rem">
+{{if not .Factors.TOTP}}<button type="button" id="totp-start">set up authenticator</button>{{else}}<button type="button" id="codes-regen">new recovery codes</button>{{if not .MFALocked}} <button type="button" class="danger" id="mfa-disable">turn off two-factor</button>{{end}}{{end}}
+</div>
+<div id="sec-msg" class="warn" style="margin-top:.6rem;display:none"></div>
+<div id="totp-enrol" style="display:none;margin-top:.8rem">
+<div>Scan this with your authenticator app (Google Authenticator, Aegis, 1Password, ...):</div>
+<img id="totp-qr" alt="QR code" style="background:#fff;padding:8px;margin:.5rem 0;width:200px;height:200px;image-rendering:pixelated">
+<div class="muted" style="font-size:.78rem">or enter this key by hand: <code id="totp-secret"></code></div>
+<div style="margin-top:.5rem"><label>then the 6-digit code it shows</label> <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" size="8"> <button type="button" id="totp-confirm">confirm</button></div>
+</div>
+<div id="codes-box" style="display:none;margin-top:.8rem">
+<div class="warn">Recovery codes — save them now (each works once if you lose your phone); they are not shown again:</div>
+<pre id="codes" class="tok" style="white-space:pre-wrap"></pre>
+<a href="/account">done</a>
+</div>
+{{if .MFALocked}}<div class="muted" style="font-size:.72rem;margin-top:.5rem">Admins can't turn two-factor off themselves (require_mfa); if you lose your phone, use a recovery code, or another admin can reset it on the users page.</div>{{end}}
+</div>
+<noscript><div class="card warn">This section needs JavaScript (one small script from this server).</div></noscript>
+<script src="/static/security.js"></script>
+
+<h2>change your password</h2>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
 {{if .Done}}<div class="card">Password changed. Every session of your login has been signed out, this one too — <a href="/login">sign in again</a>.</div>
 {{else}}<div class="card"><form method="post" action="/account">
