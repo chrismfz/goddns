@@ -40,6 +40,9 @@ import (
 //go:embed static/login.js
 var loginJS []byte
 
+//go:embed static/security.js
+var securityJS []byte
+
 // Store is the slice of the token store the admin UI needs.
 type Store = service.Store
 
@@ -54,6 +57,7 @@ type Handler struct {
 	version  string
 	throttle *loginThrottle // current-password re-checks on the account page
 	inner    http.Handler   // the session-wrapped router
+	secMux   http.Handler   // goauth's /me/security routes
 
 	// proxyStats returns the live per-host traffic snapshot; nil ⇒ the proxy is
 	// off (or stats not wired) and the dashboard hides the traffic panel.
@@ -67,6 +71,7 @@ func New(cfg func() *config.Config, st Store, auth *goauth.Manager, secret []byt
 	svc.Accounts = accounts.Store{U: auth.Users}
 	h := &Handler{cfg: cfg, svc: svc, auth: auth, secret: secret, version: version, throttle: newLoginThrottle()}
 	// LoadAndSave must wrap everything that reads or writes the session.
+	h.secMux = h.securityMux()
 	h.inner = auth.LoadAndSave(http.HandlerFunc(h.route))
 	return h
 }
@@ -188,11 +193,21 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 	case "/auth/login/mfa/verify":
 		h.auditedLogin(w, r, peerStr, h.auth.LoginMFAVerifyHandler())
 		return
+	case "/static/security.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(securityJS)
+		return
 	case "/logout":
 		if h.auth.IsAuthenticated(r) {
 			_ = h.auth.Destroy(r)
 		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/me/security/") {
+		h.serveSecurity(w, r, peerStr)
 		return
 	}
 	// Not signed in: always the login page (goauth's own Require answers
@@ -221,6 +236,13 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		return
 	}
 	a := service.Actor{User: p.Name, Peer: peerStr, Role: p.Role}
+
+	// Admin MFA policy: an admin without a second factor can only set one
+	// up (the account page) or sign out.
+	if r.URL.Path != "/account" && h.mfaMissing(p.Name) {
+		http.Redirect(w, r, "/account", http.StatusSeeOther)
+		return
+	}
 
 	// Layer 4: role. A non-admin reaches only its home, account and the zone
 	// pages (which the service scopes to its grants); nothing server-wide.
@@ -623,15 +645,8 @@ func (h *Handler) auditedLogin(w http.ResponseWriter, r *http.Request, peer stri
 		return
 	}
 	// Login CSRF: a cross-site page must not sign the victim's browser into
-	// another account. A JSON body can't come from a plain HTML form (that
-	// would need a CORS preflight), and a browser's Origin must be this UI.
-	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/json") {
-		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
-		return
-	}
-	if o := r.Header.Get("Origin"); o != "" && !h.sameOrigin(o) {
-		h.audit("?", peer, "login-refused cross-origin=%q", o)
-		http.Error(w, "forbidden", http.StatusForbidden)
+	// another account (see jsonGuard).
+	if !h.jsonGuard(w, r, peer) {
 		return
 	}
 	rec := &loginRecorder{ResponseWriter: w, status: http.StatusOK}

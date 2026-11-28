@@ -44,10 +44,11 @@ func renderStatus(w http.ResponseWriter, code int, name string, data any) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	// Locked-down CSP: no scripts at all, inline styles only, forms only to
 	// self. Defence in depth behind html/template auto-escaping.
-	// The login page alone loads one script from this server (goauth's
-	// JSON login): script-src 'self' there, no scripts anywhere else.
+	// The login and account pages load one script each from this server
+	// (goauth's JSON login / second factors): script-src 'self' there, no
+	// scripts anywhere else.
 	script := ""
-	if name == loginTmpl {
+	if name == loginTmpl || name == accountTmpl {
 		script = "; script-src 'self'; connect-src 'self'"
 	}
 	w.Header().Set("Content-Security-Policy",

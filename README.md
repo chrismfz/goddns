@@ -424,6 +424,19 @@ when no admin can log in at all. `goddns user mfa-reset <name>` (or **reset
 MFA** on the users page) removes a login's second factors — the way back for
 someone who lost their phone.
 
+**Two-factor sign-in (TOTP).** On the **account** page any login can set up
+an authenticator app: scan the QR code (Google Authenticator, Aegis,
+1Password, ...), confirm one code, and save the recovery codes shown once.
+From then on the login asks for a 6-digit code after the password (or a
+recovery code, each usable once). Every change there re-checks the password.
+**Admins must have it** (`[admin] require_mfa`, on by default): an admin
+without an authenticator is sent to the account page to set one up and can't
+reach anything else until it does, and can't turn it off again — if a phone is
+lost, use a recovery code, or another admin resets it (**reset MFA** on the
+users page, or `goddns user mfa-reset <name>`). `require_mfa = false` opts
+out. (Passkeys are not offered yet: goauth can store them, but can't yet let a
+TOTP login use one to sign in.)
+
 **Upgrading from a version before goauth:** on its first start goddns moves
 the logins of goddns.db's old `users` table into goauth, once — argon2id ones
 keep their password; a bcrypt one (imported from goddns.conf and never used

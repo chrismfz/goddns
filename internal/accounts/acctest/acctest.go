@@ -14,17 +14,25 @@ import (
 
 // Manager returns a goauth manager on fresh files in t.TempDir(), closed at
 // the end of the test. The cookie is __Host-sid, as in production.
-func Manager(t testing.TB) *goauth.Manager {
+func Manager(t testing.TB) *goauth.Manager { return ManagerFor(t, "", "") }
+
+// ManagerFor is Manager with passkeys (WebAuthn) on for relying party rpid
+// and origin, as serve does for the admin host.
+func ManagerFor(t testing.TB, rpid, origin string) *goauth.Manager {
 	t.Helper()
 	dir := t.TempDir()
-	m, err := accounts.Open(accounts.Options{
+	o := accounts.Options{
 		Paths: accounts.Paths{
 			AuthDB:    filepath.Join(dir, "auth.db"),
 			SessionDB: filepath.Join(dir, "sessions.db"),
 			MFAKey:    filepath.Join(dir, "mfa.key"),
 		},
 		Issuer: "goddns-test",
-	})
+	}
+	if rpid != "" {
+		o.RPID, o.Origins = rpid, []string{origin}
+	}
+	m, err := accounts.Open(o)
 	if err != nil {
 		t.Fatal(err)
 	}

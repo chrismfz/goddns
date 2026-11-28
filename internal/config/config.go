@@ -144,6 +144,7 @@ type AdminConfig struct {
 	BasicAuth  []string `toml:"basic_auth"`  // optional outer HTTP Basic gate ("user:bcrypt"); keeps scanners off the login form
 	Users      []string `toml:"users"`       // DEPRECATED, not read: logins live in goauth (goddns user add); kept so an old config still loads (serve warns)
 	SessionTTL int      `toml:"session_ttl"` // session lifetime in hours (default 8)
+	RequireMFA bool     `toml:"require_mfa"` // admins must enrol an authenticator (TOTP) before using the UI; default true (set false to opt out)
 
 	allowNets []*net.IPNet
 }
@@ -458,6 +459,11 @@ func applyAutoDefaults(c *Config, defined func(key ...string) bool) {
 		if _, p, err := net.SplitHostPort(c.ProxyListen); err == nil && p == "443" {
 			c.ProxyRedirectListen = DefaultRedirectListen
 		}
+	}
+	// [admin] require_mfa: an admin login can do DNS-wide damage, so it
+	// needs a second factor (TOTP) unless this is explicitly set to false.
+	if !defined("admin", "require_mfa") {
+		c.Admin.RequireMFA = true
 	}
 	// zoned_socket: the packaged daemon runs with ProtectSystem=strict and
 	// can't write zone files itself, so static-zone and zone create/delete
