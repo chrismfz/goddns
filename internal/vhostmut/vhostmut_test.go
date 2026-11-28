@@ -268,10 +268,12 @@ func TestSetRejectsBadConsolePort(t *testing.T) {
 
 func TestSetRefusesAdminHost(t *testing.T) {
 	ed := newEditor(t, "")
-	ed.AdminHost = "dns.example.com"
+	ed.AdminHosts = []string{"admin.example.com", "dns.example.com"}
 	rule := config.ProxyRule{Upstream: "http://10.0.0.5:80"}
-	if _, err := ed.Set("DNS.example.com.", rule); err == nil || !strings.Contains(err.Error(), "admin UI") {
-		t.Fatalf("want admin-host refusal, got %v", err)
+	for _, h := range []string{"DNS.example.com.", "admin.example.com"} {
+		if _, err := ed.Set(h, rule); err == nil || !strings.Contains(err.Error(), "admin UI") {
+			t.Fatalf("%s: want admin-host refusal, got %v", h, err)
+		}
 	}
 	if _, err := os.Stat(ed.frag("dns.example.com")); !os.IsNotExist(err) {
 		t.Fatalf("fragment written: %v", err)
@@ -283,11 +285,11 @@ func TestSetRefusesAdminHost(t *testing.T) {
 
 func TestForConfigReservesAdminHost(t *testing.T) {
 	cfg := &config.Config{}
-	if ForConfig("/x", cfg).AdminHost != "" || ForConfig("/x", nil).AdminHost != "" {
+	if len(ForConfig("/x", cfg).AdminHosts) != 0 || len(ForConfig("/x", nil).AdminHosts) != 0 {
 		t.Fatal("admin disabled / no config must reserve nothing")
 	}
-	cfg.Admin.Enabled, cfg.Admin.Host = true, "dns.example.com"
-	if ForConfig("/x", cfg).AdminHost != "dns.example.com" {
-		t.Fatal("admin host not reserved")
+	cfg.Admin.Enabled, cfg.Admin.Hosts = true, []string{"admin.example.com", "dns.example.com"}
+	if got := ForConfig("/x", cfg).AdminHosts; len(got) != 2 || got[1] != "dns.example.com" {
+		t.Fatalf("admin hosts not reserved: %v", got)
 	}
 }

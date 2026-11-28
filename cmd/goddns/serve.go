@@ -204,7 +204,9 @@ func cmdServe(args []string) {
 				_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 			})
 			adminH = ah
-			log.Printf("admin UI enabled at https://%s%s", cfg.Admin.Host, cfg.ProxyListen)
+			for _, ah := range cfg.Admin.Hosts {
+				log.Printf("admin UI enabled at https://%s%s", ah, cfg.ProxyListen)
+			}
 			if cfg.ZonedSocket != "" {
 				if _, err := os.Stat(cfg.ZonedSocket); err != nil {
 					log.Printf("WARNING: zoned_socket %s: %v — static-zone edits and zone create/delete from the UI "+
@@ -216,12 +218,12 @@ func cmdServe(args []string) {
 				log.Printf("WARNING: editable_zones_file %s: %s — zones listed there are NOT editable from the UI until fixed",
 					cfg.EditableZonesFile, prob)
 			}
-			if cfg.Admin.Host == tlsmgr.NormName(cfg.PublicHost) {
+			if cfg.Admin.Serves(tlsmgr.NormName(cfg.PublicHost)) {
 				// Browsers scope cookies by host, not port: the session cookie
 				// also reaches every other web service on this name.
 				log.Printf("note: the admin UI shares public_host %s — its session cookie is also sent to any "+
 					"other web service on that name (any port, e.g. a Webmin on :10000). If one runs "+
-					"there, give the admin its own name: [admin] host = \"admin.<domain>\"", cfg.Admin.Host)
+					"there, give the admin its own name: [admin] host = \"admin.<domain>\"", tlsmgr.NormName(cfg.PublicHost))
 			}
 			if ok, err := ah.Service().HasAdminLogin(); err == nil && !ok {
 				log.Printf("WARNING: admin UI has no enabled admin login. Create one: goddns user add <name> -role admin")
@@ -336,7 +338,9 @@ func hybridNames(cfg *config.Config) []string {
 	add(cfg.ACMEDomain)
 	add(cfg.PublicHost)
 	if cfg.Admin.Enabled {
-		add(cfg.Admin.Host)
+		for _, ah := range cfg.Admin.Hosts {
+			add(ah)
+		}
 	}
 	out := make([]string, 0, len(set))
 	for h := range set {
@@ -371,17 +375,17 @@ func migrateLegacyUsers(cfg *config.Config, st *store.Store, acct accounts.Store
 // contract as the DDNS listener. The optional plain-HTTP redirect listener
 // is a convenience: failure to bind logs and is otherwise ignored.
 func runProxy(cfg *config.Config, px *proxy.Proxy, src *tlsSource, adminH http.Handler) {
-	// The admin UI is a built-in vhost: requests for admin.Host go to it,
-	// everything else to the reverse proxy. Same TLS, same listener.
+	// The admin UI is a built-in vhost: requests for any of its names go to
+	// it, everything else to the reverse proxy. Same TLS, same listener.
 	var handler http.Handler = px
 	if adminH != nil {
-		adminHost := cfg.Admin.Host
+		admin := cfg.Admin
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			host := strings.ToLower(r.Host)
 			if h, _, err := net.SplitHostPort(host); err == nil {
 				host = h
 			}
-			if strings.TrimSuffix(host, ".") == adminHost {
+			if admin.Serves(host) {
 				adminH.ServeHTTP(w, r)
 				return
 			}

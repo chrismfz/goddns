@@ -635,13 +635,14 @@ func nsVerdictView(v service.NSVerdict) (status, class string) {
 	}
 }
 
-// sameOrigin reports whether a browser Origin header is this admin UI.
+// sameOrigin reports whether a browser Origin header is this admin UI (any
+// of its names).
 func (h *Handler) sameOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), h.cfg().Admin.Host)
+	return h.cfg().Admin.Serves(u.Hostname())
 }
 
 // loginRecorder keeps the status and (small, JSON) body of a login step.
