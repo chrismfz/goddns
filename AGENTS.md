@@ -37,9 +37,9 @@ command, against what path, and how to roll it back.
 
 ### Tests and experiments
 
-- There is **no Go toolchain on sdns**. Build and run `go test ./...` on a dev
-  machine or in CI, not here. If one is ever installed here, tests must still
-  stay hermetic (below).
+- Go is installed on sdns (`dnf install golang`), so `go test ./...`,
+  `make test`, `make build` and `make rpm` run here. That is all safe: the
+  tests are hermetic (below) and `./bin/goddns` is not the live binary.
 - Every test must use `t.TempDir()` for named.conf, include, zone dir, lock dir,
   DB and proxy.d. Inject `Reconfig` / `Reload` / checkzone hooks — a test must
   never shell out to the real `rndc`, never dial `127.0.0.1:53` with a real key,
@@ -48,8 +48,8 @@ command, against what path, and how to roll it back.
   `zonemgr.Manager` or `config.Config` set every path explicitly.
 - Manual experiments: use a throwaway zone in a scratch BIND or a test VM.
   Never test zone CRUD on `myip.gr` or the reverse zones.
-- Example configs and docs use `example.com` placeholders — never real hostnames,
-  IPs, bcrypt hashes or TSIG secrets. Redact them when quoting live config.
+- New examples in docs use `example.com` / `192.0.2.0/24` placeholders. Never
+  commit bcrypt hashes or TSIG secrets; redact them when quoting live config.
 
 ---
 
@@ -80,9 +80,17 @@ command, against what path, and how to roll it back.
 - `internal/proxy`, `vhostmut`, `tlsmgr` — reverse proxy, proxy.d fragments, certs.
 - `BACKLOG.md` is the roadmap; `docs/PHASE*.md` the design notes.
 
-## 3. Build / test (on a dev machine)
+## 3. Build / test / release
 
 ```bash
 make test     # go test ./... + packaging script check
-make build    # ./bin/goddns
+make build    # ./bin/goddns (not installed anywhere)
+make rpm      # packaging/rpm/RPMS/*/goddns-*.rpm
 ```
+
+Release flow: `make rpm` → `make sync` (to repo.nixpal.com) → `yum update goddns`
+on the hosts. `make sync`, `make release` and the `yum update` / `rpm -U` on
+sdns change things outside this checkout: do them only when the user asks in
+this conversation. After an upgrade check `systemctl status goddns goddns-zoned`
+and `journalctl -u goddns -n 50`; rollback is `dnf downgrade goddns` (or
+`rpm -U --oldpackage` of the previous rpm).

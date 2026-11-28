@@ -229,3 +229,59 @@ func TestAuditSanitizesNames(t *testing.T) {
 		t.Fatalf("empty user: %q", (*lines)[1])
 	}
 }
+
+func TestImportConfigUsers(t *testing.T) {
+	s, _, lines, _ := newSvc(t, "")
+	// bob already has an old, demoted, disabled database row (shadowed).
+	if err := s.UserAdd(who, "bob", "oldbobpass1", RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	s.UserAdd(who, "keep", "keeppass12", RoleAdmin) // so demoting bob passes the guard
+	s.UserSetRole(who, "bob", RoleUser)
+	s.UserSetDisabled(who, "bob", true)
+	s.cfg().Admin.Users = []string{
+		confAdmin(t, "alice", "alicepass1"),
+		confAdmin(t, "bob", "bobpass123"),
+		confAdmin(t, "Bad Name", "whatever12"),
+	}
+	if _, err := s.ImportConfigUsers(Actor{User: "x", Role: RoleUser}); !IsForbidden(err) {
+		t.Fatalf("a user must not import: %v", err)
+	}
+	got, err := s.ImportConfigUsers(who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"alice": "added", "bob": "updated", "Bad Name": "skipped"}
+	if len(got) != len(want) {
+		t.Fatalf("results: %+v", got)
+	}
+	for _, r := range got {
+		if want[r.Name] != r.Action {
+			t.Fatalf("%s: %s (%s), want %s", r.Name, r.Action, r.Reason, want[r.Name])
+		}
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "user-import name=alice") {
+		t.Fatalf("no audit line: %v", *lines)
+	}
+
+	// Idempotent.
+	again, _ := s.ImportConfigUsers(who)
+	for _, r := range again {
+		if r.Name != "Bad Name" && (r.Action != "skipped" || r.Reason != "already imported") {
+			t.Fatalf("second run changed %s: %+v", r.Name, r)
+		}
+	}
+
+	// Drop the goddns.conf lines: the database rows take over with the
+	// same passwords, as enabled admins; bob's old password is gone.
+	s.cfg().Admin.Users = nil
+	for name, pass := range map[string]string{"alice": "alicepass1", "bob": "bobpass123"} {
+		p, ok, _ := s.Login(name, pass)
+		if !ok || p.Role != RoleAdmin || p.Config {
+			t.Fatalf("%s after switch: %+v %v", name, p, ok)
+		}
+	}
+	if _, ok, _ := s.Login("bob", "oldbobpass1"); ok {
+		t.Fatal("bob's old database password still works")
+	}
+}
