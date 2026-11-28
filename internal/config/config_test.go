@@ -633,3 +633,43 @@ func TestDescribeRedactsAndMarksSource(t *testing.T) {
 		t.Fatalf("admin.host: %+v", s)
 	}
 }
+
+func TestAdminHosts(t *testing.T) {
+	base := "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\npublic_host = \"dns.example.com\"\n"
+	// host + extra hosts: the primary first, normalised, de-duplicated.
+	c, err := loadString(t, base+"[admin]\nenabled = true\nhost = \"admin.example.com\"\nhosts = [\"DNS.example.com.\", \"admin.example.com\", \"ops.example.com\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Admin.Host != "admin.example.com" || strings.Join(c.Admin.Hosts, ",") != "admin.example.com,dns.example.com,ops.example.com" {
+		t.Fatalf("hosts: %q %v", c.Admin.Host, c.Admin.Hosts)
+	}
+	for _, h := range []string{"ADMIN.example.com", "dns.example.com.", "ops.example.com"} {
+		if !c.Admin.Serves(h) {
+			t.Errorf("%s not served", h)
+		}
+	}
+	if c.Admin.Serves("evil.example.com") || c.Admin.Serves("") {
+		t.Error("serves a foreign name")
+	}
+	// hosts alone: the first is the primary. Neither: public_host, alone.
+	if c, err = loadString(t, base+"[admin]\nenabled = true\nhosts = [\"ops.example.com\", \"dns.example.com\"]\n"); err != nil || c.Admin.Host != "ops.example.com" || len(c.Admin.Hosts) != 2 {
+		t.Fatalf("hosts only: %q %v %v", c.Admin.Host, c.Admin.Hosts, err)
+	}
+	if c, err = loadString(t, base+"[admin]\nenabled = true\n"); err != nil || strings.Join(c.Admin.Hosts, ",") != "dns.example.com" {
+		t.Fatalf("default: %v %v", c.Admin.Hosts, err)
+	}
+	// Each extra name is validated and may not collide with a proxy vhost.
+	if _, err := loadString(t, base+"[admin]\nenabled = true\nhost = \"admin.example.com\"\nhosts = [\"bad host\"]\n"); err == nil || !strings.Contains(err.Error(), "hosts") {
+		t.Fatalf("bad extra host: %v", err)
+	}
+	if _, err := loadString(t, base+"[admin]\nenabled = true\nhost = \"admin.example.com\"\nhosts = [\"nas.example.com\"]\n[proxy.\"nas.example.com\"]\nupstream = \"http://10.0.0.5\"\n"); err == nil || !strings.Contains(err.Error(), "proxy") {
+		t.Fatalf("extra host colliding with a vhost: %v", err)
+	}
+	// Changing the names needs a restart (the router is built at start).
+	a, _ := loadString(t, base+"[admin]\nenabled = true\nhost = \"admin.example.com\"\n")
+	b, _ := loadString(t, base+"[admin]\nenabled = true\nhost = \"admin.example.com\"\nhosts = [\"dns.example.com\"]\n")
+	if f := b.NeedsRestart(a); !strings.Contains(strings.Join(f, ","), "admin") {
+		t.Fatalf("hosts change should need a restart: %v", f)
+	}
+}

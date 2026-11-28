@@ -590,3 +590,28 @@ func TestLoginFormIsAutofillFriendly(t *testing.T) {
 		}
 	}
 }
+
+// An extra admin name works like the primary: its own login (the cookie is
+// per name) and its own Origin accepted; a foreign Origin still refused.
+func TestLoginOnExtraAdminHost(t *testing.T) {
+	c := mkConfig(t, `hosts = ["dns.myip.gr"]`)
+	h, _ := newHandler(t, c)
+	post := func(origin string) int {
+		req := httptest.NewRequest("POST", "https://dns.myip.gr/auth/login", strings.NewReader(`{"username":"admin","password":"s3cretpass"}`))
+		req.RemoteAddr = "127.0.0.1:1"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	if c := post("https://dns.myip.gr"); c != http.StatusOK {
+		t.Fatalf("login from the extra name: %d", c)
+	}
+	if c := post("https://admin.myip.gr"); c != http.StatusOK {
+		t.Fatalf("login from the primary: %d", c)
+	}
+	if c := post("https://evil.example"); c != http.StatusForbidden {
+		t.Fatalf("foreign origin: %d", c)
+	}
+}

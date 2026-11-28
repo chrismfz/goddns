@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -139,7 +140,8 @@ func (c *Config) TSIGKeys() []tsig.Key { return c.tsigKeys }
 // AdminConfig configures the admin web UI (see internal/admin).
 type AdminConfig struct {
 	Enabled    bool     `toml:"enabled"`
-	Host       string   `toml:"host"`        // vhost served on the proxy listener, e.g. admin.example.com
+	Host       string   `toml:"host"`        // vhost served on the proxy listener, e.g. admin.example.com (the primary name)
+	Hosts      []string `toml:"hosts"`       // more names the UI answers on, e.g. ["dns.example.com"]; after Load: every name, the primary first
 	Allow      []string `toml:"allow"`       // client CIDRs (a real filter, not obscurity); empty = anywhere
 	BasicAuth  []string `toml:"basic_auth"`  // optional outer HTTP Basic gate ("user:bcrypt"); keeps scanners off the login form
 	Users      []string `toml:"users"`       // DEPRECATED, not read: logins live in goauth (goddns user add); kept so an old config still loads (serve warns)
@@ -151,6 +153,13 @@ type AdminConfig struct {
 
 // AllowNets returns the parsed admin allow CIDRs.
 func (a *AdminConfig) AllowNets() []*net.IPNet { return a.allowNets }
+
+// Serves reports whether host (a request's Host or an Origin's name) is one
+// of the admin UI's names.
+func (a *AdminConfig) Serves(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	return host != "" && slices.Contains(a.Hosts, host)
+}
 
 // IsAllowed reports whether ip passes the admin CIDR allowlist. An empty
 // list allows everyone (the operator relies on auth instead).
@@ -391,23 +400,42 @@ func Load(path string) (*Config, error) {
 		if !c.ProxyEnabled {
 			return nil, fmt.Errorf("admin requires proxy_enabled = true (it is served as a vhost on proxy_listen)")
 		}
-		// No [admin] host: serve the UI on public_host, the name clients
-		// already use for the DDNS endpoint (it answers on proxy_listen,
-		// the DDNS endpoint on listen — distinct ports, same name and cert).
+		// The UI's names: host (the primary: TOTP label, the future passkey
+		// relying party) plus any extra hosts = [...]. No host: the first of
+		// hosts, else public_host — the name clients already use for the
+		// DDNS endpoint (the UI answers on proxy_listen, DDNS on listen —
+		// distinct ports, same name and cert).
+		norm := func(h string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".") }
 		source := "host"
-		if strings.TrimSpace(c.Admin.Host) == "" {
-			c.Admin.Host = c.PublicHost
-			source = "public_host"
+		if norm(c.Admin.Host) == "" {
+			if len(c.Admin.Hosts) > 0 {
+				c.Admin.Host, source = c.Admin.Hosts[0], "hosts"
+			} else {
+				c.Admin.Host, source = c.PublicHost, "public_host"
+			}
 		}
-		c.Admin.Host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(c.Admin.Host)), ".")
+		c.Admin.Host = norm(c.Admin.Host)
 		if c.Admin.Host == "" {
 			return nil, fmt.Errorf("admin: set public_host (the UI is served there) or [admin] host")
 		}
-		if strings.ContainsAny(c.Admin.Host, "/: \t") {
-			return nil, fmt.Errorf("admin: %s %q must be a bare hostname (e.g. dns.example.com)", source, c.Admin.Host)
+		all := []string{c.Admin.Host}
+		for _, h := range c.Admin.Hosts {
+			if h = norm(h); h != "" && !slices.Contains(all, h) {
+				all = append(all, h)
+			}
 		}
-		if _, dup := c.Proxy[c.Admin.Host]; dup {
-			return nil, fmt.Errorf("admin: %s %q also has a [proxy] rule — pick a distinct name", source, c.Admin.Host)
+		c.Admin.Hosts = all
+		for i, h := range all {
+			src := source
+			if i > 0 {
+				src = "hosts"
+			}
+			if strings.ContainsAny(h, "/: \t") {
+				return nil, fmt.Errorf("admin: %s %q must be a bare hostname (e.g. dns.example.com)", src, h)
+			}
+			if _, dup := c.Proxy[h]; dup {
+				return nil, fmt.Errorf("admin: %s %q also has a [proxy] rule — pick a distinct name", src, h)
+			}
 		}
 		// [admin] users is no longer read (logins live in goauth) and isn't
 		// validated, so a stale line can't stop goddns from starting; serve
@@ -640,7 +668,7 @@ func (c *Config) NeedsRestart(old *Config) []string {
 	}
 	// admin.users / allow / basic_auth hot-reload via the live config
 	// accessor; only enabling/disabling or moving the vhost needs a restart.
-	if c.Admin.Enabled != old.Admin.Enabled || c.Admin.Host != old.Admin.Host {
+	if c.Admin.Enabled != old.Admin.Enabled || !slices.Equal(c.Admin.Hosts, old.Admin.Hosts) {
 		fields = append(fields, "admin.enabled/host")
 	}
 	return fields

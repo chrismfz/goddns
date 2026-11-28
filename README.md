@@ -339,7 +339,9 @@ the same TLS and port — no extra listener, no port games):
 That's it: with no `host` the UI answers on `public_host`
 (`https://dns.example.com/` on `proxy_listen`, next to the DDNS endpoint on
 `listen` — same name, same cert). Set `host = "admin.example.com"` to put it on
-a name of its own instead. Create the first login with
+a name of its own instead, and `hosts = ["dns.example.com", ...]` to answer on
+more names too (each needs a DNS record here and a certificate that covers it;
+a login is per name, since the session cookie is). Create the first login with
 `goddns user add chris -role admin` (see *Users and roles*).
 
 **Use a separate `host` when other web apps share `public_host`.** Browsers

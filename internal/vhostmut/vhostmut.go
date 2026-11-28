@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,12 +30,12 @@ import (
 // Editor manages proxy.d/ fragments next to a goddns.conf.
 type Editor struct {
 	ConfPath string // path to goddns.conf; proxy.d/ lives in the same directory
-	// AdminHost is the admin UI's vhost name (config.Admin.Host, already
-	// defaulted to public_host) when the admin is enabled, else "". A
-	// fragment for it would make every later config.Load fail — the hot
-	// reload keeps the old config, but the next restart wouldn't start at
-	// all — so Set refuses it.
-	AdminHost string
+	// AdminHosts are the admin UI's vhost names (config.Admin.Hosts: host,
+	// or public_host by default, plus [admin] hosts) when the admin is
+	// enabled. A fragment for one would make every later config.Load fail —
+	// the hot reload keeps the old config, but the next restart wouldn't
+	// start at all — so Set refuses them.
+	AdminHosts []string
 }
 
 // ForConfig returns an Editor for the config at path, reserving cfg's admin
@@ -42,7 +43,7 @@ type Editor struct {
 func ForConfig(path string, cfg *config.Config) *Editor {
 	e := &Editor{ConfPath: path}
 	if cfg != nil && cfg.Admin.Enabled {
-		e.AdminHost = cfg.Admin.Host
+		e.AdminHosts = cfg.Admin.Hosts
 	}
 	return e
 }
@@ -96,8 +97,8 @@ func (e *Editor) PreviewSet(host string, rule config.ProxyRule) (*Result, error)
 	if err := proxy.ValidateRule(host, rule); err != nil {
 		return nil, err
 	}
-	if e.AdminHost != "" && host == normalize(e.AdminHost) {
-		return nil, fmt.Errorf("%q is the admin UI's hostname (its [admin] host, or public_host by default) — pick another name", host)
+	if slices.ContainsFunc(e.AdminHosts, func(a string) bool { return normalize(a) == host }) {
+		return nil, fmt.Errorf("%q is the admin UI's hostname (its [admin] host / hosts, or public_host by default) — pick another name", host)
 	}
 	rule.Allow = trimAll(rule.Allow)
 	rule.BasicAuth = trimAll(rule.BasicAuth)
