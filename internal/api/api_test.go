@@ -41,6 +41,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	cfg.EditableZonesFile = filepath.Join(dir, "editable-zones") // never the live /etc/goddns one
+	cfg.ZonedSocket = ""                                         // never the live root helper
 	st, err := store.Open(filepath.Join(dir, "t.db"))
 	if err != nil {
 		t.Fatal(err)

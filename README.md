@@ -755,9 +755,10 @@ systemd unit, disabled by default), that runs as root and does the file write +
 reload; the daemon connects to it over `/run/goddns/zoned.sock` (root:goddns,
 0660) and sends only **structured ops** that the helper **re-validates against
 its own config**. So the internet-facing daemon never holds a `/var/named`
-descriptor. Turn it on with `systemctl enable --now goddns-zoned` and set
-`zoned_socket = "/run/goddns/zoned.sock"`. Leaving it off lets the daemon write
-directly (then grant it the perms yourself). goddns never edits `named.conf`
+descriptor. Turn it on with `systemctl enable --now goddns-zoned`; the daemon
+uses `/run/goddns/zoned.sock` by default (`zoned_socket`). Set
+`zoned_socket = ""` to let the daemon write directly (then grant it the perms
+yourself — the packaged unit's `ProtectSystem=strict` doesn't allow it). goddns never edits `named.conf`
 itself, and never auto-grants itself access to BIND's files — that stays your
 call.
 
@@ -850,13 +851,13 @@ update URL anywhere; if one leaks, `goddns token del` + `add` immediately.
 
 ## Reverse proxy mode (optional)
 
-`proxy_enabled = true` turns on a second TLS listener (`proxy_listen`,
-default `:443`) that routes by hostname to internal upstreams — built for
-things that can never have a proper hostname + certificate on their own:
-iDRAC/iLO/IPMI consoles, switches, UPSes.
-
-    proxy_enabled = true
-    proxy_listen  = ":443"
+A second TLS listener (`proxy_listen`, default `:443`) that routes by
+hostname to internal upstreams — built for things that can never have a
+proper hostname + certificate on their own: iDRAC/iLO/IPMI consoles,
+switches, UPSes. It turns on by itself as soon as there is a vhost (or the
+admin UI is enabled); `proxy_enabled = false` forces it off. With `:443` an
+http→https redirect listens on `:80` too (`proxy_redirect_listen = ""` to
+skip it).
 
     [proxy."orion-idrac.internal.myip.gr"]
     upstream    = "https://10.23.201.200"    # reachable via LAN/VPN
@@ -1001,8 +1002,9 @@ goddns owns that zone, it can create the DNS record itself, no
     goddns token add -fqdn idrac.ddns.myip.gr -zone ddns.myip.gr
     curl "https://<goddns-host>:8245/update/<token>/<goddns-public-ip>"
 
-then add the `[proxy."idrac.ddns.myip.gr"]` block. First-time
-`proxy_enabled = true` needs one restart; everything after that is hot.
+then add the `[proxy."idrac.ddns.myip.gr"]` block. The first vhost (or the
+admin UI) turns the proxy listener on, which needs one restart; everything
+after that is hot.
 For acme certs in that zone, widen the policy once:
 `grant acme-update. wildcard *.ddns.myip.gr. TXT;`
 
@@ -1157,7 +1159,8 @@ When both `allow` and `basic_auth` are set, **both** must pass. The
 upstream. Note: Basic sends the password on every request — it's fine
 over the proxy's TLS, but treat it as a door lock for humans, not as a
 substitute for the upstream's own login.
-`proxy_redirect_listen = ":80"` adds an http→https redirect. No root
+The http→https redirect listens on `:80` by default when the proxy is on
+`:443` (`proxy_redirect_listen` changes it, `""` turns it off). No root
 needed for :80/:443 — the unit ships `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
 
 What this is NOT: an edge/web-acceleration proxy. No caching, no

@@ -152,10 +152,8 @@ us how we know). If a token leaks: `goddns token del` + `add`.
 
 The same binary can also put a real hostname + real certificate + access
 control in front of things that can never have them on their own (iDRAC,
-iLO, switches):
-
-    proxy_enabled = true
-    proxy_listen  = ":443"
+iLO, switches). The proxy listener (:443, plus an http→https redirect on
+:80) turns on by itself once a vhost exists:
 
     [proxy."idrac.internal.example.com"]
     upstream   = "https://10.0.0.200"

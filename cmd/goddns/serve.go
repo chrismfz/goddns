@@ -179,6 +179,13 @@ func cmdServe(args []string) {
 			})
 			adminH = ah
 			log.Printf("admin UI enabled at https://%s%s", cfg.Admin.Host, cfg.ProxyListen)
+			if cfg.ZonedSocket != "" {
+				if _, err := os.Stat(cfg.ZonedSocket); err != nil {
+					log.Printf("WARNING: zoned_socket %s: %v — static-zone edits and zone create/delete from the UI "+
+						"will fail until goddns-zoned runs (systemctl enable --now goddns-zoned), or set zoned_socket = \"\"",
+						cfg.ZonedSocket, err)
+				}
+			}
 			if prob := zonemgr.EditableFileProblem(cfg.EditableZonesFile); prob != "" {
 				log.Printf("WARNING: editable_zones_file %s: %s — zones listed there are NOT editable from the UI until fixed",
 					cfg.EditableZonesFile, prob)
