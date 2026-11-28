@@ -118,11 +118,8 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 <form id="pw-form" class="card" method="post" action="/auth/login">
 <div><label>user</label><input name="user" autofocus autocomplete="username" style="width:100%"></div>
 <div style="margin-top:.6rem"><label>password</label><input name="pass" type="password" autocomplete="current-password" style="width:100%"></div>
+<div style="margin-top:.6rem"><label>authenticator code <span class="muted">(or a recovery code; empty if you have none)</span></label><input name="code" inputmode="numeric" autocomplete="one-time-code" style="width:100%"></div>
 <div style="margin-top:.9rem"><button type="submit">sign in</button></div>
-</form>
-<form id="mfa-form" class="card" method="post" action="/auth/login/mfa/verify" style="display:none">
-<div><label>authenticator code (or a recovery code)</label><input name="code" inputmode="numeric" autocomplete="one-time-code" style="width:100%"></div>
-<div style="margin-top:.9rem"><button type="submit">verify</button></div>
 </form>
 <noscript><div class="card warn">Signing in needs JavaScript (one small script from this server).</div></noscript>
 <div class="muted" style="font-size:.7rem;margin-top:1rem">goddns {{.Version}}</div>

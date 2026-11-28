@@ -226,10 +226,13 @@ func cmdServe(args []string) {
 			if ok, err := ah.Service().HasAdminLogin(); err == nil && !ok {
 				log.Printf("WARNING: admin UI has no enabled admin login. Create one: goddns user add <name> -role admin")
 			}
-			if len(cfg.Admin.Allow) == 0 && len(cfg.Admin.BasicAuth) == 0 {
-				log.Printf("WARNING: admin has no 'allow' CIDR list and no 'basic_auth' — the login " +
-					"form is reachable from anywhere (login throttling is on, but set allow and/or " +
-					"basic_auth for an internet-facing host)")
+			// With admins required to use an authenticator, a login reachable
+			// from anywhere is the normal setup (password + code, rate-limited);
+			// without it, say so.
+			if len(cfg.Admin.Allow) == 0 && len(cfg.Admin.BasicAuth) == 0 && !cfg.Admin.RequireMFA {
+				log.Printf("WARNING: admin has no 'allow' CIDR list, no 'basic_auth' and require_mfa = false — " +
+					"a password alone opens the admin UI from anywhere (login throttling is on); set " +
+					"require_mfa = true, or allow / basic_auth for an internet-facing host")
 			}
 		}
 		go runProxy(cfg, px, src, adminH)
