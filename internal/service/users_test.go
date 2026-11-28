@@ -294,3 +294,40 @@ func TestImportConfigUsers(t *testing.T) {
 		t.Fatal("bob's old database password still works")
 	}
 }
+
+// A bcrypt database login (imported from goddns.conf) is re-hashed as
+// argon2id on its next successful login; the password keeps working, a wrong
+// one never triggers it, and argon2id users are left alone.
+func TestLoginUpgradesBcryptHash(t *testing.T) {
+	s, _, lines, _ := newSvc(t, "")
+	s.cfg().Admin.Users = []string{confAdmin(t, "bob", "bobpass123")}
+	if _, err := s.ImportConfigUsers(who); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg().Admin.Users = nil
+	if u, _ := s.store.UserGet("bob"); !strings.HasPrefix(u.PassHash, "$2") {
+		t.Fatalf("setup: want bcrypt, got %q", u.PassHash[:4])
+	}
+	if _, ok, _ := s.Login("bob", "wrongpass12"); ok {
+		t.Fatal("wrong password accepted")
+	}
+	if u, _ := s.store.UserGet("bob"); !strings.HasPrefix(u.PassHash, "$2") {
+		t.Fatal("a failed login must not touch the hash")
+	}
+	if _, ok, _ := s.Login("bob", "bobpass123"); !ok {
+		t.Fatal("login")
+	}
+	u, _ := s.store.UserGet("bob")
+	if !strings.HasPrefix(u.PassHash, "$argon2id$") {
+		t.Fatalf("not upgraded: %q", u.PassHash[:10])
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "password-rehash name=bob") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	if _, ok, _ := s.Login("bob", "bobpass123"); !ok {
+		t.Fatal("login after upgrade")
+	}
+	if u2, _ := s.store.UserGet("bob"); u2.PassHash != u.PassHash {
+		t.Fatal("an argon2id hash must not be re-hashed again")
+	}
+}
