@@ -26,6 +26,7 @@ What lives on that host (do not touch unless the user explicitly asks):
 ### Never, without an explicit request from the user in this conversation
 
 - Edit, move or delete anything under `/etc/named*`, `/var/named`, `/etc/goddns`, `/var/lib/goddns`.
+- Run `goddns zone enable|disable` on the live config (it writes `/etc/goddns/editable-zones`).
 - Run `rndc` (reload / reconfig / freeze / thaw / sync), `nsupdate`, `named-checkzone -o` into a live path, or restart/reload `named`, `goddns`, `goddns-zoned`.
 - Run any `goddns` subcommand that writes against the live config: `goddns zone …` (create/delete/edit/enable/restore), `goddns record …`, `goddns token …`, `goddns user …`, `goddns apitoken …`, `goddns vhost set|del`, `goddns rotate-key`. Read-only ones (`-version`, `zone <name> -export`, `zone list`) are fine.
 - Open the SQLite DB read-write. Inspect it only read-only (`sqlite3 -readonly`, or copy it to a scratch dir first).
@@ -56,9 +57,12 @@ command, against what path, and how to roll it back.
 ## 1. Hard invariants (from BACKLOG.md — do not break)
 
 - goddns **never changes a zone's ownership model**: it never adds an
-  `update-policy` to a zone. Dynamic zone → RFC 2136 UPDATE; goddns-managed or
-  `editable_zones` static zone → in-place file edit via `goddns-zoned`;
-  anything else → read-only.
+  `update-policy` to a zone. Dynamic zone → RFC 2136 UPDATE; goddns-managed,
+  `editable_zones_file` or legacy `editable_zones` static zone → in-place file
+  edit via `goddns-zoned`; anything else → read-only.
+- `editable_zones_file` (`/etc/goddns/editable-zones`) is written only by root
+  (`goddns-zoned` for the UI, or the CLI), never by the daemon. Enable always
+  re-runs the preflight on the root side.
 - goddns **never edits `named.conf`**. Its zones live in the one managed include.
 - goddns **never rewrites its own `goddns.conf`**. It writes only `proxy.d/<host>.conf`
   fragments (and the DB). The unit keeps `/etc/goddns` read-only except `proxy.d`.

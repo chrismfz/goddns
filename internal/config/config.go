@@ -93,6 +93,10 @@ type Config struct {
 	// here — never a dynamic zone (those use RFC2136), a slave, a panel-managed
 	// zone, or one not on this list. Set it yourself after `goddns zone enable`.
 	EditableZones []string `toml:"editable_zones"`
+	// The UI-managed part of that allowlist: a plain list (one zone per line)
+	// written only by root — goddns-zoned for the admin UI, or `goddns zone
+	// enable|disable`. Merged with editable_zones and the managed include.
+	EditableZonesFile string `toml:"editable_zones_file"` // default /etc/goddns/editable-zones
 
 	// Path to the goddns-zoned privileged-helper socket. When set, the admin web
 	// UI sends static-zone edits to that root helper (which writes /var/named +
@@ -189,6 +193,8 @@ func defaults() Config {
 		UpdateLog:       UpdateLogUpdates,
 		ManagedInclude:  "/etc/named/goddns-zones.conf",
 		ManagedZoneDir:  "/var/named",
+
+		EditableZonesFile: "/etc/goddns/editable-zones",
 	}
 }
 

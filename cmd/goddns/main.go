@@ -40,7 +40,7 @@ Usage:
   goddns apitoken list|add|revoke ...                                  # machine-API (/api/v1) tokens
   goddns rotate-key [name]         # rotate a TSIG key in tsig_keys_file + rndc reconfig
   goddns record add|del|delset ... # edit records (dynamic: RFC2136; static: in-place file edit if enabled)
-  goddns zone enable <zone>        # check a static zone is safe to add to editable_zones
+  goddns zone enable|disable <zone> [-y]  # in-place editing of a static zone (editable_zones_file)
   goddns zoned                     # privileged root helper for web static-zone edits (systemd: goddns-zoned)
   goddns zone init                 # create the (empty) managed include; then include it from named.conf
   goddns zone create <zone> [-ns a,b] [-assign user] | delete <zone>  # zones goddns manages (managed_include)

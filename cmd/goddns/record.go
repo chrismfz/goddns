@@ -139,17 +139,6 @@ func parseRRInZone(s, zone string) (dns.RR, error) {
 // absolute, anything else relative).
 func qualifyName(name, zone string) string { return service.QualifyName(name, zone) }
 
-// inEditable reports whether the zone is on the operator's file-edit allowlist.
-func inEditable(cfg *config.Config, zone string) bool {
-	z := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zone)), ".")
-	for _, x := range cfg.EditableZones {
-		if strings.TrimSuffix(strings.ToLower(strings.TrimSpace(x)), ".") == z {
-			return true
-		}
-	}
-	return false
-}
-
 // cmdRecordFile edits a record in an enabled STATIC zone in place (file-as-truth):
 // preview the diff, confirm, then surgically rewrite the zone file (checkzone +
 // backup + atomic write + rndc reload). A surgically-unsafe edit is refused with

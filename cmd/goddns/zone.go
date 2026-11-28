@@ -92,35 +92,58 @@ func cmdZoneHistory(name, cfgPath string, list bool) {
 // answers, not a possibly-stale zone file) and prints every record. With
 // -export it emits a loadable zone-file snapshot, handy as a backup. It never
 // writes anything.
-// cmdZoneEnable is the advisory check before adding a static zone to
-// editable_zones: it verifies the zone is a static master goddns can safely edit
-// in place, then prints the config line for the operator to add (goddns never
-// writes goddns.conf itself).
-func cmdZoneEnable(args []string) {
-	fs := flag.NewFlagSet("zone enable", flag.ExitOnError)
+// cmdZoneEnable / disable turn in-place editing of a static master zone on or
+// off: the same service call the admin UI makes, run directly as root (no
+// zoned round trip). Enable runs the preflight (static master, not dynamic, real
+// file, not a symlink, not panel-managed, parses) and adds the zone to
+// editable_zones_file; goddns.conf is never touched.
+//
+//	goddns zone enable <zone> [-y]
+//	goddns zone disable <zone> [-y]
+func cmdZoneEditable(sub string, args []string) {
+	fs := flag.NewFlagSet("zone "+sub, flag.ExitOnError)
 	cfgPath := fs.String("config", defaultConf, "config file")
-	fs.Parse(args)
-	rest := fs.Args()
-	if len(rest) != 1 {
-		fatal("usage: goddns zone enable <zone>")
+	yes := fs.Bool("y", false, "apply without the confirmation prompt")
+	fs.Parse(flagsFirst(args, "-config", "--config"))
+	if fs.NArg() != 1 {
+		fatal("usage: goddns zone %s <zone> [-y] [-config path]", sub)
 	}
-	zone := rest[0]
+	zone := fs.Arg(0)
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
-		fatal("%v", err)
+		fatal("config: %v", err)
 	}
-	path, err := filezone.PreflightEnable(cfg.NamedConf, zone)
-	if err != nil {
-		fatal("cannot enable %q for editing: %v", zone, err)
-	}
-	if inEditable(cfg, zone) {
-		fmt.Printf("%s is already in editable_zones (file %s) — nothing to do.\n", zone, path)
+	cfg.ZonedSocket = "" // the console is root: act directly, not through the helper
+	st := openStore(cfg)
+	defer healDBOwnership(cfg.DBPath)
+	defer st.Close()
+	svc := service.New(func() *config.Config { return cfg }, st)
+	logf, closeLog := cliAuditLog(cfg)
+	defer closeLog()
+	svc.Logf = logf
+	a := cliActor()
+	on := sub == "enable"
+
+	p, err := svc.ZoneSetEditable(a, zone, on, false)
+	check(err)
+	if !p.Changed {
+		fmt.Printf("%s is already %sd for in-place editing — nothing to do.\n", p.Zone, sub)
 		return
 	}
-	fmt.Printf("%s is a static master zone goddns can edit in place (file: %s).\n\n", zone, path)
-	fmt.Printf("Add it to editable_zones in %s (goddns never edits that file itself):\n\n", *cfgPath)
-	fmt.Printf("    editable_zones = [ ..., %q ]\n\n", zone)
-	fmt.Println("Then `goddns record add|del|delset` edits it in place (checkzone + backup + rndc reload).")
+	if on {
+		fmt.Printf("%s is a static master zone goddns can edit in place (file: %s).\n", p.Zone, p.File)
+		fmt.Printf("Enabling adds it to %s; then the admin UI and `goddns record` edit it\n"+
+			"in place (checkzone + backup + rndc reload).\n", p.List)
+	} else {
+		fmt.Printf("Disabling removes %s from %s: it becomes read-only in goddns.\n", p.Zone, p.List)
+	}
+	if !*yes && !confirmPrompt(sub+" "+p.Zone+"?") {
+		fmt.Println("aborted")
+		return
+	}
+	_, err = svc.ZoneSetEditable(a, zone, on, true)
+	check(err)
+	fmt.Printf("%sd %s\n", sub, p.Zone)
 }
 
 func fileEditor(cfg *config.Config) *filezone.Editor { return service.FileEditor(cfg) }
@@ -261,8 +284,8 @@ func cmdZone(args []string) {
 	// Phase-4 file-edit subcommands for enabled static zones.
 	if len(args) >= 1 {
 		switch args[0] {
-		case "enable":
-			cmdZoneEnable(args[1:])
+		case "enable", "disable":
+			cmdZoneEditable(args[0], args[1:])
 			return
 		case "export":
 			cmdZoneExport(args[1:])

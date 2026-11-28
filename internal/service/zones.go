@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -183,6 +184,13 @@ type ZoneView struct {
 	Editable bool        // goddns can edit it (dynamic + held key, or enabled static)
 	FileEdit bool        // ...and it is a static zone edited in place
 
+	// Static master zones only (admin view): why it is editable in place
+	// (zonemgr.SourceConfig / SourceManaged / SourceEnabled, "" = not), and
+	// whether it is a candidate to enable (static master, not editable yet).
+	EditSource string
+	InList     bool // listed in editable_zones_file (so "disable" applies)
+	CanEnable  bool
+
 	Delegation []named.Finding // offline SOA-vs-NS checks
 
 	// Live per-nameserver probe, only when asked for (N DNS queries).
@@ -221,6 +229,15 @@ func (s *Service) Zone(a Actor, name string, liveNS bool) (*ZoneView, error) {
 		fed := s.fileEditor(cfg)
 		v.FileEdit = fed.CanEdit(z)
 		v.Editable = s.recordEditor(cfg).CanEdit(z) || v.FileEdit
+		if (z.Type == "master" || z.Type == "primary") && !z.Dynamic {
+			v.EditSource = zonemgr.EditableSource(cfg.EditableZones, cfg.ManagedInclude, cfg.EditableZonesFile, z.Name)
+			if l, err := zonemgr.ReadEditableFile(cfg.EditableZonesFile); err == nil {
+				v.InList = slices.Contains(l, zonemgr.NormName(z.Name))
+			}
+			// A goddns.conf-listed zone can be enabled too: that copies it into
+			// the list, so its goddns.conf line can be dropped.
+			v.CanEnable = !v.InList && (v.EditSource == "" || v.EditSource == zonemgr.SourceConfig)
+		}
 	}
 	v.Delegation = named.CheckDelegation(name, records)
 	if liveNS {

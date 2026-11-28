@@ -99,3 +99,50 @@ func TestDDNSRefusesStaticZone(t *testing.T) {
 		t.Fatalf("DDNS in a static zone: %v", err)
 	}
 }
+
+func TestZoneSetEditable(t *testing.T) {
+	s, inv, lines := zoneRig(t)
+	dir := t.TempDir()
+	zf := filepath.Join(dir, "static.example.hosts")
+	os.WriteFile(zf, []byte("$TTL 3600\n@ IN SOA ns1.example.com. h.example.com. 1 3600 600 2419200 300\n@ IN NS ns1.example.com.\n"), 0o640)
+	inv.Zones = append(inv.Zones, named.Zone{Name: "static.example", Type: "master", Path: zf})
+	list := s.cfg().EditableZonesFile
+	base := s.ZoneMgr
+	s.ZoneMgr = func(c *config.Config) *zonemgr.Manager {
+		m := base(c)
+		m.EditableFile, m.ConfigEditable = c.EditableZonesFile, c.EditableZones
+		return m
+	}
+	*lines = nil
+
+	user := Actor{User: "kim", Role: RoleUser}
+	if _, err := s.ZoneSetEditable(user, "static.example", true, true); !IsForbidden(err) {
+		t.Fatalf("a user must not enable editing: %v", err)
+	}
+	p, err := s.ZoneSetEditable(who, "static.example", true, false)
+	if err != nil || !p.Changed || p.File != zf || len(*lines) != 0 {
+		t.Fatalf("preview: %+v %v audit=%v", p, err, *lines)
+	}
+	if _, err := s.ZoneSetEditable(who, "static.example", true, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "zone-enable zone=static.example") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	if z, _ := zonemgr.ReadEditableFile(list); len(z) != 1 {
+		t.Fatalf("list: %v", z)
+	}
+	// The file editor (what the UI and records route through) now allows it.
+	if !FileEditor(s.cfg()).CanEdit(&inv.Zones[len(inv.Zones)-1]) {
+		t.Fatal("FileEditor does not see the enabled zone")
+	}
+	if _, err := s.ZoneSetEditable(who, "example.org", true, true); !IsInvalid(err) {
+		t.Fatalf("a zone not in named.conf must be an InvalidError: %v", err)
+	}
+	if _, err := s.ZoneSetEditable(who, "static.example", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if FileEditor(s.cfg()).CanEdit(&inv.Zones[len(inv.Zones)-1]) {
+		t.Fatal("still editable after disable")
+	}
+}

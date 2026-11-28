@@ -152,7 +152,7 @@ func (e *Editor) resolve(zone string) (*named.Zone, error) {
 		return nil, fmt.Errorf("zone %q is dynamic — edit it with `goddns record` (RFC2136), not file editing", zone)
 	}
 	if !e.editable(zone) {
-		return nil, fmt.Errorf("zone %q is not enabled for editing — run `goddns zone enable %s` and add it to editable_zones", zone, zone)
+		return nil, fmt.Errorf("zone %q is not enabled for editing — enable it in the admin UI or with `goddns zone enable %s`", zone, zone)
 	}
 	if z.Path == "" {
 		return nil, fmt.Errorf("zone %q has no resolvable file path in named.conf", zone)
@@ -174,9 +174,15 @@ func (e *Editor) resolve(zone string) (*named.Zone, error) {
 // panel-managed, and parseable). It does NOT check the allowlist — the caller is
 // about to add the zone to it. Returns the zone file path. Run by the root CLI.
 func PreflightEnable(namedConf, zone string) (string, error) {
+	return (&Editor{NamedConf: namedConf}).Preflight(zone)
+}
+
+// Preflight is PreflightEnable on this editor's named.conf (and its Inv seam,
+// so tests can drive it). It ignores e.Editable.
+func (e *Editor) Preflight(zone string) (string, error) {
 	// Reuse resolve by pretending the zone is already enabled (resolve's only
 	// allowlist use is the membership gate, which doesn't apply pre-enable).
-	e := &Editor{NamedConf: namedConf, Editable: []string{zone}}
+	e = &Editor{NamedConf: e.NamedConf, Inv: e.Inv, Editable: []string{zone}}
 	z, err := e.resolve(zone)
 	if err != nil {
 		return "", err
