@@ -306,6 +306,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleRestore(w, r, a)
 	case "/passwd":
 		h.handlePasswd(w, r, a)
+	case "/proxy":
+		h.handleProxyPage(w, r, a)
 	case "/proxy/edit":
 		h.handleProxyEdit(w, r, a)
 	case "/proxy/set":
@@ -932,21 +934,6 @@ func (h *Handler) overview(a service.Actor, recs []store.Record, data map[string
 	return nil
 }
 
-type proxyView struct {
-	Host, Upstream, Allow string
-	Auth                  bool
-	Rate                  int
-	Managed               bool // goddns owns the proxy.d/ fragment (editable)
-}
-
-type proxyStatView struct {
-	Host             string
-	Active, Requests int64
-	In, Out          string // human-readable byte totals
-	Codes            string // "2xx / 3xx / 4xx / 5xx"
-	LastSeen         string
-}
-
 // joinInts renders a port list as comma-separated text for the vhost form.
 func joinInts(ns []int) string {
 	parts := make([]string, len(ns))
@@ -983,46 +970,12 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 		log.Printf("admin: list: %v", err)
 		return
 	}
-	stamp := stampTime
-
-	// Which vhosts goddns owns (proxy.d/ fragments) — those get edit/del
-	// controls; base-config vhosts stay read-only. Best-effort: on any error
-	// nothing is marked managed and the table is read-only.
-	managed := h.svc.VhostManaged(a)
-	var pv []proxyView
-	for _, host := range cfg.ProxyHosts() {
-		rule := cfg.Proxy[host]
-		pv = append(pv, proxyView{
-			Host: host, Upstream: rule.Upstream, Allow: strings.Join(rule.Allow, ", "),
-			Auth: len(rule.BasicAuth) > 0, Rate: rule.RateLimit,
-			Managed: managed[strings.TrimSuffix(strings.ToLower(host), ".")],
-		})
-	}
-
-	var ps []proxyStatView
-	if h.proxyStats != nil {
-		for _, s := range h.proxyStats() {
-			ps = append(ps, proxyStatView{
-				Host: s.Host, Active: s.Active, Requests: s.Requests,
-				In: humanBytes(s.BytesIn), Out: humanBytes(s.BytesOut),
-				Codes:    fmt.Sprintf("%d / %d / %d / %d", s.Status2xx, s.Status3xx, s.Status4xx, s.Status5xx),
-				LastSeen: stamp(s.LastSeen),
-			})
-		}
-	}
-
 	data := map[string]any{
 		"Version":    h.version,
 		"User":       user,
 		"Active":     "dash",
 		"CSRF":       h.csrfFor(user),
-		"Proxies":    pv,
-		"ProxyOn":    cfg.ProxyEnabled,
-		"ProxyEdit":  h.svc.VhostEditing(),
-		"ProxyStats": ps,
-		"HasStats":   len(ps) > 0,
-		"HasAccess":  cfg.AccessLog != "",
-		"HasEvent":   cfg.LogFile != "",
+		"ProxyCount": len(cfg.ProxyHosts()),
 	}
 	if err := h.overview(a, recs, data); err != nil {
 		log.Printf("admin: overview: %v", err) // the page still shows DynDNS and the proxies
@@ -1174,7 +1127,7 @@ func (h *Handler) handleProxyEdit(w http.ResponseWriter, r *http.Request, a serv
 		return
 	}
 	render(w, proxyFormTmpl, map[string]any{
-		"Version": h.version, "CSRF": h.csrfFor(user), "Edit": true,
+		"Version": h.version, "User": user, "Active": "proxy", "CSRF": h.csrfFor(user), "Edit": true,
 		"Host": e.Host, "Upstream": e.Rule.Upstream,
 		"Allow": strings.Join(e.Rule.Allow, ", "), "Auth": strings.Join(e.Rule.BasicAuth, "\n"),
 		"Rate": e.Rule.RateLimit, "Verify": e.Rule.UpstreamVerify, "Preserve": e.Rule.PreserveHost,
@@ -1204,7 +1157,7 @@ func (h *Handler) handleProxySet(w http.ResponseWriter, r *http.Request, a servi
 	}
 	if !apply {
 		render(w, proxyConfirmTmpl, map[string]any{
-			"Version": h.version, "CSRF": h.csrfFor(user),
+			"Version": h.version, "User": user, "Active": "proxy", "CSRF": h.csrfFor(user),
 			"Action": res.Action, "Host": res.Host, "Fragment": res.Fragment,
 			"Upstream": rule.Upstream, "Allow": strings.Join(rule.Allow, ", "),
 			"Auth": strings.Join(rule.BasicAuth, "\n"), "Rate": rule.RateLimit,
@@ -1213,7 +1166,7 @@ func (h *Handler) handleProxySet(w http.ResponseWriter, r *http.Request, a servi
 		})
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
 }
 
 // handleProxyDel removes a managed vhost (two-phase confirm; the service
@@ -1233,12 +1186,12 @@ func (h *Handler) handleProxyDel(w http.ResponseWriter, r *http.Request, a servi
 	if !apply {
 		render(w, confirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "FQDN": res.Host, "Host": res.Host,
-			"Action": "/proxy/del", "Verb": "yes, remove",
+			"Action": "/proxy/del", "Verb": "yes, remove", "Back": "/proxy",
 			"Msg": "Remove this proxy vhost? Its " + relBase(res.File) + " fragment is deleted and the route stops on the next reload.",
 		})
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
 }
 
 func relBase(f string) string { return "proxy.d/" + filepath.Base(f) }
@@ -1298,7 +1251,7 @@ func (h *Handler) handleRotate(w http.ResponseWriter, r *http.Request, a service
 	if r.FormValue("confirm") != "1" {
 		render(w, confirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "FQDN": store.FQDN(fqdn),
-			"Action": "/ddns/rotate", "Verb": "yes, rotate",
+			"Action": "/ddns/rotate", "Verb": "yes, rotate", "Back": "/ddns",
 			"Msg": "Rotate the token? The current token stops working immediately — update your client with the new one.",
 		})
 		return
@@ -1328,7 +1281,7 @@ func (h *Handler) handleDel(w http.ResponseWriter, r *http.Request, a service.Ac
 	if r.FormValue("confirm") != "1" {
 		render(w, confirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "FQDN": store.FQDN(fqdn),
-			"Action": "/ddns/del", "Verb": "yes, delete",
+			"Action": "/ddns/del", "Verb": "yes, delete", "Back": "/ddns",
 			"Msg": "Delete this record? Its token stops working immediately (you can re-add it later).",
 		})
 		return

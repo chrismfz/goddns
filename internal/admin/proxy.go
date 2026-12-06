@@ -1,0 +1,300 @@
+package admin
+
+import (
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/chrismfz/goddns/internal/proxy"
+	"github.com/chrismfz/goddns/internal/service"
+)
+
+const proxyTmpl = "proxy"
+
+// proxyRow is one proxy host on the proxy page.
+type proxyRow struct {
+	Host, Upstream string
+	Allow          []string
+	Logins         int
+	Rate           int
+	BMC, Verify    bool
+	Preserve       bool
+	Console        string // "5900" or "5900, 5901"
+	Managed        bool   // goddns owns its proxy.d/ fragment (editable)
+	Week           int64  // requests over the last 7 days (stored daily)
+	Active         int64  // in flight now (live counters)
+	SeenAgo        string // the last request, live
+	Live           bool   // live counters exist (the host had traffic since goddns started)
+	LiveReq        int64  // requests since goddns started
+	Live4xx        int64
+	Live5xx        int64
+	LiveOut        string // bytes sent, human-readable
+}
+
+// handleProxyPage is the proxy hosts page (admin only): the hosts with who can
+// open them and their traffic, the add form, and the "what do you want to
+// reach?" guide with an SSH tunnel helper for what the proxy can't carry.
+func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if a.Role != service.RoleAdmin {
+		h.renderOpErr(w, service.ErrForbidden)
+		return
+	}
+	cfg := h.cfg()
+	managed := h.svc.VhostManaged(a)
+
+	week := map[string]int64{}
+	if rows, err := h.svc.TrafficDaily(a, 6); err == nil { // today and the 6 days before
+		for _, t := range rows {
+			week[strings.ToLower(t.Host)] += t.Requests
+		}
+	} else {
+		log.Printf("admin: proxy page traffic: %v", err)
+	}
+	now := map[string]proxy.HostStat{}
+	if h.proxyStats != nil {
+		for _, s := range h.proxyStats() {
+			now[strings.ToLower(s.Host)] = s
+		}
+	}
+
+	var rows []proxyRow
+	open := 0
+	for _, host := range cfg.ProxyHosts() {
+		rule := cfg.Proxy[host]
+		key := strings.TrimSuffix(strings.ToLower(host), ".")
+		row := proxyRow{
+			Host: host, Upstream: rule.Upstream, Allow: rule.Allow, Logins: len(rule.BasicAuth), Rate: rule.RateLimit,
+			BMC: rule.BMCCompat, Verify: rule.UpstreamVerify, Preserve: rule.PreserveHost, Console: joinInts(rule.ConsolePorts),
+			Managed: managed[key], Week: week[strings.ToLower(host)],
+		}
+		if st, ok := now[strings.ToLower(host)]; ok {
+			row.Live, row.Active, row.SeenAgo = true, st.Active, agoText(st.LastSeen)
+			row.LiveReq, row.Live4xx, row.Live5xx, row.LiveOut = st.Requests, st.Status4xx, st.Status5xx, humanBytes(st.BytesOut)
+		}
+		if len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
+			open++
+		}
+		rows = append(rows, row)
+	}
+
+	q := r.URL.Query()
+	tun, terr := tunnelPlan(q.Get("target"), q.Get("port"), q.Get("other"), q.Get("jump"), q.Get("local"))
+	data := map[string]any{
+		"Version": h.version, "User": a.User, "Active": "proxy", "CSRF": h.csrfFor(a.User),
+		"ProxyOn": cfg.ProxyEnabled, "Edit": h.svc.VhostEditing(), "Rows": rows, "Open": open,
+		"Tunnel": tun, "Services": tunnelServices, "TunnelAsked": q.Get("target") != "",
+	}
+	if terr != nil {
+		data["TunnelErr"] = terr.Error()
+	}
+	render(w, proxyTmpl, data)
+}
+
+// tunnelService is a common service behind a tunnel, and how to connect to it
+// once the tunnel is up.
+type tunnelService struct {
+	Port  int
+	Hint  string // %[1]s = localhost:<local port>, %[2]d = the local port
+	Label string
+}
+
+var tunnelServices = []tunnelService{
+	{3389, "Remote Desktop → %[1]s", "Remote Desktop (3389)"},
+	{22, "ssh -p %[2]d you@localhost", "SSH (22)"},
+	{443, "open https://%[1]s in the browser", "a web page, HTTPS (443)"},
+	{5900, "a VNC viewer → %[1]s", "VNC (5900)"},
+	{5432, "psql -h localhost -p %[2]d", "PostgreSQL (5432)"},
+	{3306, "mysql -h 127.0.0.1 -P %[2]d", "MySQL / MariaDB (3306)"},
+}
+
+// tunnel is the helper's answer: the commands for one target.
+type tunnel struct {
+	Target, Jump string
+	Port, Local  int
+	Other        string // the "other port" field as typed
+	Forward      string // ssh -N -L …
+	Connect      string // how to use it once it's up
+	Direct       string // ssh -J …, for an SSH target
+	Config       string // ~/.ssh/config block
+	PuTTYDest    string // host:port for PuTTY's tunnel destination
+}
+
+var (
+	reTarget = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$`)
+	reJump   = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._-]{0,31}@)?[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$`) // never a leading "-" (an ssh option)
+)
+
+// tunnelPlan builds the SSH tunnel commands from the helper's form. Values go
+// into commands people paste into a shell, so they are checked strictly
+// (hostname or IP, user@host, port numbers); on a bad value the error says
+// which, and the example values are used instead.
+func tunnelPlan(target, port, other, jump, local string) (tunnel, error) {
+	t := tunnel{Target: "10.0.0.5", Jump: "you@bastion.example.net", Port: 3389}
+	var bad []string
+	if target = strings.TrimSpace(target); target != "" {
+		if ip := net.ParseIP(strings.Trim(target, "[]")); ip != nil {
+			t.Target = ip.String()
+		} else if reTarget.MatchString(target) {
+			t.Target = target
+		} else {
+			bad = append(bad, "the inside address")
+		}
+	}
+	if jump = strings.TrimSpace(jump); jump != "" {
+		if reJump.MatchString(jump) {
+			t.Jump = jump
+		} else {
+			bad = append(bad, "the jump host (user@host)")
+		}
+	}
+	if port != "" {
+		if p, err := strconv.Atoi(port); err == nil && p > 0 && p < 65536 {
+			t.Port = p
+		} else {
+			bad = append(bad, "the service")
+		}
+	}
+	if t.Other = strings.TrimSpace(other); t.Other != "" {
+		if p, err := strconv.Atoi(t.Other); err == nil && p > 0 && p < 65536 {
+			t.Port = p
+		} else {
+			bad = append(bad, "the other port")
+		}
+	}
+	t.Local = t.Port + 10000 // 3389 → 13389: unprivileged, and easy to match up
+	if t.Local > 65535 {
+		t.Local = t.Port - 10000
+	}
+	if local = strings.TrimSpace(local); local != "" {
+		if p, err := strconv.Atoi(local); err == nil && p >= 1024 && p < 65536 {
+			t.Local = p
+		} else {
+			bad = append(bad, "the local port (1024–65535)")
+		}
+	}
+
+	dest := t.Target
+	if strings.Contains(dest, ":") { // IPv6 in -L and LocalForward needs brackets
+		dest = "[" + dest + "]"
+	}
+	t.PuTTYDest = fmt.Sprintf("%s:%d", dest, t.Port)
+	t.Forward = fmt.Sprintf("ssh -N -L %d:%s:%d %s", t.Local, dest, t.Port, t.Jump)
+	lh := fmt.Sprintf("localhost:%d", t.Local)
+	t.Connect = "connect to " + lh + " instead of " + t.Target
+	for _, s := range tunnelServices {
+		if s.Port == t.Port {
+			t.Connect = fmt.Sprintf(s.Hint, lh, t.Local)
+		}
+	}
+	if t.Port == 22 {
+		t.Direct = "ssh -J " + t.Jump + " you@" + t.Target
+	}
+	user, host, ok := strings.Cut(t.Jump, "@")
+	if !ok {
+		user, host = "", t.Jump
+	}
+	cfg := fmt.Sprintf("Host inside-%d\n    HostName %s\n", t.Port, host)
+	if user != "" {
+		cfg += "    User " + user + "\n"
+	}
+	cfg += fmt.Sprintf("    LocalForward %d %s:%d\n    ExitOnForwardFailure yes\n# then: ssh -N inside-%d", t.Local, dest, t.Port, t.Port)
+	t.Config = cfg
+	if len(bad) > 0 {
+		return t, fmt.Errorf("couldn't use %s, so the commands use the example value there", strings.Join(bad, ", "))
+	}
+	return t, nil
+}
+
+const proxyPages = `
+{{define "proxy"}}{{template "head" .}}{{template "topbar" .}}
+<main>
+<div class="page-head"><div>
+<h1>Proxy hosts</h1>
+<div class="muted">A web page on the inside network, served at a public name with our certificate, only to the people you allow.</div>
+</div>
+<div class="actions">{{if .Edit}}<a class="btn" href="#proxy-add">+ New proxy host</a>{{end}}</div></div>
+{{if not .ProxyOn}}<div class="note warn" style="margin-bottom:16px">The proxy is off in goddns.conf (proxy_enabled), so these hosts are not served.</div>{{end}}
+{{if .Open}}<div class="note warn" style="margin-bottom:16px">{{.Open}} host{{if ne .Open 1}}s are{{else}} is{{end}} open to anyone (no IP ranges, no password). Fine for a public page; not for an admin UI or a BMC.</div>{{end}}
+
+<div class="tablebox"><table>
+<thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th><th scope="col">Who can open it</th><th scope="col">Mode</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col">Since goddns started</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+{{range .Rows}}<tr>
+<td class="mono">{{.Host}}</td>
+<td class="mono muted" style="font-size:13px">{{.Upstream}}</td>
+<td>{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}</td>
+<td>{{if .BMC}}<span class="badge">BMC</span> {{end}}{{if .Console}}<span class="badge">console :{{.Console}}</span> {{end}}{{if .Verify}}<span class="badge">checks inside cert</span> {{end}}{{if .Preserve}}<span class="badge">keeps Host</span>{{end}}{{if not (or .BMC .Console .Verify .Preserve)}}<span class="muted">web</span>{{end}}</td>
+<td style="text-align:right">{{.Week}}</td>
+<td class="muted" style="font-size:13px">{{if .Live}}{{if .Active}}<span class="ok">● {{.Active}} open</span>{{else}}last {{.SeenAgo}}{{end}}
+<div style="font-size:12px">{{.LiveReq}} req · {{.LiveOut}} out · 4xx {{.Live4xx}} · {{if .Live5xx}}<span class="warn">5xx {{.Live5xx}}</span>{{else}}5xx 0{{end}}</div>{{else}}—{{end}}</td>
+<td class="acts" style="white-space:nowrap;text-align:right">{{if and $.Edit .Managed}}<a class="btn ghost sm" href="/proxy/edit?host={{.Host}}">Edit</a>
+<form class="inline" method="post" action="/proxy/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="danger sm" type="submit" aria-label="Remove {{.Host}}">Remove</button></form>{{else if not .Managed}}<span class="muted" style="font-size:12px" title="defined in goddns.conf: edit it there">in goddns.conf</span>{{else}}<span class="muted" style="font-size:12px">read-only</span>{{end}}</td>
+</tr>{{else}}<tr><td colspan="7" class="muted">No proxy hosts yet.</td></tr>{{end}}
+</tbody></table></div>
+<p class="muted" style="font-size:12px;margin:8px 0 0">The 7 days are stored; the last column counts since goddns last started. Traffic by month is on <a href="/traffic">Traffic</a>.</p>
+
+<section class="card" id="reach" aria-labelledby="reach-h" style="margin-top:28px;display:flex;flex-direction:column;gap:16px">
+<div><h2 id="reach-h" style="margin:0;font-size:18px">What do you want to reach?</h2>
+<div class="muted">The proxy carries web pages (HTTP/HTTPS) and BMC consoles. Anything else goes through an SSH tunnel.</div></div>
+<div class="reach">
+<div><span class="label">Through the proxy</span><b>A web page or admin UI</b><span class="muted">Router, NAS, Grafana, Home Assistant… → a proxy host{{if .Edit}}, <a href="#proxy-add">below</a>{{end}}.</span></div>
+<div><span class="label">Through the proxy</span><b>A server console</b><span class="muted">iDRAC / iLO with its virtual KVM → a proxy host in BMC mode, plus its console port (5900 for an iDRAC8).</span></div>
+<div class="on"><span class="label">SSH tunnel</span><b>SSH, Remote Desktop, a database…</b><span class="muted">Not a web page, so not through the proxy. The helper writes the command.</span></div>
+</div>
+
+<div class="tunnel" id="tunnel">
+<form method="get" action="/proxy#tunnel" class="tunnel-form">
+<b>SSH tunnel helper</b>
+<div><label for="tn-target">What's on the inside (name or IP)</label><input id="tn-target" name="target" value="{{.Tunnel.Target}}" class="mono" autocomplete="off" style="width:100%"></div>
+<div><label for="tn-port">Service</label><select id="tn-port" name="port" style="width:100%">{{range .Services}}<option value="{{.Port}}" {{if eq .Port $.Tunnel.Port}}selected{{end}}>{{.Label}}</option>{{end}}</select></div>
+<div><label for="tn-other">…or another port</label><input id="tn-other" name="other" value="{{.Tunnel.Other}}" inputmode="numeric" placeholder="8080" class="mono" style="width:100%"></div>
+<div><label for="tn-jump">Jump host (one you can SSH to)</label><input id="tn-jump" name="jump" value="{{.Tunnel.Jump}}" class="mono" autocomplete="off" style="width:100%"></div>
+<div><label for="tn-local">Port on your own computer</label><input id="tn-local" name="local" value="{{.Tunnel.Local}}" inputmode="numeric" class="mono" style="width:100%"></div>
+<div><button type="submit">Write the commands</button></div>
+<div class="muted" style="font-size:13px">The jump host must reach {{.Tunnel.Target}} and let you in with an SSH key. Nothing here is saved or sent anywhere: the page only writes the commands.</div>
+</form>
+<div class="tunnel-out">
+{{if .TunnelErr}}<div class="note warn">{{.TunnelErr}}</div>{{else if not .TunnelAsked}}<div class="muted" style="font-size:13px">Example values; fill in yours on the left.</div>{{end}}
+<div><div class="label">1 · Open the tunnel and leave it running (macOS, Linux, Windows 10+)</div>
+<pre>{{.Tunnel.Forward}}</pre></div>
+<div><div class="label">2 · Then</div>
+<pre>{{.Tunnel.Connect}}</pre></div>
+{{if .Tunnel.Direct}}<div><div class="label">Only need a shell? One hop, nothing to keep open</div>
+<pre>{{.Tunnel.Direct}}</pre></div>{{end}}
+<details><summary>Make it permanent (~/.ssh/config)</summary><pre>{{.Tunnel.Config}}</pre></details>
+<details><summary>PuTTY on Windows</summary><p class="muted" style="margin:8px 0 0">Session → Host Name: the jump host. Connection → SSH → Tunnels: Source port <span class="mono">{{.Tunnel.Local}}</span>, Destination <span class="mono">{{.Tunnel.PuTTYDest}}</span>, Add. Open, sign in, and leave the window open while you work.</p></details>
+</div>
+</div>
+</section>
+
+{{if .Edit}}<form method="post" action="/proxy/set" class="card" id="proxy-add" style="margin-top:28px;display:flex;flex-direction:column;gap:14px">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<h2 style="margin:0;font-size:18px">New proxy host</h2>
+<div class="row">
+<div style="flex:2 1 240px"><label for="px-host">Public name</label><input id="px-host" name="host" placeholder="grafana.internal.example.com" class="mono" style="width:100%"></div>
+<div style="flex:2 1 220px"><label for="px-up">Goes to (inside address)</label><input id="px-up" name="upstream" placeholder="http://10.0.0.30:3000" class="mono" style="width:100%"></div>
+</div>
+<div class="row">
+<div style="flex:2 1 240px"><label for="px-allow">Who can open it: IP ranges</label><input id="px-allow" name="allow" placeholder="198.51.100.0/24, 2001:db8::/32" class="mono" style="width:100%"></div>
+<div style="flex:1 1 140px"><label for="px-au">…and/or a login</label><input id="px-au" name="auth_user" placeholder="user" autocomplete="off" style="width:100%"></div>
+<div style="flex:1 1 160px"><label for="px-ap">password</label><input id="px-ap" name="auth_pass" type="password" placeholder="stored as a hash" autocomplete="new-password" style="width:100%"></div>
+</div>
+<div class="muted" style="font-size:13px;margin-top:-6px">IP ranges for people on fixed addresses; a login for phones and changing addresses. Both empty = anyone.</div>
+<div class="row" style="align-items:center">
+<div class="check"><input type="checkbox" id="px-verify" name="verify" value="1"><label for="px-verify">Check the inside certificate</label></div>
+<div class="check"><input type="checkbox" id="px-pres" name="preserve" value="1"><label for="px-pres">Keep the public name (Host header)</label></div>
+<div class="check"><input type="checkbox" id="px-bmc" name="bmc" value="1"><label for="px-bmc">BMC mode (iDRAC / iLO)</label></div>
+<div style="flex:0 1 150px"><label for="px-cp">Console ports</label><input id="px-cp" name="console_ports" placeholder="5900" class="mono" style="width:100%"></div>
+<div style="flex:0 1 150px"><label for="px-rate">Limit, req/s per visitor</label><input id="px-rate" name="rate" type="number" value="0" style="width:100%"></div>
+</div>
+<div class="note warn">A console port (5900 for an iDRAC KVM) also needs the firewall opened for the people using it: staff add them to cfm.allow or cfm.dyndns. Ports are never opened to everyone.</div>
+<div><button type="submit">Preview</button></div>
+<div class="muted" style="font-size:12px">goddns writes proxy.d/&lt;name&gt;.conf after the preview; hosts in goddns.conf stay read-only here.</div>
+</form>
+{{else}}<div class="note" style="margin-top:28px">Proxy hosts are read-only here: goddns runs without a config path to write proxy.d fragments to. Edit goddns.conf (it is hot-reloaded).</div>{{end}}
+<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+</main></body></html>{{end}}
+`
