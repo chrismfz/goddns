@@ -193,3 +193,20 @@ a.act:hover { background: var(--surface-2); color: var(--text); }
   header, .subnav { padding-left: 16px; padding-right: 16px; }
   main { padding: 18px 16px 40px; }
 }
+
+/* the DynDNS page: set-up tabs without JavaScript (radio buttons + :has) */
+.howto { display: flex; flex-direction: column; gap: 12px; }
+.how-tabs label { margin: 0; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); font-size: 13px; cursor: pointer; }
+.how-tabs label:hover { color: var(--text); }
+.how-tabs input { position: absolute; opacity: 0; pointer-events: none; }
+.how-tabs label:has(input:checked) { border-color: var(--accent); background: #10283A; color: var(--text); }
+.how-tabs label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.how-p { display: none; }
+.how-p p { margin: 0 0 10px; }
+.how-p pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+.howto:has(input[value=router]:checked) .p-router, .howto:has(input[value=mikrotik]:checked) .p-mikrotik,
+.howto:has(input[value=cron]:checked) .p-cron, .howto:has(input[value=windows]:checked) .p-windows,
+.howto:has(input[value=url]:checked) .p-url { display: block; }
+.kvs { display: flex; flex-direction: column; }
+.kvs .kv { padding: 8px 0; border-top: 1px solid var(--row); }
+.kvs .kv > span:last-child { text-align: right; word-break: break-all; }

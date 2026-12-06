@@ -15,7 +15,6 @@ const (
 	logsTmpl           = "logs"
 	trafficTmpl        = "traffic"
 	confirmTmpl        = "confirm"
-	helpTmpl           = "help"
 	zonesTmpl          = "zones"
 	zoneViewTmpl       = "zoneview"
 	zoneHistTmpl       = "zonehist"
@@ -35,6 +34,8 @@ const (
 )
 
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
+
+func init() { template.Must(tmpls.Parse(ddnsPages)) }
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
 
@@ -79,8 +80,10 @@ const pages = `
 <nav aria-label="Main">
 {{if .Restricted}}<a href="/" {{if eq .Active "home"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
+<a href="/ddns" {{if eq .Active "ddns"}}class="on" aria-current="page"{{end}}>DynDNS</a>
 {{else}}<a href="/" {{if eq .Active "dash"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
+<a href="/ddns" {{if eq .Active "ddns"}}class="on" aria-current="page"{{end}}>DynDNS</a>
 <a href="/logs?which=access" {{if eq .Active "logs"}}class="on" aria-current="page"{{end}}>Logs</a>
 <a href="/traffic" {{if eq .Active "traffic"}}class="on" aria-current="page"{{end}}>Traffic</a>
 <a href="/users" {{if eq .Active "users"}}class="on" aria-current="page"{{end}}>Users</a>
@@ -117,7 +120,7 @@ const pages = `
 <td class="muted" title="{{.LastChange}}">{{.ChangeAgo}}</td>
 <td title="{{.LastSeen}}">{{if .Quiet}}<span class="warn">● {{.SeenAgo}}</span><div class="muted" style="font-size:12px">router quiet?</div>{{else if .SeenAgo}}<span class="ok">●</span> {{.SeenAgo}}{{else}}<span class="muted">never</span>{{end}}</td>
 <td class="acts" style="white-space:nowrap;text-align:right">
-<a href="/ddns/help?fqdn={{.FQDN}}" class="btn ghost sm">Update URL</a>
+<a href="/ddns?name={{.FQDN}}#setup" class="btn ghost sm">Set up</a>
 <form class="inline" method="post" action="/ddns/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button type="submit" class="ghost sm">New token</button></form>
 <form class="inline" method="post" action="/ddns/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button class="danger sm" type="submit" aria-label="Delete {{.FQDN}}">Delete</button></form>
 </td>
@@ -131,7 +134,7 @@ const pages = `
 </div>
 <div class="actions">
 {{if .AddHref}}<a class="btn" href="{{.AddHref}}">+ Add record</a>{{end}}
-{{if .CanDDNS}}<a class="btn ghost" href="#ddns-add">+ DynDNS name</a>{{end}}
+{{if .CanDDNS}}<a class="btn ghost" href="/ddns#ddns-add">+ DynDNS name</a>{{end}}
 <a class="btn ghost" href="/ptr">Reverse DNS (PTR)</a>
 </div></div>
 
@@ -153,14 +156,7 @@ const pages = `
 <section class="main-col" id="ddns" aria-labelledby="ddns-h">
 <h2 class="label" id="ddns-h">DynDNS names</h2>
 {{template "ddnstable" .}}
-{{if .CanDDNS}}<form method="post" action="/ddns/add" class="card row" id="ddns-add" style="margin:0">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<div style="flex:2 1 200px"><label for="dd-fqdn">Name</label><input id="dd-fqdn" name="fqdn" placeholder="home" autocomplete="off" style="width:100%" title="a name in the zone (home), @ for the zone itself, or the full name"></div>
-<div style="flex:2 1 200px"><label for="dd-zone">Zone</label>{{if .MyZones}}<select id="dd-zone" name="zone" style="width:100%">{{range .MyZones}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="dd-zone" name="zone" placeholder="ddns.example.com" style="width:100%">{{end}}</div>
-<div style="flex:1 1 90px"><label for="dd-ttl">TTL</label><input id="dd-ttl" name="ttl" type="number" value="60" style="width:100%"></div>
-<div><button type="submit">Add DynDNS name</button></div>
-<div class="muted" style="flex-basis:100%;font-size:12px">A DynDNS name keeps one hostname pointed at a router's current IP; its update URL is shown once.</div>
-</form>{{end}}
+<a href="/ddns" style="font-size:13px">All DynDNS names and set-up help →</a>
 </section>
 <aside class="side-col" aria-labelledby="act-h">
 <h2 class="label" id="act-h">Recent changes</h2>
@@ -303,43 +299,6 @@ const pages = `
 <button class="danger" type="submit">{{.Verb}}</button>
 <a href="/" style="margin-left:1rem;color:#9aa4b2">cancel</a>
 </form></div></main></body></html>{{end}}
-
-{{define "help"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a> <span class="muted">{{.Name}}</span></div><div><a href="/">&larr; dashboard</a></div></header>
-<main>
-{{if .NewToken}}<h2>token for {{.Name}}</h2>
-<div class="card"><div class="warn" style="margin-bottom:.4rem">Save it now — shown once, only the hash is stored:</div>
-<div class="tok">{{.Token}}</div>
-<div class="warn" style="margin-top:.5rem;font-size:.78rem">The URL below IS the credential — never paste it into chats (link previews will fetch it and flip your record).</div></div>
-{{else}}<h2>client setup for {{.Name}}</h2>
-<div class="muted" style="margin-bottom:.6rem">goddns stores only the token's hash, so it can't be shown again. Lost it? Use <b>rotate</b> on the dashboard to mint a new one — then this page fills in below.</div>
-{{end}}
-
-<h2>curl (one-shot / cron)</h2>
-<pre># server uses the source IP of the connection — the client needn't know its own
-curl "https://{{.Host}}:{{.Port}}/update/{{.Token}}"
-
-# explicit IP instead
-curl "https://{{.Host}}:{{.Port}}/update/{{.Token}}?ip=203.0.113.10"
-
-# cron, every 3 minutes (nochg responses cost nothing):
-*/3 * * * * curl -fsS "https://{{.Host}}:{{.Port}}/update/{{.Token}}" >/dev/null 2>&1</pre>
-
-<h2>MikroTik RouterOS (one import)</h2>
-<pre>/system script add name=goddns source="/tool fetch url=\"https://{{.Host}}:{{.Port}}/update/{{.Token}}\" output=none"
-/system scheduler add name=goddns interval=3m on-event=goddns comment="goddns DDNS"</pre>
-
-<h2>Router with "Custom DDNS" (DynDNS2)</h2>
-<pre>server / hostname : {{.Host}}:{{.Port}}
-update URL        : /nic/update?hostname={{.Name}}&myip=&lt;ip&gt;
-username          : (anything)
-password          : {{.Token}}
-# or as a plain URL with the token in the query:
-curl "https://{{.Host}}:{{.Port}}/nic/update?hostname={{.Name}}&token={{.Token}}&myip=203.0.113.10"</pre>
-
-<div class="muted" style="font-size:.74rem">Responses: good &lt;ip&gt; (updated), nochg &lt;ip&gt; (no change), badauth (bad token), nohost (hostname mismatch).{{if not .NewToken}} Replace <b>&lt;token&gt;</b> above with the record's token (or rotate to get a fresh one).{{end}}</div>
-<p style="margin-top:1rem"><a href="/">&larr; back to dashboard</a></p>
-</main></body></html>{{end}}
 
 {{define "zones"}}{{template "head" .}}{{template "topbar" .}}
 <div class="subnav"><span class="here">Zones</span><span class="sp"></span><a href="/zones">Refresh</a></div>

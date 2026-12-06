@@ -43,7 +43,7 @@ func TestUsersPageAndUserRole(t *testing.T) {
 	}
 	// every admin page is 403 for the user role, GET and POST alike
 	for _, p := range []string{"/zone?name=x", "/zone?name=x&history=1", "/logs?which=access", "/traffic", "/users", "/passwd",
-		"/ddns/help?fqdn=x", "/proxy/edit?host=x"} {
+		"/ddns/help?fqdn=x", "/ddns?name=x", "/proxy/edit?host=x"} {
 		if rr := do(h, "GET", p, "127.0.0.1:1", nil, alice); rr.Code != http.StatusForbidden {
 			t.Errorf("GET %s as user: %d", p, rr.Code)
 		}
