@@ -22,20 +22,33 @@ import (
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/ddns"
 	"github.com/chrismfz/goddns/internal/filezone"
+	"github.com/chrismfz/goddns/internal/zonefile"
 	"github.com/chrismfz/goddns/internal/zonemgr"
 )
 
-const maxRequest = 64 << 10 // cap an untrusted request body
+const maxRequest = 1 << 20 // cap an untrusted request body (a batch restore of a big zone)
+
+// maxBatch caps the ops of one batch request.
+const maxBatch = 5000
 
 // Request is one structured record edit. The helper re-derives the op and
 // re-validates the zone against its OWN config — Zone is a hint, not a grant.
 type Request struct {
-	Zone   string   `json:"zone"`
-	Action string   `json:"action"`        // "add" | "del" | "replace" | "zone-create" | "zone-delete" | "zone-enable" | "zone-disable"
-	RR     string   `json:"rr"`            // zone-file line (add/del; the new record of a replace)
-	Old    string   `json:"old,omitempty"` // replace: the record removed in the same write
-	NS     []string `json:"ns,omitempty"`  // apex nameservers (zone-create)
-	Apply  bool     `json:"apply"`         // false = preview (diff only), true = write
+	Zone   string    `json:"zone"`
+	Action string    `json:"action"`        // "add" | "del" | "replace" | "batch" | "zone-create" | "zone-delete" | "zone-enable" | "zone-disable"
+	RR     string    `json:"rr"`            // zone-file line (add/del; the new record of a replace)
+	Old    string    `json:"old,omitempty"` // replace: the record removed in the same write
+	Ops    []BatchOp `json:"ops,omitempty"` // batch: add/del records in ONE write (a restore)
+	NS     []string  `json:"ns,omitempty"`  // apex nameservers (zone-create)
+	Apply  bool      `json:"apply"`         // false = preview (diff only), true = write
+}
+
+// BatchOp is one record of a batch: Action "add" or "del", RR a zone-file
+// line. The helper adds the guards itself (filezone.Guarded): the batch
+// applies only to the file it was computed from.
+type BatchOp struct {
+	Action string `json:"action"`
+	RR     string `json:"rr"`
 }
 
 // Response is the preview/apply result (mirrors the filezone.Result fields the
@@ -67,7 +80,7 @@ type Response struct {
 type Server struct {
 	Cfg     func() (*config.Config, error)
 	PeerGID int                                   // >0: require the connecting peer be uid 0 or this gid (SO_PEERCRED)
-	editor  func(*config.Config) *filezone.Editor // tests override; nil = from cfg
+	Editor  func(*config.Config) *filezone.Editor // tests override (also other packages' tests); nil = from cfg
 	zoneMgr func(*config.Config) *zonemgr.Manager // tests override; nil = zonemgr.ForConfig
 }
 
@@ -142,9 +155,11 @@ func (s *Server) process(req Request) Response {
 		return s.processZone(req)
 	case "zone-enable", "zone-disable":
 		return s.processEditable(req)
+	case "batch":
+		return s.processBatch(req)
 	case "add", "del", "replace":
 	default:
-		return Response{Error: fmt.Sprintf("unsupported action %q (helper accepts add/del/replace/zone-create/zone-delete/zone-enable/zone-disable)", req.Action)}
+		return Response{Error: fmt.Sprintf("unsupported action %q (helper accepts add/del/replace/batch/zone-create/zone-delete/zone-enable/zone-disable)", req.Action)}
 	}
 	cfg, err := s.Cfg()
 	if err != nil {
@@ -187,23 +202,81 @@ func (s *Server) process(req Request) Response {
 	// Audit on the helper's own side: the daemon's audit log is the thing assumed
 	// compromised in this threat model, so the root writer records what it applied.
 	if req.Apply {
+		// the parsed records — what was applied — not the daemon's text
 		if req.Action == "replace" {
-			log.Printf("zoned-audit: replace zone=%s old=%q rr=%q serial=%d backup=%s", req.Zone, req.Old, req.RR, res.Serial, res.Backup)
+			log.Printf("zoned-audit: replace zone=%s old=%q rr=%q serial=%d backup=%s", req.Zone, ops[1].RR.String(), rr.String(), res.Serial, res.Backup)
 		} else {
-			log.Printf("zoned-audit: %s zone=%s rr=%q serial=%d backup=%s", req.Action, req.Zone, req.RR, res.Serial, res.Backup)
+			log.Printf("zoned-audit: %s zone=%s rr=%q serial=%d backup=%s", req.Action, req.Zone, rr.String(), res.Serial, res.Backup)
 		}
 	}
 	return Response{OK: true, Added: res.Added, Removed: res.Removed, Serial: res.Serial, Backup: res.Backup}
 }
 
 func (s *Server) editorFor(cfg *config.Config) *filezone.Editor {
-	if s.editor != nil {
-		return s.editor(cfg)
+	if s.Editor != nil {
+		return s.Editor(cfg)
 	}
 	return &filezone.Editor{
 		NamedConf: cfg.NamedConf, DNSServer: cfg.DNSServer,
 		Editable: zonemgr.EditableZonesFor(cfg), Keep: cfg.HistoryKeep,
 	}
+}
+
+// processBatch applies many add/del ops to one static zone in ONE locked
+// write (one checkzone, one backup, one reload) — a restore. The daemon
+// sends records, never a file (S2/S3): a batch is no more than the add/del
+// requests it could send one by one, but all-or-nothing, and guarded so it
+// changes nothing if the zone moved since the daemon computed it.
+func (s *Server) processBatch(req Request) Response {
+	cfg, err := s.Cfg()
+	if err != nil {
+		return Response{Error: "config: " + err.Error()}
+	}
+	if len(req.Ops) == 0 || len(req.Ops) > maxBatch {
+		return Response{Error: fmt.Sprintf("a batch has 1-%d operations (got %d)", maxBatch, len(req.Ops)), Refused: true}
+	}
+	ops := make([]ddns.Op, 0, len(req.Ops))
+	applied := make([]string, 0, len(req.Ops)) // what is audited: the parsed records, not the daemon's text
+	for i, o := range req.Ops {
+		rr, err := filezone.ParseRR(o.RR, req.Zone)
+		if err != nil {
+			return Response{Error: fmt.Sprintf("op %d: parse %q: %v", i, o.RR, err), Refused: true}
+		}
+		switch o.Action {
+		case "add":
+			ops = append(ops, ddns.Op{Action: ddns.AddRR, RR: rr})
+		case "del":
+			ops = append(ops, ddns.Op{Action: ddns.DelRR, RR: rr})
+		default:
+			return Response{Error: fmt.Sprintf("op %d: action %q (a batch has add/del)", i, o.Action), Refused: true}
+		}
+		applied = append(applied, o.Action+" "+rr.String())
+	}
+	ops = filezone.Guarded(ops)
+	ed := s.editorFor(cfg)
+	var res *filezone.Result
+	if req.Apply {
+		res, err = ed.Apply(req.Zone, ops)
+	} else {
+		res, err = ed.Preview(req.Zone, ops)
+	}
+	if errors.Is(err, ddns.ErrChanged) {
+		return Response{Error: "the zone changed since this was computed — nothing was written; reload and try again", Refused: true}
+	}
+	var unsafe *zonefile.UnsafeError
+	if errors.As(err, &unsafe) {
+		return Response{Error: "this can't be done line by line in the zone file (" + unsafe.Reason + ") — nothing was written; do it by hand or with goddns zone edit", Refused: true}
+	}
+	if err != nil {
+		return Response{Error: err.Error()}
+	}
+	if req.Apply {
+		log.Printf("zoned-audit: batch zone=%s ops=%d serial=%d backup=%s", req.Zone, len(req.Ops), res.Serial, res.Backup)
+		for _, l := range applied {
+			log.Printf("zoned-audit: batch zone=%s %q", req.Zone, l)
+		}
+	}
+	return Response{OK: true, Added: res.Added, Removed: res.Removed, Serial: res.Serial, Backup: res.Backup}
 }
 
 // processZone creates or deletes a managed zone. The helper re-derives

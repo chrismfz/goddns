@@ -294,7 +294,7 @@ func buildResult(zone, keyName string, ops []ddns.Op, live []dns.RR) *Result {
 					res.Removed = append(res.Removed, rr.String())
 				}
 			}
-		case ddns.Require: // a check, not a change
+		case ddns.Require, ddns.RequireAbsent: // checks, not changes
 		}
 	}
 	return res
@@ -322,6 +322,27 @@ func (e *Editor) RestorePlan(zone, snapContent string) ([]ddns.Op, *Result, erro
 	if err != nil {
 		return nil, nil, err
 	}
+	ops, live, err := RestoreDelta(inv, zone, snapContent, live)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(ops) == 0 {
+		return nil, &Result{Zone: zone, Key: key.Name}, nil
+	}
+	// The delta is derived from in-zone live + snapshot records, so every op is
+	// in-zone by construction; validate anyway as a belt-and-braces guard.
+	if err := e.validateOps(inv, zone, ops); err != nil {
+		return nil, nil, err
+	}
+	return ops, buildResult(zone, key.Name, ops, live), nil
+}
+
+// RestoreDelta is the change that makes live (the zone's records now) match
+// a snapshot again: DelRR for what live gained, AddRR for what it lost, SOA
+// and DNSSEC left to BIND. It is shared by the dynamic restore (one UPDATE)
+// and the static one (one surgical file write). It also returns live cut to
+// the records this zone owns (the side of the diff the ops were computed on).
+func RestoreDelta(inv *named.Inventory, zone, snapContent string, live []dns.RR) ([]ddns.Op, []dns.RR, error) {
 	want, err := parseRecords(snapContent)
 	if err != nil {
 		return nil, nil, err
@@ -341,16 +362,7 @@ func (e *Editor) RestorePlan(zone, snapContent string) ([]ddns.Op, *Result, erro
 	if !hasRestorable(want) {
 		return nil, nil, fmt.Errorf("snapshot has no restorable records for %q — refusing to empty the zone", zone)
 	}
-	ops := restoreOps(want, live)
-	if len(ops) == 0 {
-		return nil, &Result{Zone: zone, Key: key.Name}, nil
-	}
-	// The delta is derived from in-zone live + snapshot records, so every op is
-	// in-zone by construction; validate anyway as a belt-and-braces guard.
-	if err := e.validateOps(inv, zone, ops); err != nil {
-		return nil, nil, err
-	}
-	return ops, buildResult(zone, key.Name, ops, live), nil
+	return restoreOps(want, live), live, nil
 }
 
 // ownedBy keeps only the records whose most-specific enclosing zone is target —

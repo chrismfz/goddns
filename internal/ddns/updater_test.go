@@ -257,3 +257,17 @@ func TestApplyRequireIsPrerequisite(t *testing.T) {
 		t.Fatalf("want ErrChanged, got %v", err)
 	}
 }
+
+func TestApplyRefusesRequireAbsent(t *testing.T) {
+	addr, h := startTestServer(t)
+	u, _ := NewRFC2136(addr, testKeyName, "hmac-sha256", testSecret)
+	rr, _ := dns.NewRR("www.example.com. 300 IN A 192.0.2.1")
+	if err := u.Apply("example.com", []Op{{RequireAbsent, rr}, {AddRR, rr}}); err == nil {
+		t.Fatal("RequireAbsent must be refused over RFC 2136")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.updates) != 0 {
+		t.Fatal("an UPDATE was sent")
+	}
+}

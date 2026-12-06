@@ -386,3 +386,13 @@ func TestRequirePresentAndMissing(t *testing.T) {
 		t.Fatalf("missing: want ErrChanged and no output, got %v / %q", err, out)
 	}
 }
+
+func TestRequireAbsent(t *testing.T) {
+	f := parse(t, handZone)
+	if _, err := f.Edit([]ddns.Op{{Action: ddns.RequireAbsent, RR: mustRR(t, "www.example. 3600 IN A 1.2.3.4")}}); !errors.Is(err, ddns.ErrChanged) {
+		t.Fatalf("present record: %v", err)
+	}
+	if _, err := f.Edit([]ddns.Op{{Action: ddns.RequireAbsent, RR: mustRR(t, "www.example. 3600 IN A 9.9.9.9")}}); err != nil {
+		t.Fatalf("absent record: %v", err)
+	}
+}
