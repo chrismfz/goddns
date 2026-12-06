@@ -70,9 +70,14 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       doesn't point back (when its zone is served here and readable).
       Left: merge + deploy; enabling the existing reverse zones is part of
       the cut-over.
-- [ ] **Restore for static zones** from a snapshot (today the UI restores
+- [~] **Restore for static zones** from a snapshot (today the UI restores
       dynamic zones only; static ones have snapshots, diffs and pre-edit file
       backups, restorable only via `goddns zone import` on the CLI).
+      Built (PR static-restore): the history page's restore works on enabled
+      static zones — the record delta (as for dynamic zones) applied as ONE
+      guarded batch of add/del ops in the file through goddns-zoned (a new
+      `batch` action; never a whole file — PHASE4 S2/S3 unchanged), with a
+      pre-restore snapshot so it is undoable. Left: merge + deploy.
 - [ ] **Cut-over**: enable the remaining static zones (116.153.194, both
       ip6.arpa, syscode.gr, i-eglezakis.gr) for editing; delete the
       `webmin.sh` certbot hook; `dnf remove webmin`; close :10000; disable

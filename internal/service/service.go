@@ -115,8 +115,9 @@ func New(cfg func() *config.Config, st Store) *Service {
 // to an operation that failed. Front-ends map it to "400"-class. Missing is
 // set when a required field was absent.
 type InvalidError struct {
-	Msg     string
-	Missing bool
+	Msg      string
+	Missing  bool
+	NoChange bool // nothing to do: the zone is already as asked (not a failure for the CLI)
 }
 
 func (e *InvalidError) Error() string { return e.Msg }
@@ -124,6 +125,17 @@ func (e *InvalidError) Error() string { return e.Msg }
 func invalid(format string, a ...any) error { return &InvalidError{Msg: fmt.Sprintf(format, a...)} }
 
 func missing(msg string) error { return &InvalidError{Msg: msg, Missing: true} }
+
+func noChange(format string, a ...any) error {
+	return &InvalidError{Msg: fmt.Sprintf(format, a...), NoChange: true}
+}
+
+// IsNoChange reports whether err only says there is nothing to do (a
+// restore to a snapshot the zone already matches).
+func IsNoChange(err error) bool {
+	var ie *InvalidError
+	return errors.As(err, &ie) && ie.NoChange
+}
 
 // IsInvalid reports whether err is (or wraps) an InvalidError.
 func IsInvalid(err error) bool {

@@ -230,3 +230,26 @@ func TestPTRHelper(t *testing.T) {
 		t.Fatalf("no zone: %d\n%s", rr.Code, rr.Body.String())
 	}
 }
+
+// An enabled static zone's history page offers restore (it was dynamic-only).
+func TestHistoryRestoreOnStaticZone(t *testing.T) {
+	c := mkConfig(t, "")
+	c.EditableZones = []string{"example"}
+	h, st := newHandler(t, c)
+	dir := t.TempDir()
+	zp := filepath.Join(dir, "example.db")
+	os.WriteFile(zp, []byte("$ORIGIN example.\n$TTL 60\n@ IN SOA ns.example. host.example. 1 3 4 5 6\n@ IN NS ns.example.\n"), 0o640)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example", Type: "master", Path: zp}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil } // never the live named.conf
+	h.svc.FileEd = func(*config.Config) *filezone.Editor {
+		return &filezone.Editor{Editable: []string{"example"}, LockDir: filepath.Join(dir, "l"), BackupDir: filepath.Join(dir, "b"),
+			HostPanel: func() string { return "" }, Inv: func() (*named.Inventory, error) { return inv, nil }}
+	}
+	if _, err := st.SnapshotPut("example", 1, "example. 60 IN NS ns.example.\n", 50); err != nil {
+		t.Fatal(err)
+	}
+	page := do(h, "GET", "/zone?name=example&history=1", "127.0.0.1:1", nil, login(t, h))
+	if b := page.Body.String(); page.Code != 200 || !strings.Contains(b, `action="/zone/restore"`) {
+		t.Fatalf("history page: %d\n%s", page.Code, b)
+	}
+}

@@ -20,6 +20,11 @@ const (
 	// RFC 2136 UPDATE; the locked file edit for a static zone). A batch whose
 	// requirement fails changes nothing.
 	Require
+	// RequireAbsent: this exact record must NOT be in the zone (name, type,
+	// rdata; TTL ignored). Static zones only — checked under the file lock so
+	// a batched restore can't add a record twice. RFC 2136 has no
+	// value-dependent "absent" prerequisite, so Apply refuses it.
+	RequireAbsent
 )
 
 // Op is one operation against a zone. For DelRRset only the RR's name and type
@@ -65,6 +70,8 @@ func (u *RFC2136) Apply(zone string, ops []Op) error {
 			// prerequisite), so callers pass every record of the set.
 			rr.Header().Ttl = 0
 			m.Used([]dns.RR{rr})
+		case RequireAbsent:
+			return fmt.Errorf("ddns: op %d: RequireAbsent is not supported over RFC 2136", i)
 		default:
 			return fmt.Errorf("ddns: unknown mutation action %d", op.Action)
 		}

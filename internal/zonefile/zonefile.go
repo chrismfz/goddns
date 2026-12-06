@@ -214,6 +214,10 @@ func (f *File) Edit(ops []ddns.Op) ([]byte, error) {
 			if f.findExact(op.RR) == nil {
 				return nil, ddns.ErrChanged
 			}
+		case ddns.RequireAbsent:
+			if f.findExact(op.RR) != nil {
+				return nil, ddns.ErrChanged
+			}
 		default:
 			return nil, fmt.Errorf("unknown op action")
 		}

@@ -281,7 +281,7 @@ type SnapshotInfo struct {
 type ZoneHistory struct {
 	Name       string
 	Snapshots  []SnapshotInfo // newest first
-	Restorable bool           // a snapshot can be restored (dynamic + held key)
+	Restorable bool           // a snapshot can be restored (dynamic + held key, or an enabled static zone)
 
 	HasDiff        bool
 	FromSerial     uint32
@@ -299,7 +299,8 @@ func (s *Service) History(a Actor, name string) (*ZoneHistory, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &ZoneHistory{Name: name, Restorable: s.canEditDynamic(s.cfg(), name)}
+	cfg := s.cfg()
+	h := &ZoneHistory{Name: name, Restorable: s.canEditDynamic(cfg, name) || EditsInPlace(s.fileEditor(cfg), name)}
 	for _, sn := range snaps {
 		h.Snapshots = append(h.Snapshots, SnapshotInfo{ID: sn.ID, Serial: sn.Serial, TakenAt: sn.TakenAt})
 	}
