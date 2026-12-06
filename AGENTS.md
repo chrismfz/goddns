@@ -140,7 +140,8 @@ sqlite3 /var/lib/goddns/goddns.db ".backup /var/lib/goddns/goddns.db.bak-$TS"
 [ -f /var/lib/goddns/auth.db ] && sqlite3 /var/lib/goddns/auth.db ".backup /var/lib/goddns/auth.db.bak-$TS"
 [ -f /var/lib/goddns/mfa.key ] && cp -a /var/lib/goddns/mfa.key /var/lib/goddns/mfa.key.bak-$TS
 scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export; must exit 0
-goddns backup -dest /root/deploy-snap/$TS-backup -keep 0    # full verified archive (zones+journals, DBs, mfa.key)
+goddns backup -dest /root/deploy-snap/$TS-backup -keep 0    # full verified archive (zones+journals, DBs, mfa.key);
+                                                          # an installed goddns without `backup`: use ./bin/goddns (make build)
 rpm -q goddns                                             # note the rollback version
 ```
 

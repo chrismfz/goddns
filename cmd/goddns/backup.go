@@ -70,7 +70,13 @@ func cmdBackup(args []string) {
 // backupPlan lists what a backup of this host contains.
 func backupPlan(cfg *config.Config, cfgPath string, extra []string) backup.Options {
 	o := backup.Options{Required: []string{cfg.NamedConf}}
-	opt := func(p ...string) { o.Optional = append(o.Optional, p...) }
+	opt := func(p ...string) {
+		for _, x := range p {
+			if strings.TrimSpace(x) != "" { // an unset setting is not a path
+				o.Optional = append(o.Optional, x)
+			}
+		}
+	}
 
 	// BIND: files named.conf includes (keys, the managed include, ...), the
 	// managed include's directory, and every zone file it serves — with the
@@ -90,7 +96,13 @@ func backupPlan(cfg *config.Config, cfgPath string, extra []string) backup.Optio
 			}
 		}
 	} else {
-		fmt.Fprintf(os.Stderr, "warning: named-checkconf: %v — zone files are not listed, only named.conf and its includes\n", err)
+		// named.conf doesn't parse (mid-edit, a broken include) — exactly
+		// when the zone files matter most. Take what's in BIND's directory
+		// instead (its top-level files and the dynamic/ and slaves/ trees,
+		// not the logs under data/), and say so in the MANIFEST.
+		dir := namedDirectory(cfg.NamedConf)
+		o.Warnings = append(o.Warnings, fmt.Sprintf("named-checkconf failed (%v): zone files taken from %s instead of BIND's zone list", err, dir))
+		opt(namedDirFiles(dir)...)
 	}
 
 	// goddns: its config directory (goddns.conf, env, keys, certs, proxy.d,
@@ -104,6 +116,39 @@ func backupPlan(cfg *config.Config, cfgPath string, extra []string) backup.Optio
 
 	opt(extra...)
 	return o
+}
+
+var directoryRe = regexp.MustCompile(`(?m)(?:^|[\s{;])directory\s+"([^"]+)"\s*;`) // not managed-keys-directory
+
+// namedDirectory is the options { directory "..." } of named.conf, read as
+// text (it is used when named-checkconf can't parse the file); /var/named
+// when it isn't found.
+func namedDirectory(namedConf string) string {
+	if b, err := os.ReadFile(namedConf); err == nil {
+		if m := directoryRe.FindStringSubmatch(string(b)); m != nil {
+			return m[1]
+		}
+	}
+	return "/var/named"
+}
+
+// namedDirFiles lists dir's regular files and its dynamic/ and slaves/
+// subtrees — the zone files, without BIND's logs and caches.
+func namedDirFiles(dir string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return []string{dir} // let the backup report why
+	}
+	var out []string
+	for _, e := range ents {
+		switch {
+		case e.Type().IsRegular():
+			out = append(out, filepath.Join(dir, e.Name()))
+		case e.IsDir() && (e.Name() == "dynamic" || e.Name() == "slaves"):
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
 }
 
 var includeRe = regexp.MustCompile(`(?m)^\s*include\s+"([^"]+)"\s*;`)

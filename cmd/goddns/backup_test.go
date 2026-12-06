@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/chrismfz/goddns/internal/config"
@@ -42,5 +43,47 @@ func TestBackupPlan(t *testing.T) {
 		if filepath.Base(p) == "sessions.db" {
 			t.Error("sessions.db must not be backed up")
 		}
+	}
+}
+
+// named.conf that doesn't parse: the plan falls back to BIND's directory
+// (top-level files + dynamic/ + slaves/, not data/) and records a warning.
+func TestBackupPlanFallsBackWhenNamedConfIsBroken(t *testing.T) {
+	dir := t.TempDir()
+	zones := filepath.Join(dir, "named")
+	for _, p := range []string{"example.com.hosts", "dynamic/ddns.example.com.hosts", "slaves/s.hosts", "data/named.run"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(zones, p)), 0o755)
+		os.WriteFile(filepath.Join(zones, p), []byte("x"), 0o644)
+	}
+	nc := filepath.Join(dir, "named.conf")
+	os.WriteFile(nc, []byte("options { directory \""+zones+"\"; };\nzone \"broken\" { type master; file \"x\" \n"), 0o644)
+	cfg := &config.Config{NamedConf: nc, DBPath: filepath.Join(dir, "state/goddns.db")}
+	o := backupPlan(cfg, filepath.Join(dir, "etc/goddns.conf"), nil)
+	if len(o.Warnings) == 0 || !strings.Contains(o.Warnings[0], "named-checkconf failed") {
+		t.Fatalf("warnings: %v", o.Warnings)
+	}
+	for _, want := range []string{filepath.Join(zones, "example.com.hosts"), filepath.Join(zones, "dynamic"), filepath.Join(zones, "slaves")} {
+		if !slices.Contains(o.Optional, want) {
+			t.Errorf("fallback lacks %s", want)
+		}
+	}
+	if slices.Contains(o.Optional, filepath.Join(zones, "data")) {
+		t.Error("BIND's data/ (logs) must not be included")
+	}
+	for _, p := range o.Optional {
+		if strings.TrimSpace(p) == "" {
+			t.Error("an empty path got into the plan")
+		}
+	}
+}
+
+func TestNamedDirectory(t *testing.T) {
+	nc := filepath.Join(t.TempDir(), "named.conf")
+	os.WriteFile(nc, []byte("options {\n\tmanaged-keys-directory \"/var/named/dynamic\";\n\tdirectory\t\"/srv/named\";\n};\n"), 0o644)
+	if got := namedDirectory(nc); got != "/srv/named" {
+		t.Fatalf("directory: %q", got)
+	}
+	if got := namedDirectory(filepath.Join(t.TempDir(), "none")); got != "/var/named" {
+		t.Fatalf("default: %q", got)
 	}
 }

@@ -43,7 +43,11 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       to the NFS vault. Replaces Webmin's daily job.
       Checked on sdns before merging: one run = 108 files / 79 KB, verified;
       a **superset** of Webmin's latest archive (nothing of Webmin's missing),
-      plus the dynamic zones + journals and goddns's state.
+      plus the dynamic zones + journals and goddns's state. After the review
+      fixes: restored with GNU tar into an empty dir, every owner/group/mode
+      matches the live files (tsig.keys goddns:named 640, proxy.d 2770,
+      journals named:named), and the restored goddns.db/auth.db pass
+      integrity_check with their data.
       To do after deploy: `/etc/goddns/backup.env` with
       `GODDNS_BACKUP_DEST=/mnt/vault/sdns` + the extras, enable the timer,
       run both jobs side by side for a while before turning Webmin's off.

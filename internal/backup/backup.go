@@ -43,6 +43,10 @@ type Options struct {
 	Optional []string // files/dirs included when present (zone files, extras): missing -> a warning
 	DBs      []string // SQLite databases, copied consistently (VACUUM INTO) and integrity-checked
 
+	// Warnings found while planning (e.g. named.conf didn't parse) — they go
+	// into the MANIFEST and the Result with the archive's own.
+	Warnings []string
+
 	Version string           // goddns version, for the manifest
 	Now     func() time.Time // tests
 }
@@ -58,13 +62,18 @@ type Result struct {
 
 const manifestName = "MANIFEST"
 
-// entry is one file going into the archive.
+// inMemoryMax: files up to this size are read whole before they are written,
+// so one that changes while it's read (a journal BIND compacts) is archived
+// as the consistent bytes that were read, instead of failing the run.
+const inMemoryMax = 64 << 20
+
+// entry is one item going into the archive. hdr carries the source's mode
+// (setgid/sticky included), owner and group (ids and names), so a restore
+// with `tar x` as root gives every file back to the user it belonged to.
 type entry struct {
-	name  string // path inside the archive (no leading /)
-	src   string // where to read it from
-	link  string // symlink target ("" for a regular file)
-	mode  fs.FileMode
-	mtime time.Time
+	name string // path inside the archive (no leading /)
+	src  string // where to read a regular file from
+	hdr  *tar.Header
 }
 
 func (o *Options) prefix() string {
@@ -86,7 +95,7 @@ func Run(o Options) (*Result, error) {
 	if err := os.MkdirAll(o.Dest, 0o700); err != nil {
 		return nil, fmt.Errorf("backup: %w", err)
 	}
-	res := &Result{}
+	res := &Result{Warnings: append([]string(nil), o.Warnings...)}
 	tmpDir, err := os.MkdirTemp("", "goddns-backup-")
 	if err != nil {
 		return nil, err
@@ -95,7 +104,38 @@ func Run(o Options) (*Result, error) {
 
 	var entries []entry
 	seen := map[string]bool{}
+
+	// Databases first: their consistent copies own the names, and the live
+	// files (with -wal/-shm/-journal) are skipped if a path below covers
+	// their directory — two entries of one name would never verify.
+	for i, db := range o.DBs {
+		name := archiveName(db)
+		for _, suf := range []string{"", "-wal", "-shm", "-journal"} {
+			seen[name+suf] = true
+		}
+		fi, err := os.Stat(db)
+		if errors.Is(err, fs.ErrNotExist) {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: not present", db))
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("backup: %s: %w", db, err)
+		}
+		copyPath := filepath.Join(tmpDir, fmt.Sprintf("db-%d.sqlite", i))
+		if err := snapshotDB(db, copyPath); err != nil {
+			return nil, fmt.Errorf("backup: %s: %w", db, err)
+		}
+		hdr, err := tar.FileInfoHeader(fi, "")
+		if err != nil {
+			return nil, err
+		}
+		hdr.Name = name
+		entries = append(entries, entry{name: name, src: copyPath, hdr: hdr})
+	}
+
 	add := func(src string, required bool) error {
+		if strings.TrimSpace(src) == "" {
+			return nil
+		}
 		n, w, err := collect(src, seen)
 		if err != nil {
 			if required {
@@ -118,37 +158,37 @@ func Run(o Options) (*Result, error) {
 			return nil, err
 		}
 	}
-	for i, db := range o.DBs {
-		if _, err := os.Stat(db); errors.Is(err, fs.ErrNotExist) {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: not present", db))
-			continue
-		}
-		copyPath := filepath.Join(tmpDir, fmt.Sprintf("db-%d.sqlite", i))
-		if err := snapshotDB(db, copyPath); err != nil {
-			return nil, fmt.Errorf("backup: %s: %w", db, err)
-		}
-		name := archiveName(db)
-		seen[name] = true
-		fi, _ := os.Stat(db)
-		entries = append(entries, entry{name: name, src: copyPath, mode: fi.Mode().Perm(), mtime: fi.ModTime()})
-	}
 	sort.Slice(entries, func(a, b int) bool { return entries[a].name < entries[b].name })
 
 	stamp := now().Format("20060102-150405")
 	final := filepath.Join(o.Dest, o.prefix()+stamp+".tar.gz")
 	tmp := filepath.Join(o.Dest, "."+o.prefix()+stamp+".tar.gz.tmp")
 	defer os.Remove(tmp)
+	if _, err := os.Lstat(final); err == nil {
+		return nil, fmt.Errorf("backup: %s already exists (another run this second?)", final)
+	}
 
-	manifest, err := writeArchive(tmp, entries, o.Version, now(), res.Warnings)
+	manifest, err := writeArchive(tmp, entries, o.Version, now(), &res.Warnings)
 	if err != nil {
 		return nil, fmt.Errorf("backup: write: %w", err)
 	}
 	if _, err := Verify(tmp); err != nil {
 		return nil, fmt.Errorf("backup: the written archive doesn't verify: %w", err)
 	}
-	if err := os.Rename(tmp, final); err != nil {
-		return nil, err
+	// Link + remove, not rename: a link fails if the name exists, so a run
+	// in the same second can never replace another's archive.
+	if err := os.Link(tmp, final); err != nil {
+		if !errors.Is(err, fs.ErrExist) {
+			if _, statErr := os.Lstat(final); statErr == nil {
+				return nil, fmt.Errorf("backup: %s already exists", final)
+			}
+			err = os.Rename(tmp, final) // a filesystem without hard links
+		}
+		if err != nil {
+			return nil, fmt.Errorf("backup: %w", err)
+		}
 	}
+	_ = os.Remove(tmp)
 	fi, err := os.Stat(final)
 	if err != nil {
 		return nil, err
@@ -170,8 +210,9 @@ func archiveName(p string) string {
 	return strings.TrimPrefix(filepath.ToSlash(abs), "/")
 }
 
-// collect lists p (a file, a symlink, or a directory tree). Sockets, devices
-// and other special files are skipped with a warning.
+// collect lists p: a file, a symlink, or a directory tree — directories
+// included (with their mode and owner), so a restore recreates them as they
+// were. Sockets, devices and other special files are skipped with a warning.
 func collect(p string, seen map[string]bool) ([]entry, []string, error) {
 	fi, err := os.Lstat(p)
 	if err != nil {
@@ -184,21 +225,29 @@ func collect(p string, seen map[string]bool) ([]entry, []string, error) {
 		if seen[name] {
 			return
 		}
-		seen[name] = true
-		switch {
-		case fi.Mode().IsRegular():
-			out = append(out, entry{name: name, src: path, mode: fi.Mode().Perm(), mtime: fi.ModTime()})
-		case fi.Mode()&fs.ModeSymlink != 0:
-			t, err := os.Readlink(path)
-			if err != nil {
+		mode := fi.Mode()
+		if !mode.IsRegular() && !mode.IsDir() && mode&fs.ModeSymlink == 0 {
+			warns = append(warns, fmt.Sprintf("%s: skipped (not a regular file)", path))
+			return
+		}
+		link := ""
+		if mode&fs.ModeSymlink != 0 {
+			if link, err = os.Readlink(path); err != nil {
 				warns = append(warns, fmt.Sprintf("%s: %v", path, err))
 				return
 			}
-			out = append(out, entry{name: name, link: t, mode: fi.Mode().Perm(), mtime: fi.ModTime()})
-		case fi.IsDir():
-		default:
-			warns = append(warns, fmt.Sprintf("%s: skipped (not a regular file)", path))
 		}
+		hdr, err := tar.FileInfoHeader(fi, link)
+		if err != nil {
+			warns = append(warns, fmt.Sprintf("%s: %v", path, err))
+			return
+		}
+		hdr.Name = name
+		if mode.IsDir() {
+			hdr.Name += "/"
+		}
+		seen[name] = true
+		out = append(out, entry{name: name, src: path, hdr: hdr})
 	}
 	if !fi.IsDir() {
 		one(p, fi)
@@ -246,14 +295,15 @@ func snapshotDB(src, dst string) error {
 	return nil
 }
 
-// manifestLine is "sha256  size  name" (a symlink: "-> target  0  name").
+// manifestLine is "sha256  size  name" (a symlink: "-> target  0  name";
+// a directory: "dir  0  name/").
 type manifestLine struct {
 	sum  string
 	size int64
 	name string
 }
 
-func writeArchive(path string, entries []entry, version string, when time.Time, warnings []string) ([]manifestLine, error) {
+func writeArchive(path string, entries []entry, version string, when time.Time, warnings *[]string) ([]manifestLine, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -264,26 +314,35 @@ func writeArchive(path string, entries []entry, version string, when time.Time, 
 
 	var lines []manifestLine
 	for _, e := range entries {
-		if e.link != "" {
-			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: e.name, Linkname: e.link,
-				Mode: int64(e.mode), ModTime: e.mtime}); err != nil {
+		switch e.hdr.Typeflag {
+		case tar.TypeDir:
+			if err := tw.WriteHeader(e.hdr); err != nil {
 				return nil, err
 			}
-			lines = append(lines, manifestLine{"-> " + e.link, 0, e.name})
-			continue
+			lines = append(lines, manifestLine{"dir", 0, e.hdr.Name})
+		case tar.TypeSymlink:
+			if err := tw.WriteHeader(e.hdr); err != nil {
+				return nil, err
+			}
+			lines = append(lines, manifestLine{"-> " + e.hdr.Linkname, 0, e.name})
+		default:
+			sum, size, err := addFile(tw, e)
+			if errors.Is(err, errSkipped) {
+				*warnings = append(*warnings, fmt.Sprintf("%s: vanished while backing up — skipped", e.src))
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", e.src, err)
+			}
+			lines = append(lines, manifestLine{sum, size, e.name})
 		}
-		sum, size, err := addFile(tw, e)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.src, err)
-		}
-		lines = append(lines, manifestLine{sum, size, e.name})
 	}
 
 	host, _ := os.Hostname()
 	var m strings.Builder
 	fmt.Fprintf(&m, "# goddns backup\n# host %s\n# time %s\n# goddns %s\n# files %d\n",
 		host, when.UTC().Format(time.RFC3339), version, len(lines))
-	for _, w := range warnings {
+	for _, w := range *warnings {
 		fmt.Fprintf(&m, "# warning %s\n", strings.ReplaceAll(w, "\n", " "))
 	}
 	for _, l := range lines {
@@ -308,8 +367,17 @@ func writeArchive(path string, entries []entry, version string, when time.Time, 
 	return lines, f.Close()
 }
 
+var errSkipped = errors.New("skipped")
+
+// addFile writes one regular file. Up to inMemoryMax it is read whole first,
+// so the header's size is the size of the bytes actually read (a file BIND
+// rewrites meanwhile can't fail the run); bigger ones are streamed with the
+// size fixed up front (one that shrinks meanwhile is an error).
 func addFile(tw *tar.Writer, e entry) (string, int64, error) {
 	src, err := os.Open(e.src)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", 0, errSkipped
+	}
 	if err != nil {
 		return "", 0, err
 	}
@@ -318,14 +386,36 @@ func addFile(tw *tar.Writer, e entry) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	// The size is fixed in the header before the copy: a file that grows
-	// meanwhile (a live log, a journal) is cut at that size, one that
-	// shrinks is an error — never a corrupt archive.
-	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: e.name, Mode: int64(e.mode),
-		Size: fi.Size(), ModTime: e.mtime}); err != nil {
+	hdr := *e.hdr
+	h := sha256.New()
+	if fi.Size() <= inMemoryMax {
+		b, err := io.ReadAll(io.LimitReader(src, inMemoryMax+1))
+		if err != nil {
+			return "", 0, err
+		}
+		if int64(len(b)) <= inMemoryMax {
+			hdr.Size = int64(len(b))
+			if err := tw.WriteHeader(&hdr); err != nil {
+				return "", 0, err
+			}
+			if _, err := tw.Write(b); err != nil {
+				return "", 0, err
+			}
+			h.Write(b)
+			return hex.EncodeToString(h.Sum(nil)), int64(len(b)), nil
+		}
+		// It grew past the limit while being read: stream it from the start.
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
+			return "", 0, err
+		}
+		if fi, err = src.Stat(); err != nil {
+			return "", 0, err
+		}
+	}
+	hdr.Size = fi.Size()
+	if err := tw.WriteHeader(&hdr); err != nil {
 		return "", 0, err
 	}
-	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tw, h), io.LimitReader(src, fi.Size()))
 	if err != nil {
 		return "", 0, err
@@ -367,9 +457,14 @@ func Verify(path string) (*Manifest, error) {
 			return nil, err
 		}
 		switch hdr.Typeflag {
+		case tar.TypeDir:
+			got[hdr.Name] = manifestLine{"dir", 0, hdr.Name}
 		case tar.TypeSymlink:
 			got[hdr.Name] = manifestLine{"-> " + hdr.Linkname, 0, hdr.Name}
 		case tar.TypeReg:
+			if _, dup := got[hdr.Name]; dup {
+				return nil, fmt.Errorf("%s: twice in the archive", hdr.Name)
+			}
 			if hdr.Name == manifestName {
 				b, err := io.ReadAll(tr)
 				if err != nil {
