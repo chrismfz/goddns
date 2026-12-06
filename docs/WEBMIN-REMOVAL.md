@@ -141,7 +141,7 @@ Inventory (2026-12-06, read-only):
 Each step: an explicit OK, then the commands, then the check. Nothing
 here restarts or reloads named.
 
-**0. Before (read-only + copies)**
+**0. Before (read-only + copies)** — done 2026-12-06 19:33 (`TS=20261206-193313`; also `editable-zones.bak-$TS`).
 
     TS=$(date +%Y%m%d-%H%M%S); echo "$TS" > /root/deploy-snap/LAST
     scripts/zone-snapshot.sh /root/deploy-snap/$TS-before
@@ -160,6 +160,9 @@ here restarts or reloads named.
 Check: each zone page shows the add/edit controls; `zone-snapshot.sh` into
 `$TS-after` and `diff -r` against `$TS-before`, every zone byte-identical.
 Rollback: `goddns zone disable <zone> -y`.
+— **Done 2026-12-06 19:33**: all 7 static zones are now edited in place, as
+the daemon sees it; every zone is byte-identical in the after-snapshot; the
+zone files' mtimes are unchanged and named wasn't reloaded.
 
 **2. Smoke test on a throwaway zone, never a live one (AGENTS.md §0).**
 In the UI, create `cutover-test.invalid` (nothing in the world points
