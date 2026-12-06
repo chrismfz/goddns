@@ -92,7 +92,7 @@ func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a serv
 	tun, terr := tunnelPlan(q.Get("target"), q.Get("port"), q.Get("other"), q.Get("jump"), q.Get("local"))
 	data := map[string]any{
 		"Version": h.version, "User": a.User, "Active": "proxy", "CSRF": h.csrfFor(a.User),
-		"ProxyOn": cfg.ProxyEnabled, "Edit": h.svc.VhostEditing(), "Rows": rows, "Open": open,
+		"ProxyOn": cfg.ProxyEnabled, "Edit": h.svc.VhostEditing(), "Rows": rows, "Open": open, "Notes": cfg.ProxyNotes,
 		"Tunnel": tun, "Services": tunnelServices, "TunnelAsked": q.Get("target") != "",
 	}
 	if terr != nil {
@@ -224,6 +224,7 @@ const proxyPages = `
 <div class="muted">A web page on the inside network, served at a public name with our certificate, only to the people you allow.</div>
 </div>
 <div class="actions">{{if .Edit}}<a class="btn" href="#proxy-add">+ New proxy host</a>{{end}}</div></div>
+{{range .Notes}}<div class="note warn" style="margin-bottom:16px">{{.}}</div>{{end}}
 {{if not .ProxyOn}}<div class="note warn" style="margin-bottom:16px">The proxy is off in goddns.conf (proxy_enabled), so these hosts are not served.</div>{{end}}
 {{if .Open}}<div class="note warn" style="margin-bottom:16px">{{.Open}} host{{if ne .Open 1}}s are{{else}} is{{end}} open to anyone (no IP ranges, no password). Fine for a public page; not for an admin UI or a BMC.</div>{{end}}
 

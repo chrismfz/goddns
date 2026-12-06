@@ -124,6 +124,7 @@ type Config struct {
 	ProxyRedirectListen string               `toml:"proxy_redirect_listen"` // optional plain-HTTP listener (e.g. ":80") that 308-redirects to https
 	Proxy               map[string]ProxyRule `toml:"proxy"`                 // host -> rule; hot-reloadable. Load moves disabled rules out, to ProxyDisabled
 	ProxyDisabled       map[string]ProxyRule `toml:"-"`                     // rules with disabled = true: listed in the admin UI, never served
+	ProxyNotes          []string             `toml:"-"`                     // what Load decided about proxy.d that an admin should see (shown on the proxy page)
 
 	// Admin web UI: a built-in vhost on the proxy listener that shows the
 	// DDNS records + proxy table + logs and allows DDNS token CRUD. Off by
@@ -563,6 +564,7 @@ func mergeProxyFragments(c *Config, dir string) error {
 	if err != nil {
 		return err
 	}
+	from := map[string]string{} // host → the fragment that defined it
 	for _, f := range files {
 		var frag struct {
 			Proxy map[string]ProxyRule `toml:"proxy"`
@@ -583,6 +585,15 @@ func mergeProxyFragments(c *Config, dir string) error {
 			c.Proxy = map[string]ProxyRule{}
 		}
 		for host, rule := range frag.Proxy {
+			// <host>.conf beside <host>.conf.disabled: the .conf is the newer
+			// intent (re-created on a goddns from before disabling existed,
+			// which doesn't see the .disabled file). Keep it, say so; a start
+			// must not fail on this. Any other duplicate still does.
+			if _, dup := c.Proxy[host]; dup && strings.HasSuffix(f, DisabledSuffix) && from[host] == strings.TrimSuffix(f, ".disabled") {
+				c.ProxyNotes = append(c.ProxyNotes, fmt.Sprintf("proxy.d/%s is ignored: proxy.d/%s defines %s too (delete the one you don't want)",
+					filepath.Base(f), filepath.Base(from[host]), host))
+				continue
+			}
 			if _, dup := c.Proxy[host]; dup {
 				return fmt.Errorf("proxy.d/%s: host %q is already defined (in goddns.conf or another fragment)",
 					filepath.Base(f), host)
@@ -591,6 +602,7 @@ func mergeProxyFragments(c *Config, dir string) error {
 				rule.Disabled = true
 			}
 			c.Proxy[host] = rule
+			from[host] = f
 		}
 	}
 	return nil

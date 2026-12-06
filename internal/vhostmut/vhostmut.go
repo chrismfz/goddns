@@ -93,16 +93,20 @@ func (e *Editor) Set(host string, rule config.ProxyRule) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := writeFragment(res.File, res.Fragment); err != nil {
-		return nil, err
-	}
-	// the same vhost under its other name (enabled ↔ disabled) goes: the
-	// new file is complete first, so the host is never in neither state
+	// Enabled ↔ disabled: first move the file to its new name (one atomic
+	// rename: at every moment exactly one file defines the host, so a crash
+	// can't leave a duplicate that stops the next start), then write the new
+	// content over it (writeFragment is temp + rename as well).
 	other := e.frag(res.Host)
 	if res.File == other {
 		other = e.fragOff(res.Host)
 	}
-	if err := os.Remove(other); err != nil && !os.IsNotExist(err) {
+	if _, err := os.Lstat(other); err == nil {
+		if err := os.Rename(other, res.File); err != nil {
+			return nil, err
+		}
+	}
+	if err := writeFragment(res.File, res.Fragment); err != nil {
 		return nil, err
 	}
 	return res, nil

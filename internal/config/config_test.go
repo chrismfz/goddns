@@ -720,9 +720,18 @@ disabled      = true
 	if err != nil || strings.Join(c.ProxyHosts(), ",") != "ha.example.net" || strings.Join(c.DisabledProxyHosts(), ",") != "nas.example.net" {
 		t.Fatalf("fragments: %v %v %v", c.ProxyHosts(), c.DisabledProxyHosts(), err)
 	}
-	// the same host under both names is a duplicate, as in two fragments
-	os.WriteFile(filepath.Join(pd, "nas.example.net.conf"), []byte("[proxy.\"nas.example.net\"]\nupstream = \"http://10.0.0.40\"\n"), 0o640)
+	// <host>.conf beside <host>.conf.disabled (re-created on an older goddns,
+	// which can't see the .disabled one): the .conf wins, with a note, and
+	// the start doesn't fail
+	os.WriteFile(filepath.Join(pd, "nas.example.net.conf"), []byte("[proxy.\"nas.example.net\"]\nupstream = \"http://10.0.0.41\"\n"), 0o640)
+	c, err = Load(conf)
+	if err != nil || c.Proxy["nas.example.net"].Upstream != "http://10.0.0.41" || len(c.DisabledProxyHosts()) != 0 ||
+		len(c.ProxyNotes) != 1 || !strings.Contains(c.ProxyNotes[0], "nas.example.net.conf.disabled is ignored") {
+		t.Fatalf("conf + conf.disabled: %v %+v %v", err, c.ProxyNotes, c.DisabledProxyHosts())
+	}
+	// any other duplicate still fails the load
+	os.WriteFile(filepath.Join(pd, "other.conf"), []byte("[proxy.\"ha.example.net\"]\nupstream = \"http://10.0.0.20\"\n"), 0o640)
 	if _, err := Load(conf); err == nil {
-		t.Error("nas in both .conf and .conf.disabled must fail")
+		t.Error("ha in two different fragments must fail")
 	}
 }

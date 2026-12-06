@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -115,7 +116,7 @@ func vhostList(ed *vhostmut.Editor) {
 		src := "goddns.conf"
 		if e.Managed {
 			managed = "yes"
-			src = "proxy.d/" + e.Host + ".conf"
+			src = "proxy.d/" + filepath.Base(e.Source) // <host>.conf, or <host>.conf.disabled
 		}
 		if e.Rule.Disabled {
 			managed += " (disabled)"
