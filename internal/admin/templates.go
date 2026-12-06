@@ -56,7 +56,7 @@ func renderStatus(w http.ResponseWriter, code int, name string, data any) {
 		script = "; script-src 'self'; connect-src 'self'"
 	}
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"+script)
+		"default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"+script)
 	if code != 0 {
 		w.WriteHeader(code)
 	}
@@ -68,56 +68,32 @@ func renderStatus(w http.ResponseWriter, code int, name string, data any) {
 const pages = `
 {{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>goddns admin</title><style>
-:root{color-scheme:dark}
-body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#0f1115;color:#d7dae0;margin:0;padding:0}
-header{background:#161a21;border-bottom:1px solid #262c36;padding:.7rem 1rem;display:flex;justify-content:space-between;align-items:center}
-header .b{color:#18bcf2;font-weight:bold}
-header a{color:#9aa4b2;text-decoration:none;margin-left:1rem}
-header nav a.on{color:#18bcf2}
-.subnav{background:#11151c;border-bottom:1px solid #1d222b;padding:.45rem 1rem;display:flex;gap:1rem;align-items:center;font-size:.82rem}
-.subnav a{color:#9aa4b2;text-decoration:none}
-.subnav .here{color:#8ab4f8;font-weight:bold}
-.subnav .sp{flex:1}
-main{max-width:1100px;margin:0 auto;padding:1rem}
-h2{color:#8ab4f8;font-size:1rem;margin:1.4rem 0 .5rem;border-bottom:1px solid #262c36;padding-bottom:.3rem}
-table{width:100%;border-collapse:collapse;font-size:.86rem}
-th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #1d222b}
-th{color:#7d8696;font-weight:normal}
-tr:hover td{background:#141821}
-input,select{background:#0c0e12;color:#d7dae0;border:1px solid #2a313c;border-radius:4px;padding:.35rem .5rem;font:inherit}
-button{background:#18bcf2;color:#06222c;border:0;border-radius:4px;padding:.4rem .8rem;font:inherit;font-weight:bold;cursor:pointer}
-button.danger{background:#3a2230;color:#ff8aa6}
-.muted{color:#6b7280}.ok{color:#52d273}.warn{color:#e7b84b}.err{color:#ff8aa6}
-.card{background:#13171e;border:1px solid #232a34;border-radius:8px;padding:1rem;margin:1rem 0}
-.tok{background:#06222c;border:1px solid #18bcf2;border-radius:6px;padding:.6rem;word-break:break-all;color:#bfeefc}
-form.inline{display:inline}
-.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:end}
-label{display:block;font-size:.75rem;color:#7d8696;margin-bottom:.2rem}
-pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;overflow:auto;max-height:60vh;font-size:.78rem;line-height:1.35}
-</style></head><body>{{end}}
+<title>goddns</title>
+<link rel="stylesheet" href="/static/goddns.css"></head><body>{{end}}
 
 {{/* topbar: the persistent main nav, identical on every signed-in page so the
    menu never disappears. .Active selects which link is highlighted;
    .Restricted (a non-admin login) shows only the pages that role reaches. */}}
 {{define "topbar"}}<header>
-<div><a href="/" class="b">goddns admin</a><nav>
-{{if .Restricted}}<a href="/" {{if eq .Active "home"}}class="on"{{end}}>home</a>
-<a href="/zones" {{if eq .Active "zones"}}class="on"{{end}}>zones</a>
-{{else}}<a href="/" {{if eq .Active "dash"}}class="on"{{end}}>dashboard</a>
-<a href="/zones" {{if eq .Active "zones"}}class="on"{{end}}>zones</a>
-<a href="/logs?which=access" {{if eq .Active "logs"}}class="on"{{end}}>logs</a>
-<a href="/traffic" {{if eq .Active "traffic"}}class="on"{{end}}>traffic</a>
-<a href="/users" {{if eq .Active "users"}}class="on"{{end}}>users</a>
-<a href="/passwd" {{if eq .Active "passwd"}}class="on"{{end}}>hash</a>{{end}}
-<a href="/account" {{if eq .Active "account"}}class="on"{{end}}>account</a>
-</nav></div>
-<div><span class="muted">{{.User}}</span><a href="/logout">logout</a></div>
+<a href="/" class="logo" aria-label="goddns home">goddns</a>
+<nav aria-label="Main">
+{{if .Restricted}}<a href="/" {{if eq .Active "home"}}class="on" aria-current="page"{{end}}>Overview</a>
+<a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
+{{else}}<a href="/" {{if eq .Active "dash"}}class="on" aria-current="page"{{end}}>Overview</a>
+<a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
+<a href="/logs?which=access" {{if eq .Active "logs"}}class="on" aria-current="page"{{end}}>Logs</a>
+<a href="/traffic" {{if eq .Active "traffic"}}class="on" aria-current="page"{{end}}>Traffic</a>
+<a href="/users" {{if eq .Active "users"}}class="on" aria-current="page"{{end}}>Users</a>
+<a href="/passwd" {{if eq .Active "passwd"}}class="on" aria-current="page"{{end}}>Hash</a>{{end}}
+<a href="/account" {{if eq .Active "account"}}class="on" aria-current="page"{{end}}>Settings</a>
+</nav>
+<span class="grow"></span>
+<div class="who"><span>{{.User}}</span><a href="/logout">Sign out</a></div>
 </header>{{end}}
 
 {{define "login"}}{{template "head" .}}
 <main style="max-width:340px;margin-top:12vh">
-<div class="b" style="color:#18bcf2;font-size:1.3rem;margin-bottom:1rem">goddns admin</div>
+<div style="display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:22px;font-weight:500;margin-bottom:1rem"><span aria-hidden="true" style="width:12px;height:12px;border-radius:50%;background:var(--accent)"></span>goddns</div>
 <div id="msg" class="card" style="border-color:#5a2230;color:#ff8aa6;display:none"></div>
 <form id="pw-form" class="card" method="post" action="/auth/login" autocomplete="on">
 <div><label for="login-username">user</label><input id="login-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required style="width:100%"></div>
@@ -216,7 +192,7 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 </main></body></html>{{end}}
 
 {{define "proxyform"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span> <span class="muted">{{if .Edit}}edit{{else}}add{{end}} vhost</span></div><div><a href="/">cancel</a></div></header>
+<header><div><a href="/" class="logo">goddns</a> <span class="muted">{{if .Edit}}edit{{else}}add{{end}} vhost</span></div><div><a href="/">cancel</a></div></header>
 <main><h2>{{if .Edit}}edit {{.Host}}{{else}}add a proxy vhost{{end}}</h2>
 <div class="card"><form method="post" action="/proxy/set"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div><label>host</label><input name="host" value="{{.Host}}" {{if .Edit}}readonly{{end}} placeholder="idrac.internal.example.com" style="width:100%"></div>
@@ -239,7 +215,7 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 </form></div></main></body></html>{{end}}
 
 {{define "proxyconfirm"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span> <span class="muted">confirm</span></div><div><a href="/">cancel</a></div></header>
+<header><div><a href="/" class="logo">goddns</a> <span class="muted">confirm</span></div><div><a href="/">cancel</a></div></header>
 <main><h2>{{.Action}} vhost {{.Host}}</h2>
 <div class="card">
 <pre>{{.Fragment}}</pre>
@@ -260,7 +236,7 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 </form></div></main></body></html>{{end}}
 
 {{define "result"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span></div><div><a href="{{if .Back}}{{.Back}}{{else}}/{{end}}">&larr; {{if .BackLabel}}{{.BackLabel}}{{else}}back{{end}}</a></div></header>
+<header><div><a href="/" class="logo">goddns</a></div><div><a href="{{if .Back}}{{.Back}}{{else}}/{{end}}">&larr; {{if .BackLabel}}{{.BackLabel}}{{else}}back{{end}}</a></div></header>
 <main>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{if .Back}}<div><a href="{{.Back}}">&larr; back to {{.BackLabel}}</a></div>{{end}}
 {{else}}
@@ -276,7 +252,7 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 </main></body></html>{{end}}
 
 {{define "confirm"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span></div><div><a href="/">cancel</a></div></header>
+<header><div><a href="/" class="logo">goddns</a></div><div><a href="/">cancel</a></div></header>
 <main><h2>{{.FQDN}}</h2>
 <div class="card">
 <p>{{.Msg}}</p>
@@ -290,7 +266,7 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 </form></div></main></body></html>{{end}}
 
 {{define "help"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span> <span class="muted">{{.Name}}</span></div><div><a href="/">&larr; dashboard</a></div></header>
+<header><div><a href="/" class="logo">goddns</a> <span class="muted">{{.Name}}</span></div><div><a href="/">&larr; dashboard</a></div></header>
 <main>
 {{if .NewToken}}<h2>token for {{.Name}}</h2>
 <div class="card"><div class="warn" style="margin-bottom:.4rem">Save it now — shown once, only the hash is stored:</div>
@@ -431,8 +407,8 @@ This page never edits BIND — it only reads.</div>
 
 <table><thead><tr><th>name</th><th>TTL</th><th>type</th><th>data</th>{{if .Editable}}<th></th>{{end}}</tr></thead><tbody>
 {{range .Records}}<tr>
-<td>{{.Name}}</td><td class="muted">{{.TTL}}</td>
-<td>{{.Type}}</td><td style="word-break:break-all">{{pretty .Data}}</td>
+<td class="mono">{{.Name}}</td><td class="muted">{{.TTL}}</td>
+<td><span class="type">{{.Type}}</span></td><td class="mono" style="word-break:break-all">{{pretty .Data}}</td>
 {{if $.Editable}}<td style="white-space:nowrap">{{if .Form}}<a href="/zone/record/form?zone={{$.Name}}&amp;rr={{.Full}}" style="margin-right:.4rem">edit</a>{{end}}<form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger" type="submit">del</button></form></td>{{end}}
 </tr>{{else}}<tr><td colspan="{{if .Editable}}5{{else}}4{{end}}" class="muted">(no records)</td></tr>{{end}}
 </tbody></table>
@@ -501,7 +477,7 @@ This page never edits BIND — it only reads.</div>
 </main></body></html>{{end}}
 
 {{define "recordconfirm"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span> <span class="muted">confirm</span></div>
+<header><div><a href="/" class="logo">goddns</a> <span class="muted">confirm</span></div>
 <div><a href="/zone?name={{.Zone}}">cancel</a></div></header>
 <main><h2>{{if eq .Action "replace"}}edit{{else}}{{.Action}}{{end}} record in {{.Zone}}</h2>
 {{range .Warnings}}<div class="card warn" style="border-color:#5a4a22">⚠ {{.}}</div>{{end}}
@@ -521,7 +497,7 @@ This page never edits BIND — it only reads.</div>
 </form></div></main></body></html>{{end}}
 
 {{define "restoreconfirm"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span> <span class="muted">confirm restore</span></div>
+<header><div><a href="/" class="logo">goddns</a> <span class="muted">confirm restore</span></div>
 <div><a href="/zone?name={{.Zone}}&amp;history=1">cancel</a></div></header>
 <main><h2>restore {{.Zone}} to snapshot #{{.ID}} <span class="muted">serial {{.Serial}} &middot; {{.Taken}}</span></h2>
 <div class="card">

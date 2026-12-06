@@ -85,7 +85,7 @@ func (h *Handler) handleZoneDelete(w http.ResponseWriter, r *http.Request, a ser
 
 const zonePages = `
 {{define "zoneconfirm"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span></div><div><a href="/zones">cancel</a></div></header>
+<header><div><a href="/" class="logo">goddns</a></div><div><a href="/zones">cancel</a></div></header>
 <main><h2>{{if .Create}}create{{else}}delete{{end}} zone {{.P.Zone}}</h2>
 <div class="card">
 {{if .Create}}
