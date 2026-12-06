@@ -8,6 +8,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/chrismfz/goddns/internal/history"
+	"github.com/chrismfz/goddns/internal/named"
 )
 
 // ZoneCard is one zone on the overview page, read from its stored snapshots
@@ -38,7 +39,9 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 			return nil, err
 		}
 		for _, z := range inv.UserZones() {
-			zones = append(zones, NormZone(z.Name))
+			if holdsRecords(z) {
+				zones = append(zones, NormZone(z.Name))
+			}
 		}
 		sort.Strings(zones)
 	case RoleUser:
@@ -55,6 +58,16 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 		cards = append(cards, s.zoneCard(z))
 	}
 	return cards, nil
+}
+
+// holdsRecords: the zone has data of its own to show (a master or a slave),
+// unlike the root hints ("." type hint), a forward or a stub zone.
+func holdsRecords(z named.Zone) bool {
+	switch z.Type {
+	case "master", "primary", "slave", "secondary":
+		return true
+	}
+	return false
 }
 
 func (s *Service) zoneCard(zone string) ZoneCard {

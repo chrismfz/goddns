@@ -84,7 +84,8 @@ func TestSPFLookupsOf(t *testing.T) {
 // The overview's zone cards come from the stored snapshots alone.
 func TestZoneCards(t *testing.T) {
 	s, _, _, _ := newSvc(t, "")
-	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}, {Name: "example.org", Type: "master", Path: "/x/b"}}}
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}, {Name: "example.org", Type: "master", Path: "/x/b"},
+		{Name: ".", Type: "hint", Path: "/x/named.ca"}, {Name: "fwd.example", Type: "forward"}}} // no cards: they hold no records
 	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
 	soa := "example.com. 60 IN SOA ns.example.net. h.example.com. %d 1 2 3 4\n"
 	if _, err := s.store.SnapshotPut("example.com", 1, fmt.Sprintf(soa, 1)+"example.com. 60 IN MX 10 mail.example.com.\n", 50); err != nil {
