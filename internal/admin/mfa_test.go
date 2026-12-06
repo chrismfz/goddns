@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	"github.com/pquerna/otp/totp"
 
 	"github.com/chrismfz/goddns/internal/accounts"
@@ -37,6 +38,7 @@ func mfaHandler(t *testing.T, requireMFA bool) *Handler {
 	t.Cleanup(func() { st.Close() })
 	h := New(func() *config.Config { return c }, st, acctest.ManagerFor(t, mfaHost, mfaOrigin),
 		[]byte("0123456789abcdef0123456789abcdef"), "test")
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // never AXFR the live BIND
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}

@@ -99,6 +99,9 @@ type Service struct {
 	// Inv overrides how the BIND inventory is read (tests inject one); nil ⇒
 	// `named-checkconf -p` on cfg.NamedConf.
 	Inv func(*config.Config) (*named.Inventory, error)
+	// ZoneRecords overrides how a zone's live records are read for
+	// CheckRecord (tests inject them); nil ⇒ AXFR from dns_server.
+	ZoneRecords func(cfg *config.Config, zone string) ([]dns.RR, error)
 	// Logf is where audit lines go; nil ⇒ log.Printf.
 	Logf func(format string, a ...any)
 }

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,8 +16,9 @@ import (
 
 // Record edit actions.
 const (
-	ActionAdd = "add"
-	ActionDel = "del"
+	ActionAdd     = "add"
+	ActionDel     = "del"
+	ActionReplace = "replace" // delete one record and add another, in ONE change
 )
 
 // RecordResult is what a record edit did (apply) or would do (preview).
@@ -46,9 +48,25 @@ type RecordResult struct {
 // zones and snapshots before writing. CanEdit re-reads the live dynamic flag,
 // so routing can't disagree with the display.
 func (s *Service) EditRecord(a Actor, zone, action, line string, apply bool) (*RecordResult, error) {
+	if action != ActionAdd && action != ActionDel {
+		return nil, missing("missing fields")
+	}
+	return s.edit(a, zone, action, "", line, apply)
+}
+
+// ReplaceRecord swaps one record for another (an edit from the forms) as ONE
+// change: one UPDATE on a dynamic zone, one file write on a static one — so
+// a new record that fails checkzone can never leave the old one deleted.
+// The old record must still be in the zone (someone may have changed it
+// since the form was opened): otherwise nothing is written.
+func (s *Service) ReplaceRecord(a Actor, zone, oldLine, newLine string, apply bool) (*RecordResult, error) {
+	return s.edit(a, zone, ActionReplace, oldLine, newLine, apply)
+}
+
+func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*RecordResult, error) {
 	zone = strings.TrimSpace(zone)
 	line = NormalizeRRLine(line, zone) // also what the zoned helper receives
-	if zone == "" || line == "" || (action != ActionAdd && action != ActionDel) {
+	if zone == "" || line == "" {
 		return nil, missing("missing fields")
 	}
 	if err := s.authZone(a, zone); err != nil {
@@ -59,44 +77,84 @@ func (s *Service) EditRecord(a Actor, zone, action, line string, apply bool) (*R
 	if err != nil {
 		return nil, err
 	}
+	rrs := []dns.RR{rr}
+	var oldRR dns.RR
+	if action == ActionReplace {
+		old = NormalizeRRLine(old, zone)
+		if old == "" {
+			return nil, missing("the record to replace is missing")
+		}
+		if oldRR, err = ParseRR(old, zone); err != nil {
+			return nil, err
+		}
+		if dns.IsDuplicate(oldRR, rr) && oldRR.Header().Ttl == rr.Header().Ttl {
+			return nil, invalid("nothing changed")
+		}
+		rrs = append(rrs, oldRR)
+	}
 	// A granted user's record must belong to THIS zone, not a more specific
 	// one served here: a grant on a.com is not one on sub.a.com, and the
 	// static path's own check is only "is a subdomain". Admins keep the
 	// parent-side delegation records (NS/DS at a child apex, glue below it),
 	// which live in the parent zone by definition; the RFC2136 path applies
-	// its own rule to them as before.
+	// its own rule to them as before. (Both records of a replace.)
 	if a.Role != RoleAdmin {
 		inv, err := s.inventory(cfg)
 		if err != nil {
 			return nil, err // can't prove the owner zone: fail closed
 		}
-		if owner := ownerZone(inv, rr.Header().Name); owner != NormZone(zone) {
-			if owner == "" {
-				return nil, invalid("record %q is not inside any zone served here", rr.Header().Name)
+		for _, x := range rrs {
+			if owner := ownerZone(inv, x.Header().Name); owner != NormZone(zone) {
+				if owner == "" {
+					return nil, invalid("record %q is not inside any zone served here", x.Header().Name)
+				}
+				return nil, invalid("record %q belongs to the more specific zone %q — ask for that zone", x.Header().Name, owner)
 			}
-			return nil, invalid("record %q belongs to the more specific zone %q — ask for that zone", rr.Header().Name, owner)
 		}
+	}
+	ops := []ddns.Op{{Action: opFor(action), RR: rr}}
+	if action == ActionReplace {
+		// Require: the old record must still be there INSIDE the write
+		// (a prerequisite of the UPDATE / checked under the file lock), so
+		// a concurrent edit can't turn this replace into a plain add.
+		ops = []ddns.Op{{Action: ddns.Require, RR: oldRR}, {Action: ddns.DelRR, RR: oldRR}, {Action: ddns.AddRR, RR: rr}}
 	}
 	fed := s.fileEditor(cfg)
 	if EditsInPlace(fed, zone) {
-		return s.editStatic(a, cfg, fed, zone, action, line, rr, apply)
+		return s.editStatic(a, cfg, fed, zone, action, old, line, ops, apply)
 	}
 
-	ops := []ddns.Op{{Action: opFor(action), RR: rr}}
 	ed := s.recordEditor(cfg)
 	if !apply {
 		res, err := ed.Preview(zone, ops)
 		if err != nil {
-			return nil, err
+			return nil, staleErr(zone, err)
+		}
+		if action == ActionReplace && len(res.Removed) == 0 {
+			return nil, invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
 		}
 		return &RecordResult{Zone: zone, Added: res.Added, Removed: res.Removed, Key: res.Key}, nil
 	}
+	// No preview first: Apply reads the zone once, and a replace's Require
+	// refuses there (and again in the UPDATE) when the old record is gone.
 	res, err := ed.Apply(zone, ops)
 	if err != nil {
-		return nil, err
+		return nil, staleErr(zone, err)
 	}
-	s.Audit(a, "record-%s zone=%s rr=%q key=%s snapshot=%d", action, zone, line, res.Key, res.Snapshot)
+	if action == ActionReplace {
+		s.Audit(a, "record-replace zone=%s old=%q rr=%q key=%s snapshot=%d", zone, old, line, res.Key, res.Snapshot)
+	} else {
+		s.Audit(a, "record-%s zone=%s rr=%q key=%s snapshot=%d", action, zone, line, res.Key, res.Snapshot)
+	}
 	return &RecordResult{Zone: zone, Added: res.Added, Removed: res.Removed, Key: res.Key, Snapshot: res.Snapshot}, nil
+}
+
+// staleErr maps "a Require failed inside the write" to the user's words.
+func staleErr(zone string, err error) error {
+	if errors.Is(err, ddns.ErrChanged) {
+		return invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
+	}
+	return err
 }
 
 func opFor(action string) ddns.Action {
@@ -106,20 +164,24 @@ func opFor(action string) ddns.Action {
 	return ddns.AddRR
 }
 
-// editStatic previews or applies one static-zone record edit, through the
-// zoned root helper when a socket is configured (so the daemon never writes
-// /var/named) or filezone directly.
-func (s *Service) editStatic(a Actor, cfg *config.Config, fed *filezone.Editor, zone, action, line string, rr dns.RR, apply bool) (*RecordResult, error) {
+// editStatic previews or applies one static-zone record edit (a replace is
+// its two ops in one write), through the zoned root helper when a socket is
+// configured (so the daemon never writes /var/named) or filezone directly.
+func (s *Service) editStatic(a Actor, cfg *config.Config, fed *filezone.Editor, zone, action, old, line string, ops []ddns.Op, apply bool) (*RecordResult, error) {
 	out := &RecordResult{Zone: zone, Static: true, Via: "direct"}
-	if cfg.ZonedSocket != "" {
-		out.Via = "zoned"
-		resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: action, RR: line, Apply: apply})
-		if err != nil {
-			return nil, err
+	run := func(apply bool) error {
+		if cfg.ZonedSocket != "" {
+			out.Via = "zoned"
+			resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: action, RR: line, Old: old, Apply: apply})
+			if err != nil {
+				if resp != nil && resp.Refused {
+					return invalid("%s", resp.Error)
+				}
+				return err
+			}
+			out.Added, out.Removed, out.Serial, out.Backup = resp.Added, resp.Removed, resp.Serial, resp.Backup
+			return nil
 		}
-		out.Added, out.Removed, out.Serial, out.Backup = resp.Added, resp.Removed, resp.Serial, resp.Backup
-	} else {
-		ops := []ddns.Op{{Action: opFor(action), RR: rr}}
 		var res *filezone.Result
 		var err error
 		if apply {
@@ -128,11 +190,28 @@ func (s *Service) editStatic(a Actor, cfg *config.Config, fed *filezone.Editor, 
 			res, err = fed.Preview(zone, ops)
 		}
 		if err != nil {
-			return nil, err
+			return staleErr(zone, err)
 		}
 		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
+		return nil
 	}
-	if apply {
+	// A replace whose old record is gone must not become an add: the
+	// Require op refuses it inside the locked write (preview and apply).
+	if !apply {
+		if err := run(false); err != nil {
+			return nil, err
+		}
+		if action == ActionReplace && len(out.Removed) == 0 {
+			return nil, invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
+		}
+		return out, nil
+	}
+	if err := run(true); err != nil {
+		return nil, err
+	}
+	if action == ActionReplace {
+		s.Audit(a, "record-replace zone=%s old=%q rr=%q serial=%d backup=%s via=%s", zone, old, line, out.Serial, out.Backup, out.Via)
+	} else {
 		s.Audit(a, "record-%s zone=%s rr=%q serial=%d backup=%s via=%s", action, zone, line, out.Serial, out.Backup, out.Via)
 	}
 	return out, nil

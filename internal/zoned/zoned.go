@@ -11,6 +11,7 @@ package zoned
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -30,10 +31,11 @@ const maxRequest = 64 << 10 // cap an untrusted request body
 // re-validates the zone against its OWN config — Zone is a hint, not a grant.
 type Request struct {
 	Zone   string   `json:"zone"`
-	Action string   `json:"action"`       // "add" | "del" | "zone-create" | "zone-delete" | "zone-enable" | "zone-disable"
-	RR     string   `json:"rr"`           // zone-file line (add/del)
-	NS     []string `json:"ns,omitempty"` // apex nameservers (zone-create)
-	Apply  bool     `json:"apply"`        // false = preview (diff only), true = write
+	Action string   `json:"action"`        // "add" | "del" | "replace" | "zone-create" | "zone-delete" | "zone-enable" | "zone-disable"
+	RR     string   `json:"rr"`            // zone-file line (add/del; the new record of a replace)
+	Old    string   `json:"old,omitempty"` // replace: the record removed in the same write
+	NS     []string `json:"ns,omitempty"`  // apex nameservers (zone-create)
+	Apply  bool     `json:"apply"`         // false = preview (diff only), true = write
 }
 
 // Response is the preview/apply result (mirrors the filezone.Result fields the
@@ -140,9 +142,9 @@ func (s *Server) process(req Request) Response {
 		return s.processZone(req)
 	case "zone-enable", "zone-disable":
 		return s.processEditable(req)
-	case "add", "del":
+	case "add", "del", "replace":
 	default:
-		return Response{Error: fmt.Sprintf("unsupported action %q (helper accepts add/del/zone-create/zone-delete/zone-enable/zone-disable)", req.Action)}
+		return Response{Error: fmt.Sprintf("unsupported action %q (helper accepts add/del/replace/zone-create/zone-delete/zone-enable/zone-disable)", req.Action)}
 	}
 	cfg, err := s.Cfg()
 	if err != nil {
@@ -157,13 +159,27 @@ func (s *Server) process(req Request) Response {
 		act = ddns.DelRR
 	}
 	ops := []ddns.Op{{Action: act, RR: rr}}
+	if req.Action == "replace" {
+		// Both records in ONE write: a new record that fails checkzone can't
+		// leave the old one deleted.
+		oldRR, err := filezone.ParseRR(req.Old, req.Zone)
+		if err != nil {
+			return Response{Error: fmt.Sprintf("parse %q: %v", req.Old, err)}
+		}
+		ops = []ddns.Op{{Action: ddns.Require, RR: oldRR}, {Action: ddns.DelRR, RR: oldRR}, {Action: ddns.AddRR, RR: rr}}
+	}
 
 	ed := s.editorFor(cfg)
+	// A replace never quietly becomes an add: its Require is checked by the
+	// helper itself, inside the locked write.
 	var res *filezone.Result
 	if req.Apply {
 		res, err = ed.Apply(req.Zone, ops)
 	} else {
 		res, err = ed.Preview(req.Zone, ops)
+	}
+	if errors.Is(err, ddns.ErrChanged) { // the Require failed inside the locked write
+		return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
 	}
 	if err != nil {
 		return Response{Error: err.Error()}
@@ -171,7 +187,11 @@ func (s *Server) process(req Request) Response {
 	// Audit on the helper's own side: the daemon's audit log is the thing assumed
 	// compromised in this threat model, so the root writer records what it applied.
 	if req.Apply {
-		log.Printf("zoned-audit: %s zone=%s rr=%q serial=%d backup=%s", req.Action, req.Zone, req.RR, res.Serial, res.Backup)
+		if req.Action == "replace" {
+			log.Printf("zoned-audit: replace zone=%s old=%q rr=%q serial=%d backup=%s", req.Zone, req.Old, req.RR, res.Serial, res.Backup)
+		} else {
+			log.Printf("zoned-audit: %s zone=%s rr=%q serial=%d backup=%s", req.Action, req.Zone, req.RR, res.Serial, res.Backup)
+		}
 	}
 	return Response{OK: true, Added: res.Added, Removed: res.Removed, Serial: res.Serial, Backup: res.Backup}
 }

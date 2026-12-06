@@ -1,0 +1,190 @@
+package admin
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/miekg/dns"
+
+	"github.com/chrismfz/goddns/internal/accounts"
+	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/filezone"
+	"github.com/chrismfz/goddns/internal/named"
+)
+
+// formRig: an admin signed in, an enabled static zone "example" edited in
+// place (direct), and the live records CheckRecord sees.
+func formRig(t *testing.T, live ...string) (*Handler, *http.Cookie, string, string) {
+	t.Helper()
+	c := mkConfig(t, "")
+	c.EditableZones = []string{"example"}
+	h, _ := newHandler(t, c)
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "example.db")
+	os.WriteFile(zonePath, []byte("$ORIGIN example.\n$TTL 60\n@ IN SOA ns.example. host.example. 1 3 4 5 6\n@ IN NS ns.example.\nwww IN A 1.1.1.1\n"), 0o640)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example", Type: "master", Path: zonePath}}}
+	h.svc.FileEd = func(*config.Config) *filezone.Editor {
+		return &filezone.Editor{
+			Editable: []string{"example"}, LockDir: filepath.Join(dir, "l"), BackupDir: filepath.Join(dir, "b"),
+			HostPanel: func() string { return "" },
+			Inv:       func() (*named.Inventory, error) { return inv, nil },
+			CheckZone: func(string, []byte) error { return nil },
+			Reload:    func(string) error { return nil },
+			Verify:    func(string, uint32) error { return nil },
+		}
+	}
+	var rrs []dns.RR
+	for _, l := range live {
+		rr, err := dns.NewRR(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rrs = append(rrs, rr)
+	}
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return rrs, nil }
+	cookie := login(t, h)
+	return h, cookie, h.csrfFor("admin"), zonePath
+}
+
+func enc(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = url.QueryEscape(v)
+	}
+	return out
+}
+
+func TestRecordFormAddMX(t *testing.T) {
+	h, cookie, csrf, zp := formRig(t)
+	page := do(h, "GET", "/zone/record/form?zone=example&type=MX", "127.0.0.1:1", nil, cookie)
+	if page.Code != 200 || !strings.Contains(page.Body.String(), `name="f_priority"`) || !strings.Contains(page.Body.String(), `name="f_target"`) {
+		t.Fatalf("MX form: %d", page.Code)
+	}
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "MX",
+		"name": "@", "ttl": "300", "f_priority": "10", "f_target": "mail"}), cookie)
+	body := rr.Body.String()
+	if rr.Code != 200 || !strings.Contains(body, "example. 300 IN MX 10 mail.example.") {
+		t.Fatalf("confirm page: %d\n%s", rr.Code, body)
+	}
+	if b, _ := os.ReadFile(zp); strings.Contains(string(b), "MX") {
+		t.Fatal("the form wrote before the confirm")
+	}
+	rr = do(h, "POST", "/zone/record", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "action": "add",
+		"rr": "example. 300 IN MX 10 mail.example.", "confirm": "1"}), cookie)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply: %d %s", rr.Code, rr.Body.String())
+	}
+	if b, _ := os.ReadFile(zp); !strings.Contains(string(b), "mail.example.") {
+		t.Fatalf("zone:\n%s", b)
+	}
+}
+
+// Edit: the form starts from the record, and the change is one replace.
+func TestRecordFormEdit(t *testing.T) {
+	h, cookie, csrf, zp := formRig(t, "www.example. 60 IN A 1.1.1.1")
+	old := "www.example. 60 IN A 1.1.1.1"
+	page := do(h, "GET", "/zone/record/form?zone=example&rr="+url.QueryEscape(old), "127.0.0.1:1", nil, cookie).Body.String()
+	if !strings.Contains(page, `value="1.1.1.1"`) || !strings.Contains(page, `name="old" value="www.example. 60 IN A 1.1.1.1"`) || !strings.Contains(page, `value="www"`) {
+		t.Fatalf("edit form not prefilled:\n%s", page)
+	}
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "A",
+		"name": "www", "ttl": "60", "f_address": "2.2.2.2", "old": old}), cookie)
+	body := rr.Body.String()
+	if rr.Code != 200 || !strings.Contains(body, "- www.example.") || !strings.Contains(body, "+ www.example.") || !strings.Contains(body, `name="action" value="replace"`) {
+		t.Fatalf("edit confirm: %d\n%s", rr.Code, body)
+	}
+	rr = do(h, "POST", "/zone/record", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "action": "replace",
+		"old": old, "rr": "www.example. 60 IN A 2.2.2.2", "confirm": "1"}), cookie)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply edit: %d %s", rr.Code, rr.Body.String())
+	}
+	b, _ := os.ReadFile(zp)
+	if strings.Contains(string(b), "1.1.1.1") || !strings.Contains(string(b), "2.2.2.2") {
+		t.Fatalf("zone after edit:\n%s", b)
+	}
+}
+
+// A bad value comes back to the form with the error and the values kept;
+// a CNAME conflict is refused; an SPF warning is shown on the confirm page.
+func TestRecordFormChecks(t *testing.T) {
+	h, cookie, csrf, _ := formRig(t, "www.example. 60 IN A 1.1.1.1", `example. 60 IN TXT "v=spf1 mx -all"`)
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "A",
+		"name": "x", "ttl": "60", "f_address": "300.1.1.1"}), cookie)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "not an IP address") || !strings.Contains(rr.Body.String(), `value="300.1.1.1"`) {
+		t.Fatalf("bad address: %d\n%s", rr.Code, rr.Body.String())
+	}
+	rr = do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "CNAME",
+		"name": "www", "ttl": "60", "f_target": "other.net."}), cookie)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "can&#39;t share its name") {
+		t.Fatalf("CNAME conflict: %d\n%s", rr.Code, rr.Body.String())
+	}
+	rr = do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "SPF",
+		"name": "@", "ttl": "60", "f_a": "on", "f_all": "-all"}), cookie)
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "already has an SPF record") {
+		t.Fatalf("SPF warning: %d\n%s", rr.Code, rr.Body.String())
+	}
+	// And the raw-line path gets the same CNAME refusal.
+	rr = do(h, "POST", "/zone/record", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "action": "add",
+		"rr": "www.example. 60 IN CNAME other.net."}), cookie)
+	if b := rr.Body.String(); !strings.Contains(b, "can&#39;t share its name") || strings.Contains(b, `name="confirm"`) {
+		t.Fatalf("raw CNAME conflict not refused: %d\n%s", rr.Code, b)
+	}
+	if do(h, "GET", "/zone/record/form?zone=example&type=LOC", "127.0.0.1:1", nil, cookie).Code != http.StatusBadRequest {
+		t.Fatal("unknown type must be refused")
+	}
+}
+
+// The zone page (normally fed by AXFR) renders the per-type add links, the
+// helpers, the raw-line fallback and an edit link on form-editable rows.
+func TestZonePageRecordControls(t *testing.T) {
+	rr := httptest.NewRecorder()
+	render(rr, zoneViewTmpl, map[string]any{
+		"Version": "t", "User": "admin", "Name": "example", "InConf": true, "Editable": true, "FileEdit": true, "CSRF": "c",
+		"RecordTypes": []string{"A", "MX"}, "Helpers": []string{"SPF"},
+		"Records": []rrRow{
+			{Name: "www.example.", TTL: 60, Type: "A", Data: "1.1.1.1", Full: "www.example. 60 IN A 1.1.1.1", Form: true},
+			{Name: "example.", TTL: 60, Type: "SOA", Data: "ns. h. 1 2 3 4 5", Full: "example. 60 IN SOA ns. h. 1 2 3 4 5"},
+		},
+	})
+	b := rr.Body.String()
+	for _, want := range []string{
+		`/zone/record/form?zone=example&amp;type=A`, `/zone/record/form?zone=example&amp;type=MX`,
+		`/zone/record/form?zone=example&amp;type=SPF`, `advanced: a zone-file line`,
+		`/zone/record/form?zone=example&amp;rr=www.example.%2060%20IN%20A%201.1.1.1`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("zone page lacks %s", want)
+		}
+	}
+	if strings.Count(b, ">edit</a>") != 1 {
+		t.Errorf("an edit link only on form-editable rows (want 1, got %d)", strings.Count(b, ">edit</a>"))
+	}
+}
+
+// The form page itself is only for a zone the user may edit, and a bad TTL
+// or a dotted target without its final dot is caught before the confirm.
+func TestRecordFormGrantTTLAndTarget(t *testing.T) {
+	h, cookie, csrf, _ := formRig(t)
+	if err := h.svc.Accounts.Create("una", "unapass1234", accounts.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	ucookie := signIn(t, h, "una", "unapass1234")
+	if c := do(h, "GET", "/zone/record/form?zone=example&type=A", "127.0.0.1:1", nil, ucookie).Code; c != http.StatusForbidden {
+		t.Fatalf("ungranted zone form: %d", c)
+	}
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "A",
+		"name": "x", "ttl": "1h", "f_address": "192.0.2.1"}), cookie)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "the TTL is a number of seconds") {
+		t.Fatalf("bad TTL: %d\n%s", rr.Code, rr.Body.String())
+	}
+	rr = do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "CNAME",
+		"name": "blog", "ttl": "60", "f_target": "host.other.net"}), cookie)
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "has no final dot") || !strings.Contains(b, "host.other.net.example.") {
+		t.Fatalf("dotted target warning: %d\n%s", rr.Code, b)
+	}
+}

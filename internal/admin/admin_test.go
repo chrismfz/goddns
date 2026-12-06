@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/chrismfz/goddns/internal/accounts"
@@ -103,6 +104,7 @@ func newHandler(t *testing.T, c *config.Config) (*Handler, *store.Store) {
 	t.Cleanup(func() { st.Close() })
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	h := New(func() *config.Config { return c }, st, acctest.Manager(t), secret, "test")
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // never AXFR the live BIND
 	// The bootstrap admin every test signs in as (goauth, argon2id).
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)

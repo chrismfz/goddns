@@ -1,6 +1,7 @@
 package ddns
 
 import (
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ type testDNSServer struct {
 	mu      sync.Mutex
 	updates []*dns.Msg
 	badTSIG bool
+	rcode   int // reply with this rcode to signed UPDATEs (0 = NOERROR)
 }
 
 func (h *testDNSServer) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
@@ -35,6 +37,7 @@ func (h *testDNSServer) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		h.mu.Lock()
 		h.updates = append(h.updates, r.Copy())
 		h.mu.Unlock()
+		m.Rcode = h.rcode
 		m.SetTsig(testKeyName, dns.HmacSHA256, 300,
 			int64(r.Extra[len(r.Extra)-1].(*dns.TSIG).TimeSigned))
 	} else {
@@ -216,5 +219,41 @@ func TestNewRequiresSecret(t *testing.T) {
 	}
 	if _, err := NewRFC2136("127.0.0.1:53", testKeyName, "hmac-bogus", testSecret); err == nil {
 		t.Fatal("bogus algo accepted")
+	}
+}
+
+func TestApplyRequireIsPrerequisite(t *testing.T) {
+	addr, h := startTestServer(t)
+	u, err := NewRFC2136(addr, testKeyName, "hmac-sha256", testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := dns.NewRR("www.example.com. 300 IN A 192.0.2.1")
+	nw, _ := dns.NewRR("www.example.com. 300 IN A 192.0.2.2")
+	ops := []Op{{Require, old}, {DelRR, old}, {AddRR, nw}}
+	if err := u.Apply("example.com", ops); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	h.mu.Lock()
+	msg := h.updates[0]
+	h.mu.Unlock()
+	// prerequisite section: the exact record, class IN, TTL 0 (RFC 2136 §2.4.2)
+	if len(msg.Answer) != 1 {
+		t.Fatalf("prerequisites: %v", msg.Answer)
+	}
+	pre, ok := msg.Answer[0].(*dns.A)
+	if !ok || pre.Hdr.Class != dns.ClassINET || pre.Hdr.Ttl != 0 || !pre.A.Equal(net.ParseIP("192.0.2.1")) {
+		t.Fatalf("prerequisite wrong: %v", msg.Answer[0])
+	}
+	if old.Header().Ttl != 300 {
+		t.Fatal("Apply modified the caller's RR")
+	}
+
+	// the server says the set changed → ErrChanged
+	h.mu.Lock()
+	h.rcode = dns.RcodeNXRrset
+	h.mu.Unlock()
+	if err := u.Apply("example.com", ops); !errors.Is(err, ErrChanged) {
+		t.Fatalf("want ErrChanged, got %v", err)
 	}
 }
