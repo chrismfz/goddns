@@ -33,10 +33,10 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 		"Version": h.version, "User": user, "Active": "dash", "CSRF": h.csrfFor(user),
 		"Names": len(rv), "Quiet": len(quiet), "ProxyCount": len(cfg.ProxyHosts()),
 	}
-	cards, err := h.svc.ZoneCards(a)
-	if err != nil {
-		log.Printf("admin: overview: %v", err)
-		data["OverviewErr"] = "The zone list couldn't be read from BIND's config: " + err.Error()
+	cards, cardsErr := h.svc.ZoneCards(a)
+	if cardsErr != nil {
+		log.Printf("admin: overview: %v", cardsErr)
+		data["OverviewErr"] = "The zone list couldn't be read from BIND's config: " + cardsErr.Error()
 	}
 	recent := service.RecentChanges(cards, 6)
 	rc := make([]zoneCardView, len(recent))
@@ -53,7 +53,7 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 	attention := service.Attention(cards, quiet)
 	data["Attention"] = attention
 
-	st, err := h.svc.Stats(a)
+	st, err := h.svc.Stats(a, cards, cardsErr)
 	if err != nil {
 		h.renderOpErr(w, err)
 		return

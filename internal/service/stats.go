@@ -55,9 +55,11 @@ type Stats struct {
 // statsDays is how far back the overview's charts go.
 const statsDays = 14
 
-// Stats gathers the admin overview. Best-effort throughout: a part that
-// can't be read is reported in Health, never fails the page.
-func (s *Service) Stats(a Actor) (*Stats, error) {
+// Stats gathers the admin overview from the zone cards the page already
+// read (ZoneCards and its error: the BIND inventory is read once per page).
+// Best-effort throughout: a part that can't be read is reported in Health,
+// never fails the page.
+func (s *Service) Stats(a Actor, cards []ZoneCard, cardsErr error) (*Stats, error) {
 	if err := s.requireAdmin(a); err != nil {
 		return nil, err
 	}
@@ -66,16 +68,13 @@ func (s *Service) Stats(a Actor) (*Stats, error) {
 	var health []Check
 
 	// zones, and whether named answers for each
-	var zones []string
-	if inv, err := s.inventory(cfg); err != nil {
-		health = append(health, Check{"err", "BIND config", "can't be read: " + err.Error(), "/zones"})
+	if cardsErr != nil {
+		health = append(health, Check{"err", "BIND config", "can't be read: " + cardsErr.Error(), "/zones"})
 	} else {
-		for _, z := range inv.UserZones() {
-			if !hasHistory(z) {
-				continue
-			}
-			zones = append(zones, NormZone(z.Name))
-			if z.Kind() == "dynamic" {
+		zones := make([]string, 0, len(cards))
+		for _, c := range cards {
+			zones = append(zones, c.Name)
+			if c.Dynamic {
 				st.Dynamic++
 			} else {
 				st.Static++
@@ -150,11 +149,13 @@ func (s *Service) namedCheck(cfg *config.Config, zones []string) Check {
 	var mu sync.Mutex
 	var failed []string
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, 16) // at most 16 queries in flight, however many zones
 	start := time.Now()
 	for _, z := range zones {
 		wg.Add(1)
+		slots <- struct{}{}
 		go func(z string) {
-			defer wg.Done()
+			defer func() { <-slots; wg.Done() }()
 			if _, ok := live(cfg, z); !ok {
 				mu.Lock()
 				failed = append(failed, z)
@@ -242,6 +243,16 @@ func plural(n int, word string) string {
 // zone cards and the quiet names the page already has (admin and user alike).
 func Attention(cards []ZoneCard, quiet []string) []Check {
 	var out []Check
+	// a sub-zone without _dmarc inherits its organizational domain's policy:
+	// receivers look one level up, so a parent here with DMARC covers it
+	coveredByParent := func(name string) bool {
+		for _, p := range cards {
+			if p.Mail.DMARC && strings.HasSuffix(name, "."+p.Name) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, c := range cards {
 		m := c.Mail
 		href := "/zone?name=" + c.Name + "&t=mail"
@@ -255,7 +266,7 @@ func Attention(cards []ZoneCard, quiet []string) []Check {
 		case m.MX > 0 && !m.SPF:
 			out = append(out, Check{"warn", c.Name + " receives mail but has no SPF", "anyone can send as @" + c.Name, href})
 		}
-		if m.MX > 0 && !m.DMARC {
+		if m.MX > 0 && !m.DMARC && !coveredByParent(c.Name) {
 			out = append(out, Check{"warn", c.Name + " has no DMARC record", "add one (p=none to start)", href})
 		}
 	}

@@ -93,6 +93,7 @@ require_mfa = false
 	c.EditableZonesFile = filepath.Join(filepath.Dir(conf), "editable-zones") // never the live /etc/goddns one
 	c.ZonedSocket = ""                                                        // never the live root helper
 	c.NamedConf = filepath.Join(filepath.Dir(conf), "named.conf")             // never the live /etc/named.conf
+	c.DBPath = filepath.Join(filepath.Dir(conf), "goddns.db")                 // nor /var/lib/goddns (the backup status is read next to it)
 	return c
 }
 

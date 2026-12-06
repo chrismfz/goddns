@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -55,10 +56,11 @@ func TestStats(t *testing.T) {
 	st.SnapshotPut("example.com", 2, "b", 50)
 	st.AddTraffic("a.example.net", time.Now().UTC().Format("2006-01-02"), 30, 0, 0)
 
-	if _, err := s.Stats(Actor{User: "ann", Role: RoleUser}); !IsForbidden(err) {
+	if _, err := s.Stats(Actor{User: "ann", Role: RoleUser}, nil, nil); !IsForbidden(err) {
 		t.Fatalf("user: %v", err)
 	}
-	x, err := s.Stats(who)
+	cards, cerr := s.ZoneCards(who)
+	x, err := s.Stats(who, cards, cerr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +91,10 @@ func TestStats(t *testing.T) {
 	}
 	if c := got["Certificate"]; c.State != "ok" {
 		t.Errorf("cert check: %+v", x.Health)
+	}
+	y, _ := s.Stats(who, nil, errors.New("named.conf:3: unknown option"))
+	if y.Health[0].State != "err" || !strings.Contains(y.Health[0].Detail, "unknown option") || y.Zones != 0 {
+		t.Errorf("unreadable BIND config: %+v", y.Health)
 	}
 }
 
@@ -137,6 +143,8 @@ func TestAttention(t *testing.T) {
 		{Name: "bare.example", Mail: MailSetup{MX: 2, DMARC: true}},
 		{Name: "fine.example", Mail: MailSetup{MX: 1, SPF: true, SPFCount: 1, SPFLookups: 2, DMARC: true}},
 		{Name: "web.example"}, // no mail at all: nothing to say
+		{Name: "org.example", Mail: MailSetup{SPF: true, SPFCount: 1, DMARC: true}},
+		{Name: "mail.org.example", Mail: MailSetup{MX: 1, SPF: true, SPFCount: 1}}, // inherits org.example's DMARC
 	}
 	var lines []string
 	for _, c := range Attention(cards, []string{"cam.example.org."}) {
