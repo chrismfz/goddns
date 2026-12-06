@@ -201,7 +201,8 @@ a.act:hover { background: var(--surface-2); color: var(--text); }
 .how-tabs input { position: absolute; opacity: 0; pointer-events: none; }
 .how-tabs label:has(input:checked) { border-color: var(--accent); background: #10283A; color: var(--text); }
 .how-tabs label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.how-p { display: none; }
+.how-p { display: block; margin-bottom: 14px; }   /* a browser without :has shows every way */
+.howto:has(input:checked) .how-p { display: none; margin: 0; }
 .how-p p { margin: 0 0 10px; }
 .how-p pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
 .howto:has(input[value=router]:checked) .p-router, .howto:has(input[value=mikrotik]:checked) .p-mikrotik,

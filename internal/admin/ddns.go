@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -38,8 +39,13 @@ func (h *Handler) handleDDNS(w http.ResponseWriter, r *http.Request, a service.A
 func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.Actor, sel *store.Record, token string, fresh bool) {
 	recs, err := h.svc.DDNSList(a)
 	if err != nil {
-		h.renderOpErr(w, err)
-		return
+		if !fresh {
+			h.renderOpErr(w, err)
+			return
+		}
+		// a token exists only now: show it even without the list
+		log.Printf("admin: ddns list: %v", err)
+		recs = nil
 	}
 	all := recordViews(recs)
 	q := r.URL.Query()
@@ -98,7 +104,7 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 		data["CanDDNS"] = true
 	} else {
 		zones, err := h.svc.MyZones(a)
-		if err != nil {
+		if err != nil && !fresh {
 			h.renderOpErr(w, err)
 			return
 		}

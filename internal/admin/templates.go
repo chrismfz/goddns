@@ -117,7 +117,7 @@ const pages = `
 {{range .Records}}<tr>
 <td><span class="mono">{{.FQDN}}</span>{{if ne .State "enabled"}} <span class="badge warn">{{.State}}</span>{{end}}<div class="muted" style="font-size:12px">{{.Zone}} · TTL {{.TTL}}</div></td>
 <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}<span class="muted">—</span>{{end}}</td>
-<td class="muted" title="{{.LastChange}}">{{.ChangeAgo}}</td>
+<td class="muted" title="{{.LastChange}}">{{if .ChangeAgo}}{{.ChangeAgo}}{{else}}never{{end}}</td>
 <td title="{{.LastSeen}}">{{if .Quiet}}<span class="warn">● {{.SeenAgo}}</span><div class="muted" style="font-size:12px">router quiet?</div>{{else if .SeenAgo}}<span class="ok">●</span> {{.SeenAgo}}{{else}}<span class="muted">never</span>{{end}}</td>
 <td class="acts" style="white-space:nowrap;text-align:right">
 <a href="/ddns?name={{.FQDN}}#setup" class="btn ghost sm">Set up</a>
