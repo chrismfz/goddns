@@ -303,7 +303,7 @@ curl "https://{{.Host}}:{{.Port}}/nic/update?hostname={{.Name}}&token={{.Token}}
 </main></body></html>{{end}}
 
 {{define "zones"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><span class="here">zones</span><span class="muted">read-only</span><span class="sp"></span><a href="/zones">refresh</a></div>
+<div class="subnav"><span class="here">Zones</span><span class="sp"></span><a href="/zones">Refresh</a></div>
 <main>
 {{if .Error}}
 <div class="card" style="border-color:#5a2230">
@@ -373,79 +373,118 @@ read-only view, add it to the named group:<br>
 </div></main></body></html>{{end}}{{end}}
 
 {{define "zoneview"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><a href="/zones">&larr; zones</a><span class="here">{{.Name}}</span><span class="muted">read-only</span><span class="sp"></span><a href="/zone?name={{.Name}}&amp;history=1">history</a><a href="/zone?name={{.Name}}">refresh</a></div>
+<div class="subnav"><a href="/zones">&larr; Zones</a><span class="here">{{.Name}}</span><span class="sp"></span><a href="/zone?name={{.Name}}&amp;history=1">History</a><a href="/zone?name={{.Name}}">Refresh</a></div>
 <main>
 {{if .Error}}
-<div class="card" style="border-color:#5a2230">
-<div class="warn">Couldn't transfer <b>{{.Name}}</b> from BIND:</div>
+<div class="note err">
+<div>Couldn't transfer <b>{{.Name}}</b> from BIND:</div>
 <pre style="margin:.5rem 0">{{.Error}}</pre>
-<div class="muted" style="font-size:.8rem">If this is REFUSED, the live view uses AXFR (zone transfer) and the server isn't
+<div style="font-size:13px">If this is REFUSED, the live view uses AXFR (zone transfer) and the server isn't
 allowing it. Add this once in BIND (covers every zone), then refresh:<br>
 &nbsp;&nbsp;<code>options { ... allow-transfer { localhost; }; };</code> &nbsp;or key-only:
 &nbsp;<code>allow-transfer { key "ddns-update."; };</code><br>
 This page never edits BIND — it only reads.</div>
 </div>
 {{else}}
-
-<h2>{{.Name}}
-{{if .InConf}}{{if .Dynamic}}<span class="ok" style="font-size:.8rem">{{.Kind}}</span>{{else}}<span class="muted" style="font-size:.8rem">{{.Kind}}</span>{{end}}{{else}}<span class="muted" style="font-size:.8rem">(not in named.conf)</span>{{end}}</h2>
-<div class="card" style="font-size:.84rem">
-{{if .Serial}}<div>serial <b>{{.Serial}}</b>{{if .Primary}} &middot; primary {{.Primary}}{{end}} &middot; {{.Count}} records{{if .Signed}} &middot; <span class="warn">DNSSEC-signed</span>{{end}}</div>{{else}}<div>{{.Count}} records</div>{{end}}
-{{if .Signed}}<div class="warn" style="margin-top:.3rem;font-size:.8rem">DNSSEC-signed ({{.SignedCount}} signing records). RRSIG/DNSKEY/NSEC are managed by BIND and expire — an <code>-export</code> dump of them is not a hand-restorable backup; restore the unsigned source and let BIND re-sign.</div>{{end}}
-{{if .InConf}}{{if .Dynamic}}<div class="ok" style="margin-top:.3rem">DYNAMIC — updated live{{if .Keys}} via key(s): {{.Keys}}{{end}}. The records below are journal-merged (what BIND actually serves), so you don't need to freeze/thaw to see them.</div>
-{{else if .FileEdit}}<div class="ok" style="margin-top:.3rem">static — enabled for in-place editing. goddns rewrites only the changed line(s) (comments/formatting kept), checkzones, backs up and reloads — and coexists with your <code>nano</code> edits (a concurrent change is refused, not clobbered).</div>
-{{else}}<div class="muted" style="margin-top:.3rem">static — edited by hand in the zone file (nano &rarr; serial+1 &rarr; rndc reload).</div>{{end}}{{end}}
-{{if .EditCSRF}}<div style="margin-top:.4rem;font-size:.8rem">
-{{if .ListErr}}<span class="warn">can't read the editable-zones list: {{.ListErr}}</span>
-{{else if eq .EditSource "managed"}}<span class="muted">a zone goddns created — always editable</span>
-{{else if .CanEnable}}{{if eq .EditSource "config"}}<span class="muted">enabled by <code>editable_zones</code> in goddns.conf. Copy it to the UI-managed list, then drop it from that line:</span> {{end}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="enable"><button type="submit">{{if eq .EditSource "config"}}manage here{{else}}enable in-place editing{{end}}</button></form>
-{{else if eq .EditSource "config"}}<span class="muted">in the UI-managed list and in goddns.conf <code>editable_zones</code> — drop it from that line to be able to disable it here</span>
-{{else if .InList}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="disable"><button class="danger" type="submit">disable in-place editing</button></form>
-{{else if .Blocked}}<span class="muted">in-place editing can't be enabled: {{.Blocked}}</span>{{end}}
-</div>{{end}}
+<div class="page-head">
+<div>
+<h1 class="mono" style="font-weight:500">{{.Name}}</h1>
+<div class="badges">
+{{if .InConf}}{{if .Dynamic}}<span class="badge ok">dynamic · updated live</span>{{else if .FileEdit}}<span class="badge ok">static · editable here</span>{{else}}<span class="badge">static · read-only here</span>{{end}}{{else}}<span class="badge warn">not in named.conf</span>{{end}}
+{{if .Serial}}<span class="badge">serial {{.Serial}}</span>{{end}}
+<span class="badge">{{.Count}} records</span>
+{{if .Signed}}<span class="badge warn">DNSSEC-signed</span>{{end}}
+</div>
+</div>
+<div class="actions">
+<a class="btn ghost" href="/zone?name={{.Name}}&amp;history=1">History</a>
+{{if .Editable}}<details class="menu"><summary class="btn">+ Add record</summary>
+<div class="menu-body">
+<div class="label">Record</div>
+<div class="menu-grid">{{range .RecordTypes}}<a href="/zone/record/form?zone={{$.Name}}&amp;type={{.}}">{{.}}</a>{{end}}</div>
+<div class="label">Mail setup</div>
+<div class="menu-grid">{{range .Helpers}}<a href="/zone/record/form?zone={{$.Name}}&amp;type={{.}}">{{.}}</a>{{end}}</div>
+</div></details>{{end}}
+</div>
 </div>
 
-<table><thead><tr><th>name</th><th>TTL</th><th>type</th><th>data</th>{{if .Editable}}<th></th>{{end}}</tr></thead><tbody>
+<div class="layout">
+<section class="main-col" aria-label="Records">
+<form method="get" action="/zone" class="toolbar">
+<input type="hidden" name="name" value="{{.Name}}">{{if .T}}<input type="hidden" name="t" value="{{.T}}">{{end}}{{if .All}}<input type="hidden" name="all" value="1">{{end}}
+<label for="zq" class="sr">Search records</label>
+<input id="zq" type="search" name="q" value="{{.Q}}" placeholder="Search name or value…">
+<button type="submit" class="ghost">Search</button>
+</form>
+<nav class="chips" aria-label="Filter by type">{{range .Chips}}<a href="{{.Href}}" {{if .On}}class="on" aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>
+
+<div class="tablebox">
+<table class="records">
+<thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Value</th><th scope="col">TTL</th>{{if .Editable}}<th scope="col"><span class="sr">Actions</span></th>{{end}}</tr></thead>
+<tbody>
+{{range .Groups}}<tr class="grp"><td colspan="{{if $.Editable}}5{{else}}4{{end}}" class="mono">{{.Name}}</td></tr>
 {{range .Records}}<tr>
-<td class="mono">{{.Name}}</td><td class="muted">{{.TTL}}</td>
-<td><span class="type">{{.Type}}</span></td><td class="mono" style="word-break:break-all">{{pretty .Data}}</td>
-{{if $.Editable}}<td style="white-space:nowrap">{{if .Form}}<a href="/zone/record/form?zone={{$.Name}}&amp;rr={{.Full}}" style="margin-right:.4rem">edit</a>{{end}}<form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger" type="submit">del</button></form></td>{{end}}
-</tr>{{else}}<tr><td colspan="{{if .Editable}}5{{else}}4{{end}}" class="muted">(no records)</td></tr>{{end}}
+<td class="mono muted">{{.Rel}}</td>
+<td><span class="type t-{{.Type}}">{{.Type}}</span></td>
+<td class="mono val">{{pretty .Data}}{{if .Note}} <span class="badge ok note-b">{{.Note}}</span>{{end}}</td>
+<td class="muted" title="{{.TTL}} seconds">{{.TTLText}}</td>
+{{if $.Editable}}<td class="acts">{{if .Form}}<a href="/zone/record/form?zone={{$.Name}}&amp;rr={{.Full}}" aria-label="Edit {{.Type}} {{.Rel}}">Edit</a>{{end}}<form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger sm" type="submit" aria-label="Delete {{.Type}} {{.Rel}}">Delete</button></form></td>{{end}}
+</tr>{{end}}
+{{else}}<tr><td colspan="{{if .Editable}}5{{else}}4{{end}}" class="muted">{{if or .Q .T}}No records match.{{else}}(no records){{end}}</td></tr>{{end}}
 </tbody></table>
-{{if .Editable}}
-<div class="card"><div><b>add record:</b> {{range .RecordTypes}}<a class="btn" href="/zone/record/form?zone={{$.Name}}&amp;type={{.}}" style="margin-right:.5rem">{{.}}</a>{{end}}</div>
-<div style="margin-top:.4rem"><b>mail helpers:</b> {{range .Helpers}}<a href="/zone/record/form?zone={{$.Name}}&amp;type={{.}}" style="margin-right:.5rem">{{.}}</a>{{end}} <span class="muted" style="font-size:.72rem">(TXT records with the right name and syntax)</span></div>
-<details style="margin-top:.5rem"><summary class="muted" style="font-size:.8rem">advanced: a zone-file line</summary>
-<form method="post" action="/zone/record"><div class="row">
-<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="add">
-<div style="flex:1"><input name="rr" placeholder="host.{{.Name}}. 60 IN A 203.0.113.9" style="width:100%"></div>
-<div><button type="submit">add</button></div>
-</div></form></details>
-<div class="muted" style="font-size:.72rem">{{if .FileEdit}}static zone — del/add rewrite the file in place (surgical), checkzone + backup + rndc reload, with a confirm + diff. Raw whole-file edits stay on the CLI (<code>goddns zone edit</code>).{{else}}dynamic zone — edits go via a signed RFC2136 UPDATE, snapshotted first; del/add show a confirm + diff. The key's update-policy is the hard bound.{{end}}</div></div>
-{{end}}
-<div class="muted" style="font-size:.72rem;margin-top:.4rem">live via AXFR{{if .Auth}} ({{.Auth}}){{end}}.{{if not .Restricted}} CLI: <code>goddns zone {{.Name}}</code> / <code>goddns record …</code>.{{end}}</div>
-
-<h2>SOA / NS checks</h2>
-<div class="card">
-{{range .Delegation}}<div class="{{if eq .Class "ok"}}ok{{else if eq .Class "error"}}err{{else if eq .Class "warn"}}warn{{else}}muted{{end}}" style="padding:.15rem 0">{{.Mark}} {{.Message}}</div>
-{{else}}<div class="muted">(no NS findings)</div>{{end}}
+<div class="tablefoot">Showing {{.Shown}}{{if .Hidden}} · SOA, the zone's NS and DNSSEC records are kept for you — <a href="{{.AllHref}}">show them</a>{{end}}{{if .All}} · <a href="/zone?name={{.Name}}">hide the server's records</a>{{end}}</div>
 </div>
 
-{{if .Checked}}
-<h2>nameservers <span class="muted">(live)</span></h2>
-<table><thead><tr><th>NS</th><th>address</th><th>serial</th><th>status</th></tr></thead><tbody>
-{{range .NS}}<tr>
-<td>{{.Name}}</td><td class="muted">{{if .Addr}}{{.Addr}}{{else}}—{{end}}</td>
-<td>{{if .Serial}}{{.Serial}}{{else}}<span class="muted">—</span>{{end}}</td>
-<td>{{if .OK}}<span class="ok">ok</span>{{else}}<span class="warn">{{if .Note}}{{.Note}}{{else}}?{{end}}</span>{{end}}</td>
-</tr>{{else}}<tr><td colspan="4" class="muted">(no nameservers)</td></tr>{{end}}
-</tbody></table>
-{{if .NoAuth}}<div class="warn" style="margin-top:.3rem">⚠ no nameserver answered authoritatively</div>
-{{else if .Agree}}<div class="ok" style="margin-top:.3rem">✓ all nameservers agree on the serial</div>
-{{else}}<div class="err" style="margin-top:.3rem">✗ serial MISMATCH across nameservers — a secondary is out of sync</div>{{end}}
-{{else}}
-<p style="margin-top:.6rem"><a href="/zone?name={{.Name}}&amp;check=1">▸ check nameservers live (probe each NS for the serial it serves)</a></p>
-{{end}}
+{{if .Editable}}<details class="card advanced"><summary>Advanced: add a zone-file line</summary>
+<form method="post" action="/zone/record" class="row" style="margin-top:10px">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="add">
+<label for="zline" class="sr">Zone-file line</label>
+<input id="zline" name="rr" class="mono" placeholder="host.{{.Name}}. 60 IN A 203.0.113.9" style="flex:1">
+<button type="submit">Add</button>
+</form>
+<p class="muted" style="margin:.6rem 0 0;font-size:13px">{{if .FileEdit}}Static zone: goddns rewrites only the changed line(s), checks the zone, backs it up and reloads it; every change shows a diff first. Whole-file edits stay on the CLI (<code>goddns zone edit</code>).{{else}}Dynamic zone: changes go as a signed RFC 2136 UPDATE, snapshotted first; every change shows a diff first.{{end}}</p>
+</details>{{end}}
+</section>
+
+<aside class="side-col" aria-label="Zone health">
+{{with .Mail}}<section class="card">
+<h3>Mail setup</h3>
+<div class="kv"><span>MX</span>{{if .MX}}<span class="ok">✓ {{.MX}} server{{if gt .MX 1}}s{{end}}</span>{{else}}<span class="muted">none</span>{{end}}</div>
+<div class="kv"><span>SPF</span>{{if gt .SPFCount 1}}<span class="err">✗ {{.SPFCount}} records — keep one</span>{{else if .SPF}}<span class="{{if gt .SPFLookups 10}}err{{else}}ok{{end}}">{{if gt .SPFLookups 10}}✗{{else}}✓{{end}} {{.SPFLookups}} of 10 lookups</span>{{else}}<span class="warn">▲ missing</span>{{end}}</div>
+<div class="kv"><span>DKIM</span>{{if .DKIM}}<span class="ok">✓ {{range $i, $s := .DKIM}}{{if $i}}, {{end}}{{$s}}{{end}}</span>{{else}}<span class="warn">▲ missing</span>{{end}}</div>
+<div class="kv"><span>DMARC</span>{{if .DMARC}}<span class="ok">✓ p={{.DMARCPolicy}}</span>{{else}}<span class="warn">▲ missing</span>{{end}}</div>
+{{if $.Editable}}{{if not .SPF}}<a class="btn ghost sm" href="/zone/record/form?zone={{$.Name}}&amp;type=SPF">Set up SPF</a>{{else if not .DKIM}}<a class="btn ghost sm" href="/zone/record/form?zone={{$.Name}}&amp;type=DKIM">Set up DKIM</a>{{else if not .DMARC}}<a class="btn ghost sm" href="/zone/record/form?zone={{$.Name}}&amp;type=DMARC">Set up DMARC</a>{{end}}{{end}}
+</section>{{end}}
+
+<section class="card">
+<h3>Nameservers</h3>
+{{if .Checked}}{{range .NS}}<div class="kv mono"><span>{{.Name}}</span>{{if .OK}}<span class="ok">{{.Serial}} ✓</span>{{else}}<span class="warn">{{if .Serial}}{{.Serial}} {{end}}{{if .Note}}{{.Note}}{{else}}?{{end}}</span>{{end}}</div>{{else}}<div class="muted">(no nameservers)</div>{{end}}
+{{if .NoAuth}}<div class="warn">⚠ no nameserver answered authoritatively</div>{{else if .Agree}}<div class="ok">✓ all agree on the serial</div>{{else}}<div class="err">✗ serial mismatch — a secondary is out of sync</div>{{end}}
+{{else}}{{range .ApexNS}}<div class="kv mono"><span>{{.}}</span></div>{{end}}
+<a href="/zone?name={{.Name}}&amp;check=1">Check them live</a>{{end}}
+{{range .Delegation}}<div class="{{if eq .Class "ok"}}ok{{else if eq .Class "error"}}err{{else if eq .Class "warn"}}warn{{else}}muted{{end}}" style="font-size:13px">{{.Mark}} {{.Message}}</div>{{end}}
+</section>
+
+{{if not .Restricted}}<details class="card">
+<summary><b>Zone settings</b> <span class="muted">(admin)</span></summary>
+<div style="font-size:13px;margin-top:10px;display:flex;flex-direction:column;gap:8px">
+{{if .Primary}}<div>Primary {{.Primary}}</div>{{end}}
+{{if .InConf}}{{if .Dynamic}}<div>Updated live{{if .Keys}} via key(s) {{.Keys}}{{end}}; the records are journal-merged (what BIND serves).</div>
+{{else if .FileEdit}}<div>Edited in place: only the changed lines are rewritten (comments and layout kept), checked, backed up and reloaded; a concurrent <code>nano</code> edit is refused, not overwritten.</div>
+{{else}}<div>Edited by hand in the zone file (nano → serial+1 → rndc reload).</div>{{end}}{{end}}
+{{if .Signed}}<div class="warn">DNSSEC-signed ({{.SignedCount}} signing records): RRSIG/DNSKEY/NSEC are BIND's and expire — restore the unsigned source and let BIND re-sign.</div>{{end}}
+{{if .EditCSRF}}<div>
+{{if .ListErr}}<span class="warn">can't read the editable-zones list: {{.ListErr}}</span>
+{{else if eq .EditSource "managed"}}<span class="muted">A zone goddns created — always editable.</span>
+{{else if .CanEnable}}{{if eq .EditSource "config"}}<span class="muted">Enabled by <code>editable_zones</code> in goddns.conf. Copy it to the UI-managed list, then drop it from that line:</span> {{end}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="enable"><button class="sm" type="submit">{{if eq .EditSource "config"}}Manage here{{else}}Enable in-place editing{{end}}</button></form>
+{{else if eq .EditSource "config"}}<span class="muted">In the UI-managed list and in goddns.conf <code>editable_zones</code> — drop it from that line to be able to disable it here.</span>
+{{else if .InList}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="disable"><button class="danger sm" type="submit">Disable in-place editing</button></form>
+{{else if .Blocked}}<span class="muted">In-place editing can't be enabled: {{.Blocked}}</span>{{end}}
+</div>{{end}}
+<div class="muted">Live via AXFR{{if .Auth}} ({{.Auth}}){{end}}. CLI: <code>goddns zone {{.Name}}</code> / <code>goddns record …</code></div>
+</div></details>{{end}}
+</aside>
+</div>
 {{end}}
 </main></body></html>{{end}}
 

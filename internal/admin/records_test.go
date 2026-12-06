@@ -15,6 +15,7 @@ import (
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
+	"github.com/chrismfz/goddns/internal/service"
 )
 
 // formRig: an admin signed in, an enabled static zone "example" edited in
@@ -139,30 +140,48 @@ func TestRecordFormChecks(t *testing.T) {
 	}
 }
 
-// The zone page (normally fed by AXFR) renders the per-type add links, the
-// helpers, the raw-line fallback and an edit link on form-editable rows.
+// The zone page (normally fed by AXFR) renders the add menu, the helpers,
+// the raw-line fallback, an edit link on form-editable rows, records grouped
+// by name, the filters, and the mail panel.
 func TestZonePageRecordControls(t *testing.T) {
 	rr := httptest.NewRecorder()
 	render(rr, zoneViewTmpl, map[string]any{
 		"Version": "t", "User": "admin", "Name": "example", "InConf": true, "Editable": true, "FileEdit": true, "CSRF": "c",
 		"RecordTypes": []string{"A", "MX"}, "Helpers": []string{"SPF"},
-		"Records": []rrRow{
-			{Name: "www.example.", TTL: 60, Type: "A", Data: "1.1.1.1", Full: "www.example. 60 IN A 1.1.1.1", Form: true},
-			{Name: "example.", TTL: 60, Type: "SOA", Data: "ns. h. 1 2 3 4 5", Full: "example. 60 IN SOA ns. h. 1 2 3 4 5"},
+		"Groups": []recGroup{
+			{Name: "www.example.", Records: []rrRow{{Name: "www.example.", Rel: "www", TTL: 60, TTLText: "1 min", Type: "A", Data: "1.1.1.1", Full: "www.example. 60 IN A 1.1.1.1", Form: true}}},
+			{Name: "example.", Records: []rrRow{{Name: "example.", Rel: "@", TTL: 60, TTLText: "1 min", Type: "LOC", Data: "x", Full: "example. 60 IN LOC x"},
+				{Name: "example.", Rel: "@", TTL: 60, TTLText: "1 min", Type: "TXT", Data: `"v=spf1 mx -all"`, Full: `example. 60 IN TXT "v=spf1 mx -all"`, Form: true, Note: "SPF · 1/10 lookups"}}},
 		},
+		"Shown": 3, "Hidden": 4, "AllHref": "/zone?all=1&name=example",
+		"Chips": []map[string]any{{"Label": "All", "On": true, "Href": "/zone?name=example"}, {"Label": "Mail", "On": false, "Href": "/zone?name=example&t=mail"}},
+		"Mail": &service.MailSetup{SPF: true, SPFCount: 1, SPFLookups: 1},
 	})
 	b := rr.Body.String()
 	for _, want := range []string{
 		`/zone/record/form?zone=example&amp;type=A`, `/zone/record/form?zone=example&amp;type=MX`,
-		`/zone/record/form?zone=example&amp;type=SPF`, `advanced: a zone-file line`,
+		`/zone/record/form?zone=example&amp;type=SPF`, `Advanced: add a zone-file line`,
 		`/zone/record/form?zone=example&amp;rr=www.example.%2060%20IN%20A%201.1.1.1`,
+		`<tr class="grp"><td colspan="5" class="mono">www.example.</td></tr>`, `SPF · 1/10 lookups`, `title="60 seconds">1 min`,
+		`class="on" aria-current="true">All`, `show them`, `Mail setup`, `▲ missing`, `Set up DKIM`,
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("zone page lacks %s", want)
 		}
 	}
-	if strings.Count(b, ">edit</a>") != 1 {
-		t.Errorf("an edit link only on form-editable rows (want 1, got %d)", strings.Count(b, ">edit</a>"))
+	if strings.Count(b, ">Edit</a>") != 2 {
+		t.Errorf("an edit link only on form-editable rows (want 2, got %d)", strings.Count(b, ">Edit</a>"))
+	}
+	if strings.Contains(b, "read-only") {
+		t.Error("an editable zone must not say read-only")
+	}
+}
+
+func TestRelativeName(t *testing.T) {
+	for in, want := range map[string]string{"example.com.": "@", "www.example.com.": "www", "a.b.EXAMPLE.com.": "a.b", "other.net.": "other.net."} {
+		if got := relativeName(in, "example.com"); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
 	}
 }
 
