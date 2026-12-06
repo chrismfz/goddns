@@ -74,6 +74,22 @@ func cmdVhost(args []string) {
 			RateLimit:      *rate,
 			Disabled:       *disabled,
 		}
+		// set replaces the rule, but a disabled host stays disabled unless
+		// -disabled=false says otherwise: changing its address mustn't put it
+		// back online by the way
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "disabled" })
+		if !given {
+			if entries, err := ed.List(); err == nil {
+				h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+				for _, e := range entries {
+					if e.Host == h && e.Managed && e.Rule.Disabled {
+						rule.Disabled = true
+						fmt.Println("(stays disabled; -disabled=false enables it)")
+					}
+				}
+			}
+		}
 		vhostSet(ed, host, rule, *yes)
 	case "del", "rm", "remove":
 		vhostDel(ed, host, *yes)

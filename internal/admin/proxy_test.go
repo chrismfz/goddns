@@ -148,7 +148,10 @@ func TestProxyToggle(t *testing.T) {
 		"upstream": "https://10.0.0.202", "allow": "10.0.0.0/8", "bmc": "1", "console_ports": "5900", "disabled": "1", "confirm": "1"}, cookie); rr.Code != http.StatusSeeOther {
 		t.Fatalf("confirm: %d", rr.Code)
 	}
-	b, _ := os.ReadFile(frag)
+	if _, err := os.Stat(frag); !os.IsNotExist(err) {
+		t.Fatal("disabled: the .conf goes (an older goddns then skips the host)")
+	}
+	b, _ := os.ReadFile(frag + ".disabled")
 	if !strings.Contains(string(b), "disabled        = true") || !strings.Contains(string(b), "console_ports   = [5900]") || !strings.Contains(string(b), "bmc_compat      = true") {
 		t.Fatalf("fragment:\n%s", b)
 	}

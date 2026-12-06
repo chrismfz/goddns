@@ -709,4 +709,20 @@ disabled      = true
 	if _, err := loadString(t, base+"\n[admin]\nenabled = true\nhost = \"idrac.example.net\"\n"); err == nil {
 		t.Error("the admin host may not share a name with a disabled proxy rule")
 	}
+
+	// a fragment named *.conf.disabled is disabled by its name alone
+	conf := write(t, "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n")
+	pd := filepath.Join(filepath.Dir(conf), "proxy.d")
+	os.MkdirAll(pd, 0o755)
+	os.WriteFile(filepath.Join(pd, "nas.example.net.conf.disabled"), []byte("[proxy.\"nas.example.net\"]\nupstream = \"http://10.0.0.40\"\n"), 0o640)
+	os.WriteFile(filepath.Join(pd, "ha.example.net.conf"), []byte("[proxy.\"ha.example.net\"]\nupstream = \"http://10.0.0.20\"\n"), 0o640)
+	c, err = Load(conf)
+	if err != nil || strings.Join(c.ProxyHosts(), ",") != "ha.example.net" || strings.Join(c.DisabledProxyHosts(), ",") != "nas.example.net" {
+		t.Fatalf("fragments: %v %v %v", c.ProxyHosts(), c.DisabledProxyHosts(), err)
+	}
+	// the same host under both names is a duplicate, as in two fragments
+	os.WriteFile(filepath.Join(pd, "nas.example.net.conf"), []byte("[proxy.\"nas.example.net\"]\nupstream = \"http://10.0.0.40\"\n"), 0o640)
+	if _, err := Load(conf); err == nil {
+		t.Error("nas in both .conf and .conf.disabled must fail")
+	}
 }

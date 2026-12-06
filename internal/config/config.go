@@ -559,11 +559,10 @@ func (c *Config) DisabledProxyHosts() []string {
 // host defined in two places is rejected so the UI/CLI and a hand-edited base
 // never silently clobber each other. The main goddns.conf is never touched.
 func mergeProxyFragments(c *Config, dir string) error {
-	files, err := filepath.Glob(filepath.Join(dir, "proxy.d", "*.conf"))
+	files, err := FragmentFiles(filepath.Join(dir, "proxy.d"))
 	if err != nil {
 		return err
 	}
-	sort.Strings(files) // deterministic merge order
 	for _, f := range files {
 		var frag struct {
 			Proxy map[string]ProxyRule `toml:"proxy"`
@@ -588,10 +587,35 @@ func mergeProxyFragments(c *Config, dir string) error {
 				return fmt.Errorf("proxy.d/%s: host %q is already defined (in goddns.conf or another fragment)",
 					filepath.Base(f), host)
 			}
+			if strings.HasSuffix(f, DisabledSuffix) {
+				rule.Disabled = true
+			}
 			c.Proxy[host] = rule
 		}
 	}
 	return nil
+}
+
+// DisabledSuffix marks a disabled vhost's fragment: proxy.d/<host>.conf.disabled.
+// The name, not only the disabled = true inside, says it, so a goddns from
+// before disabling existed skips the file (it reads *.conf) instead of
+// refusing an unknown key and failing to start after a rollback.
+const DisabledSuffix = ".conf.disabled"
+
+// FragmentFiles lists the vhost fragments in dir (proxy.d): *.conf and
+// *.conf.disabled, sorted (the merge order).
+func FragmentFiles(dir string) ([]string, error) {
+	on, err := filepath.Glob(filepath.Join(dir, "*.conf"))
+	if err != nil {
+		return nil, err
+	}
+	off, err := filepath.Glob(filepath.Join(dir, "*"+DisabledSuffix))
+	if err != nil {
+		return nil, err
+	}
+	files := append(on, off...)
+	sort.Strings(files)
+	return files, nil
 }
 
 func canonKeyName(s string) string {

@@ -68,6 +68,17 @@ type Entry struct {
 func (e *Editor) dir() string          { return filepath.Join(filepath.Dir(e.ConfPath), "proxy.d") }
 func (e *Editor) frag(h string) string { return filepath.Join(e.dir(), h+".conf") }
 
+// fragOff is a disabled vhost's fragment (see config.DisabledSuffix).
+func (e *Editor) fragOff(h string) string { return filepath.Join(e.dir(), h+config.DisabledSuffix) }
+
+// fragFor is where rule's fragment goes: the disabled name when it's off.
+func (e *Editor) fragFor(h string, rule config.ProxyRule) string {
+	if rule.Disabled {
+		return e.fragOff(h)
+	}
+	return e.frag(h)
+}
+
 // normalize lowercases and strips a trailing dot so host comparisons match
 // however the operator spelled the key (DNS is case-insensitive).
 func normalize(h string) string {
@@ -83,6 +94,15 @@ func (e *Editor) Set(host string, rule config.ProxyRule) (*Result, error) {
 		return nil, err
 	}
 	if err := writeFragment(res.File, res.Fragment); err != nil {
+		return nil, err
+	}
+	// the same vhost under its other name (enabled ↔ disabled) goes: the
+	// new file is complete first, so the host is never in neither state
+	other := e.frag(res.Host)
+	if res.File == other {
+		other = e.fragOff(res.Host)
+	}
+	if err := os.Remove(other); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	return res, nil
@@ -116,7 +136,7 @@ func (e *Editor) PreviewSet(host string, rule config.ProxyRule) (*Result, error)
 		action = "update"
 	}
 	return &Result{
-		Host: host, File: e.frag(host), Action: action,
+		Host: host, File: e.fragFor(host, rule), Action: action,
 		Rule: rule, Fragment: renderFragment(host, rule),
 	}, nil
 }
@@ -129,6 +149,12 @@ func (e *Editor) Remove(host string) (*Result, error) {
 	}
 	if err := os.Remove(res.File); err != nil {
 		return nil, err
+	}
+	// and a leftover under the other name, so the host is really gone
+	for _, f := range []string{e.frag(res.Host), e.fragOff(res.Host)} {
+		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
 	}
 	return res, nil
 }
@@ -156,7 +182,11 @@ func (e *Editor) PreviewRemove(host string) (*Result, error) {
 		}
 		return nil, fmt.Errorf("no goddns-managed vhost %q (looked for %s)", host, e.frag(host))
 	}
-	return &Result{Host: host, File: e.frag(host), Action: "remove"}, nil
+	file := e.frag(host)
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		file = e.fragOff(host)
+	}
+	return &Result{Host: host, File: file, Action: "remove"}, nil
 }
 
 // List returns every configured vhost (base config + every fragment) with its
@@ -181,7 +211,10 @@ func (e *Editor) List() ([]Entry, error) {
 		}
 		for host, rule := range rules {
 			h := normalize(host)
-			out = append(out, Entry{Host: h, Source: f, Managed: f == e.frag(h), Rule: rule})
+			if strings.HasSuffix(f, config.DisabledSuffix) {
+				rule.Disabled = true
+			}
+			out = append(out, Entry{Host: h, Source: f, Managed: f == e.frag(h) || f == e.fragOff(h), Rule: rule})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
@@ -206,7 +239,7 @@ func (e *Editor) ownership(host string) (managed bool, conflict string, err erro
 	if err != nil {
 		return false, "", err
 	}
-	own := e.frag(host)
+	own, ownOff := e.frag(host), e.fragOff(host)
 	for _, f := range files {
 		rules, err := decodeProxy(f)
 		if err != nil {
@@ -219,7 +252,7 @@ func (e *Editor) ownership(host string) (managed bool, conflict string, err erro
 			}
 		}
 		switch {
-		case f == own:
+		case f == own || f == ownOff:
 			// goddns owns proxy.d/<host>.conf ONLY if it is a single-host
 			// fragment for exactly this host — the shape goddns renders.
 			// A hand-made fragment that happens to share the name but defines
@@ -228,7 +261,7 @@ func (e *Editor) ownership(host string) (managed bool, conflict string, err erro
 			if len(rules) == 1 && definesHost {
 				managed = true
 			} else {
-				conflict = relName(own)
+				conflict = relName(f)
 			}
 		case definesHost:
 			// host is defined in some other fragment we don't own.
@@ -238,14 +271,7 @@ func (e *Editor) ownership(host string) (managed bool, conflict string, err erro
 	return managed, conflict, nil
 }
 
-func (e *Editor) fragmentFiles() ([]string, error) {
-	files, err := filepath.Glob(filepath.Join(e.dir(), "*.conf"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	return files, nil
-}
+func (e *Editor) fragmentFiles() ([]string, error) { return config.FragmentFiles(e.dir()) }
 
 // decodeProxy reads only the [proxy."..."] table from a TOML file (the rest is
 // ignored). A missing file is not an error — it yields no vhosts.
