@@ -126,3 +126,40 @@ func TestZonedReplace(t *testing.T) {
 		t.Fatal("an unparsable old record must be refused")
 	}
 }
+
+// A batch (a restore) is one guarded write: all of it, or — when the zone
+// moved since it was computed — nothing.
+func TestZonedBatch(t *testing.T) {
+	sock, zonePath := testServer(t, []string{"example"})
+	ops := []BatchOp{{"del", "www 60 IN A 1.1.1.1"}, {"add", "www 60 IN A 2.2.2.2"}, {"add", "mail 60 IN A 3.3.3.3"}}
+	resp, err := Call(sock, Request{Zone: "example", Action: "batch", Ops: ops})
+	if err != nil || len(resp.Removed) != 1 || len(resp.Added) != 2 {
+		t.Fatalf("preview: %+v %v", resp, err)
+	}
+	if b, _ := os.ReadFile(zonePath); strings.Contains(string(b), "2.2.2.2") {
+		t.Fatal("the preview wrote")
+	}
+	if resp, err = Call(sock, Request{Zone: "example", Action: "batch", Ops: ops, Apply: true}); err != nil {
+		t.Fatalf("apply: %+v %v", resp, err)
+	}
+	b, _ := os.ReadFile(zonePath)
+	before := string(b)
+	if strings.Contains(before, "1.1.1.1") || !strings.Contains(before, "2.2.2.2") || !strings.Contains(before, "3.3.3.3") {
+		t.Fatalf("zone after batch:\n%s", b)
+	}
+	// the same batch again: its record to delete is gone, its adds exist
+	for _, again := range [][]BatchOp{ops, {{"add", "mail 60 IN A 3.3.3.3"}}} {
+		resp, err := Call(sock, Request{Zone: "example", Action: "batch", Ops: again, Apply: true})
+		if err == nil || resp == nil || !resp.Refused || !strings.Contains(err.Error(), "changed since") {
+			t.Fatalf("stale batch must be refused: %+v %v", resp, err)
+		}
+	}
+	if b, _ := os.ReadFile(zonePath); string(b) != before {
+		t.Fatal("a refused batch wrote the zone")
+	}
+	for _, bad := range [][]BatchOp{nil, {{"replace", "www 60 IN A 9.9.9.9"}}, {{"add", "garbage"}}} {
+		if resp, err := Call(sock, Request{Zone: "example", Action: "batch", Ops: bad}); err == nil || !resp.Refused {
+			t.Errorf("%v: want refused, got %+v %v", bad, resp, err)
+		}
+	}
+}

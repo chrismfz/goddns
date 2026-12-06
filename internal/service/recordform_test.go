@@ -362,3 +362,80 @@ func TestTXTEdgeSpacesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// An enabled static zone restores in place: the delta as one guarded write,
+// a snapshot of the zone before it, and nothing written when the zone moved.
+func TestRestoreStatic(t *testing.T) {
+	s, _, lines, _ := newSvc(t, `editable_zones = ["example"]`)
+	zp := staticZone(t, s, nil)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example", Type: "master", Path: zp}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	live := func() ([]dns.RR, error) { // the zone as BIND would serve it: the file
+		b, err := os.ReadFile(zp)
+		if err != nil {
+			return nil, err
+		}
+		var out []dns.RR
+		zp := dns.NewZoneParser(strings.NewReader(string(b)), "example.", "")
+		for rr, ok := zp.Next(); ok; rr, ok = zp.Next() {
+			out = append(out, rr)
+		}
+		return out, zp.Err()
+	}
+	s.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return live() }
+
+	snapText := "example. 60 IN SOA ns.example. host.example. 1 3 4 5 6\nexample. 60 IN NS ns.example.\nwww.example. 60 IN A 2.2.2.2\nmail.example. 60 IN A 3.3.3.3\n"
+	id, err := s.store.SnapshotPut("example", 1, snapText, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := s.History(who, "example"); err != nil || !h.Restorable {
+		t.Fatalf("an enabled static zone must be restorable: %+v %v", h, err)
+	}
+	res, err := s.Restore(who, "example", id, false)
+	if err != nil || !res.Static || len(res.Removed) != 1 || len(res.Added) != 2 {
+		t.Fatalf("preview: %+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(zp); strings.Contains(string(b), "2.2.2.2") {
+		t.Fatal("the preview wrote")
+	}
+	*lines = nil
+	res, err = s.Restore(who, "example", id, true)
+	if err != nil || res.PreSnapshot == 0 || res.Backup == "" {
+		t.Fatalf("apply: %+v %v", res, err)
+	}
+	b, _ := os.ReadFile(zp)
+	if strings.Contains(string(b), "1.1.1.1") || !strings.Contains(string(b), "2.2.2.2") || !strings.Contains(string(b), "3.3.3.3") {
+		t.Fatalf("zone after restore:\n%s", b)
+	}
+	if pre, ok, _ := s.store.SnapshotByID(res.PreSnapshot); !ok || !strings.Contains(pre.Content, "1.1.1.1") {
+		t.Fatalf("pre-restore snapshot: %+v", pre)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "record-restore zone=example") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	if _, err := s.Restore(who, "example", id, false); !IsInvalid(err) || !strings.Contains(err.Error(), "already matches") {
+		t.Fatalf("restore twice: %v", err)
+	}
+	// computed from a stale view (the zone moved under it): nothing written
+	before, _ := os.ReadFile(zp)
+	s.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) {
+		rrs, err := live()
+		return append(rrs, mustNewRR(t, "gone.example. 60 IN A 4.4.4.4")), err
+	}
+	if _, err := s.Restore(who, "example", id, true); !IsInvalid(err) || !strings.Contains(err.Error(), "changed since") {
+		t.Fatalf("stale restore: %v", err)
+	}
+	if after, _ := os.ReadFile(zp); string(after) != string(before) {
+		t.Fatal("a refused restore wrote the zone")
+	}
+}
+
+func mustNewRR(t *testing.T, s string) dns.RR {
+	t.Helper()
+	rr, err := dns.NewRR(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rr
+}

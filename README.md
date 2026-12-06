@@ -729,7 +729,8 @@ record" box and a `del` button per row, each with a CSRF-checked confirm + diff
 ### Rolling back (`goddns record restore`)
 
 Every record edit — and every external change BIND makes — is snapshotted (see
-[history](#history)). Restore rolls a dynamic zone back to any snapshot:
+[history](#history)). Restore rolls a dynamic zone, or an enabled static one,
+back to any snapshot:
 
     goddns record restore ddns.myip.gr          # list snapshots (with ids)
     goddns record restore ddns.myip.gr 41       # preview the delta, confirm, apply
@@ -743,6 +744,15 @@ DNSKEY/CDS/CDNSKEY are left untouched. The restore is itself snapshotted first,
 so it is undoable. The admin **history page** has a `restore` button per
 snapshot (same confirm + diff, audited). This is the "the client broke their
 DKIM at 14:00 — put it back" button.
+
+On an **enabled static zone** the same delta is applied **in the file**: one
+surgical write of only the records that differ (through `goddns-zoned`;
+never a whole file), checkzoned, backed up and reloaded like any edit. Each
+record to remove must still be there and each one to add must not be, checked
+under the file lock — if the zone changed since the preview, nothing is
+written ("reload and try again"). A file layout goddns won't edit line by line
+(e.g. a record whose neighbour inherits its owner) is refused, and the restore
+is then done by hand or with `goddns zone edit`.
 
 ### Editing static zones in place (file-as-truth)
 

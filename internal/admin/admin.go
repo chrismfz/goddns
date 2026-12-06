@@ -352,8 +352,9 @@ func (h *Handler) handleZoneHistory(w http.ResponseWriter, a service.Actor, name
 	}
 	data["Snaps"] = rows
 
-	// Show restore controls only where goddns can actually write (dynamic zone,
-	// held key). The restore POST is CSRF-checked like every mutating action.
+	// Show restore controls only where goddns can actually write (dynamic zone
+	// with a held key, or an enabled static zone). The restore POST is
+	// CSRF-checked like every mutating action.
 	if hist.Restorable {
 		data["Editable"] = true
 		data["CSRF"] = h.csrfFor(user)

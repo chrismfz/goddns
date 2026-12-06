@@ -114,6 +114,25 @@ func ParseRR(line, zone string) (dns.RR, error) {
 	return rr, nil
 }
 
+// Guarded prefixes a batch of AddRR/DelRR ops with the checks that make it
+// apply only to the file it was computed from: each deleted record must
+// still be there (Require), each added one must not be yet (RequireAbsent).
+// Checked inside the locked write, so a batch — a restore — never lands on a
+// zone that changed since its preview (it would delete nothing / add a
+// duplicate line). Other ops are passed through unguarded.
+func Guarded(ops []ddns.Op) []ddns.Op {
+	var g []ddns.Op
+	for _, op := range ops {
+		switch op.Action {
+		case ddns.DelRR:
+			g = append(g, ddns.Op{Action: ddns.Require, RR: op.RR})
+		case ddns.AddRR:
+			g = append(g, ddns.Op{Action: ddns.RequireAbsent, RR: op.RR})
+		}
+	}
+	return append(g, ops...)
+}
+
 // Lookup returns the named.Zone for name from the inventory (nil if absent or
 // the inventory can't be read) — for routing decisions that need the live
 // dynamic flag.

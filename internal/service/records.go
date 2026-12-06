@@ -10,6 +10,8 @@ import (
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/ddns"
 	"github.com/chrismfz/goddns/internal/filezone"
+	"github.com/chrismfz/goddns/internal/named"
+	"github.com/chrismfz/goddns/internal/recordmut"
 	"github.com/chrismfz/goddns/internal/store"
 	"github.com/chrismfz/goddns/internal/zoned"
 )
@@ -224,11 +226,20 @@ type RestoreResult struct {
 	Added, Removed []string
 	Key            string
 	PreSnapshot    int64 // snapshot taken before the restore (apply only)
+
+	// A static zone (restored in its file): the new serial, the pre-edit
+	// file backup, and whether it went through the root helper.
+	Static bool
+	Serial uint32
+	Backup string
+	Via    string
 }
 
-// Restore rolls a dynamic zone back to snapshot id. apply=false previews the
-// forward delta (what the restore would add/remove); apply=true applies it as
-// one signed UPDATE, itself snapshotted-before so a restore is undoable.
+// Restore rolls a zone back to snapshot id. apply=false previews the forward
+// delta (what the restore would add/remove); apply=true applies it as one
+// change — one signed UPDATE for a dynamic zone, one surgical file write (via
+// goddns-zoned) for an enabled static one — snapshotted first, so a restore
+// is itself undoable.
 func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (*RestoreResult, error) {
 	zone = strings.TrimSpace(zone)
 	if err := s.authZone(a, zone); err != nil {
@@ -244,7 +255,11 @@ func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (*RestoreR
 	if !ok || !strings.EqualFold(strings.TrimSuffix(snap.Zone, "."), strings.TrimSuffix(zone, ".")) {
 		return nil, invalid("no snapshot #%d for zone %q", id, zone)
 	}
-	ed := s.recordEditor(s.cfg())
+	cfg := s.cfg()
+	if fed := s.fileEditor(cfg); EditsInPlace(fed, zone) {
+		return s.restoreStatic(a, cfg, fed, zone, snap, apply)
+	}
+	ed := s.recordEditor(cfg)
 	ops, res, err := ed.RestorePlan(zone, snap.Content)
 	if err != nil {
 		return nil, err
@@ -262,5 +277,85 @@ func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (*RestoreR
 	}
 	out.Added, out.Removed, out.Key, out.PreSnapshot = res.Added, res.Removed, res.Key, res.Snapshot
 	s.Audit(a, "record-restore zone=%s snapshot=%d key=%s pre-snapshot=%d", zone, id, res.Key, res.Snapshot)
+	return out, nil
+}
+
+// restoreStatic restores an enabled static zone: the delta between the live
+// zone (AXFR) and the snapshot, applied as ONE guarded batch of record ops in
+// the file (never a whole file: S2) — through goddns-zoned when configured.
+// Before writing, the live zone is snapshotted, so the restore shows in the
+// history and can itself be undone; the file write keeps its own pre-edit
+// backup as well.
+func (s *Service) restoreStatic(a Actor, cfg *config.Config, fed *filezone.Editor, zone string, snap store.Snapshot, apply bool) (*RestoreResult, error) {
+	inv, err := s.inventory(cfg)
+	if err != nil {
+		return nil, err
+	}
+	live, err := s.zoneRecords(zone)
+	if err != nil {
+		return nil, fmt.Errorf("read %s to compare with snapshot #%d: %w", zone, snap.ID, err)
+	}
+	ops, _, err := recordmut.RestoreDelta(inv, zone, snap.Content, live)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	if len(ops) == 0 {
+		return nil, invalid("%s already matches snapshot #%d — nothing to restore", zone, snap.ID)
+	}
+	out := &RestoreResult{Zone: zone, Snapshot: snap, Static: true, Via: "direct"}
+	run := func(apply bool) error {
+		if cfg.ZonedSocket != "" {
+			out.Via = "zoned"
+			batch := make([]zoned.BatchOp, len(ops))
+			for i, op := range ops {
+				act := "add"
+				if op.Action == ddns.DelRR {
+					act = "del"
+				}
+				batch[i] = zoned.BatchOp{Action: act, RR: op.RR.String()}
+			}
+			resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: "batch", Ops: batch, Apply: apply})
+			if err != nil {
+				if resp != nil && resp.Refused {
+					return invalid("%s", resp.Error)
+				}
+				return err
+			}
+			out.Added, out.Removed, out.Serial, out.Backup = resp.Added, resp.Removed, resp.Serial, resp.Backup
+			return nil
+		}
+		var res *filezone.Result
+		var err error
+		if apply {
+			res, err = fed.Apply(zone, filezone.Guarded(ops))
+		} else {
+			res, err = fed.Preview(zone, filezone.Guarded(ops))
+		}
+		if errors.Is(err, ddns.ErrChanged) {
+			return invalid("%s changed since this was computed — nothing was written; reload and try again", zone)
+		}
+		if err != nil {
+			return err
+		}
+		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
+		return nil
+	}
+	if !apply {
+		return out, run(false)
+	}
+	// The restore point: the zone as it is now, refused if it can't be kept.
+	var serial uint32
+	if soa := named.SOAOf(live); soa != nil {
+		serial = soa.Serial
+	}
+	pre, err := s.store.SnapshotPut(zone, serial, named.Canonical(live), cfg.HistoryKeep)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot before the restore failed (%w) — refusing to write without a restore point", err)
+	}
+	out.PreSnapshot = pre
+	if err := run(true); err != nil {
+		return nil, err
+	}
+	s.Audit(a, "record-restore zone=%s snapshot=%d serial=%d backup=%s via=%s pre-snapshot=%d", zone, snap.ID, out.Serial, out.Backup, out.Via, pre)
 	return out, nil
 }
