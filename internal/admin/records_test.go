@@ -433,17 +433,25 @@ func TestAgoText(t *testing.T) {
 	}
 }
 
-// The overview: zone cards from snapshots, DynDNS names with "router quiet?",
-// and the recent changes.
+// A customer's overview: zone cards from snapshots, their DynDNS names, the
+// recent changes, and what needs a look.
 func TestOverviewPage(t *testing.T) {
 	h, st := newHandler(t, mkConfig(t, ""))
 	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
 	st.SnapshotPut("example.com", 1, "example.com. 60 IN SOA ns. h. 1 1 2 3 4\n", 50)
-	st.SnapshotPut("example.com", 2, "example.com. 60 IN SOA ns. h. 2 1 2 3 4\nwww.example.com. 60 IN A 192.0.2.7\n", 50)
-	page := do(h, "GET", "/", "127.0.0.1:1", nil, login(t, h)).Body.String()
-	for _, want := range []string{`<h1>Overview</h1>`, `href="/zone?name=example.com"`, "1 records", "serial 2", "changed just now", "goddns test",
-		"+ www.example.com.", `href="/ddns#ddns-add"`, "No DynDNS names yet.", `href="/zone/record/form?type=A&amp;zone=example.com"`} {
+	st.SnapshotPut("example.com", 2, "example.com. 60 IN SOA ns. h. 2 1 2 3 4\nwww.example.com. 60 IN A 192.0.2.7\nexample.com. 60 IN MX 10 mx.example.com.\n", 50)
+	admin := service.Actor{User: "admin", Role: service.RoleAdmin}
+	if err := h.svc.UserAdd(admin, "ann", "annpass1234", service.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Grant(admin, "ann", "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	page := do(h, "GET", "/", "127.0.0.1:1", nil, loginAs(t, h, "ann", "annpass1234")).Body.String()
+	for _, want := range []string{`<h1>Overview</h1>`, `href="/zone?name=example.com"`, "2 records", "serial 2", "changed just now",
+		"+ www.example.com.", `href="/ddns#ddns-add"`, "No DynDNS names yet.", `href="/zone/record/form?type=A&amp;zone=example.com"`,
+		"Needs a look", "example.com receives mail but has no SPF"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("overview lacks %s", want)
 		}
@@ -462,13 +470,46 @@ func TestRecordViewsQuiet(t *testing.T) {
 	}
 }
 
-// The dashboard still shows DynDNS (and the proxies) when the zone list
-// can't be read.
-func TestOverviewInventoryError(t *testing.T) {
-	h, _ := newHandler(t, mkConfig(t, ""))
+// The admin overview: figures, charts, health, needs a look; it still renders
+// when the zone list can't be read.
+func TestAdminOverview(t *testing.T) {
+	h, st := newHandler(t, mkConfig(t, ""))
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	h.svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 2, true }
+	r, _, _ := st.Add("home.example.com", "example.com", 60)
+	st.MarkUpdated(r.ID, "192.0.2.1")
+	st.SnapshotPut("example.com", 1, "example.com. 60 IN SOA ns. h. 1 1 2 3 4\n", 50)
+	st.SnapshotPut("example.com", 2, "example.com. 60 IN SOA ns. h. 2 1 2 3 4\nexample.com. 60 IN MX 10 mx.example.com.\n", 50)
+	cookie := login(t, h)
+	b := do(h, "GET", "/", "127.0.0.1:1", nil, cookie).Body.String()
+	for _, want := range []string{"<h1>Overview</h1>", `<span class="t-v">1</span><span class="t-s">1 static · 0 dynamic</span>`,
+		`<svg class="chart"`, "address changes per day, last 14 days: 1 in total", "zone changes per day, last 14 days: 1 in total",
+		"named answers", "SOA of all 1 zones", "Backup", "example.com has no DMARC record", "mx.example.com.",
+		"thing", "goddns test"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("overview lacks %s", want)
+		}
+	}
+	if strings.Contains(b, "zone-card") || strings.Contains(b, `id="ddns-add"`) {
+		t.Error("the admin overview no longer lists zone cards or the DynDNS form")
+	}
+
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return nil, errors.New("named.conf:3: unknown option") }
-	rr := do(h, "GET", "/", "127.0.0.1:1", nil, login(t, h))
-	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "couldn&#39;t be read") || !strings.Contains(b, `href="/ddns#ddns-add"`) || !strings.Contains(b, "</html>") {
+	rr := do(h, "GET", "/", "127.0.0.1:1", nil, cookie)
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "couldn&#39;t be read") || !strings.Contains(b, "</html>") {
 		t.Fatalf("%d\n%s", rr.Code, b)
+	}
+}
+
+func TestBarChart(t *testing.T) {
+	d := service.DaySeries{Days: []string{"2026-12-06", "2026-12-07"}, Count: []int64{0, 3}, Total: 3, Max: 3}
+	svg := string(barChart(d, "changes"))
+	if strings.Count(svg, `class="bar"`) != 1 || !strings.Contains(svg, "<title>7 Dec: 3 changes</title>") ||
+		!strings.Contains(svg, "<title>6 Dec: 0 changes</title>") || !strings.Contains(svg, ">7 Dec</text>") {
+		t.Fatal(svg)
+	}
+	if barChart(service.DaySeries{}, "x") != "" {
+		t.Fatal("empty series")
 	}
 }

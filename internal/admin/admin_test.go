@@ -336,8 +336,8 @@ func TestLoginAndDashboard(t *testing.T) {
 
 	cookie := login(t, h)
 	rr := do(h, "GET", "/", "127.0.0.1:1", nil, cookie)
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "home.ddns.myip.gr") {
-		t.Fatalf("dashboard missing record: %d", rr.Code)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `<span class="t-k">DynDNS names</span><span class="t-v">1</span>`) {
+		t.Fatalf("dashboard doesn't count the record: %d", rr.Code)
 	}
 }
 

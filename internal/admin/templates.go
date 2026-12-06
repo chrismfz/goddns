@@ -35,7 +35,9 @@ const (
 
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
-func init() { template.Must(template.Must(tmpls.Parse(ddnsPages)).Parse(proxyPages)) }
+func init() {
+	template.Must(template.Must(template.Must(tmpls.Parse(ddnsPages)).Parse(proxyPages)).Parse(statsPages))
+}
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
 
@@ -139,6 +141,8 @@ const pages = `
 <a class="btn ghost" href="/ptr">Reverse DNS (PTR)</a>
 </div></div>
 
+{{if .Attention}}<section class="card" style="margin-bottom:20px"><h2 class="label">Needs a look</h2>
+<ul class="checklist">{{range .Attention}}<li class="{{.State}}"><span class="ic" aria-hidden="true">{{if eq .State "err"}}✗{{else}}▲{{end}}</span><span><b>{{.Title}}</b><br><span class="muted">{{.Detail}}{{if .Href}} · <a href="{{.Href}}">open</a>{{end}}</span></span></li>{{end}}</ul></section>{{end}}
 <h2 class="label">Zones</h2>
 {{if .OverviewErr}}<div class="note warn">{{.OverviewErr}}</div>{{end}}
 {{if .Cards}}<div class="cards">
@@ -169,15 +173,6 @@ const pages = `
 </div></aside>
 </div>
 {{end}}
-
-{{define "dash"}}{{template "head" .}}{{template "topbar" .}}
-<main>
-{{template "overview" .}}
-<p class="muted" style="font-size:12px;margin:8px 0 0">goddns {{.Version}}</p>
-
-{{if .ProxyCount}}<p style="margin:20px 0 0"><a href="/proxy">{{.ProxyCount}} proxy host{{if ne .ProxyCount 1}}s{{end}}, their traffic and the SSH tunnel helper →</a></p>{{end}}
-
-</main></body></html>{{end}}
 
 {{define "proxyform"}}{{template "head" .}}{{template "topbar" .}}
 <main style="max-width:860px">

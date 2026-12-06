@@ -97,6 +97,14 @@ func Open(path string) (*Store, error) {
 	);`); err != nil {
 		return nil, err
 	}
+	// DynDNS address changes per UTC day, for the overview's chart (one small
+	// row a day; written by MarkUpdated).
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS ddns_daily (
+		day     TEXT PRIMARY KEY,
+		changes INTEGER NOT NULL DEFAULT 0
+	);`); err != nil {
+		return nil, err
+	}
 	if err := migrateUsers(db); err != nil {
 		return nil, err
 	}
@@ -250,9 +258,14 @@ func (s *Store) Get(name string) (Record, error) {
 // and last_seen (a change is also a check-in).
 func (s *Store) MarkUpdated(id int64, ip string) error {
 	now := time.Now().Unix()
-	_, err := s.db.Exec(`UPDATE records SET last_ip=?, last_update=?, last_seen=? WHERE id=?`,
-		ip, now, now, id)
-	return err
+	if _, err := s.db.Exec(`UPDATE records SET last_ip=?, last_update=?, last_seen=? WHERE id=?`,
+		ip, now, now, id); err != nil {
+		return err
+	}
+	// the overview's per-day count; best-effort (the change itself is stored)
+	_, _ = s.db.Exec(`INSERT INTO ddns_daily (day, changes) VALUES (date(?, 'unixepoch'), 1)
+		ON CONFLICT(day) DO UPDATE SET changes = changes + 1`, now)
+	return nil
 }
 
 // MarkSeen records a check-in without an IP change (a nochg poll): it stamps

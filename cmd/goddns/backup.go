@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/backup"
@@ -53,10 +54,29 @@ func cmdBackup(args []string) {
 	}
 	opts := backupPlan(cfg, *cfgPath, splitPaths(*extra))
 	opts.Dest, opts.Keep, opts.Version = *dest, *keep, Version
+	// The overview shows the scheduled backup's last run (the timer's
+	// destination, from GODDNS_BACKUP_DEST or the default). A one-off run to a
+	// -dest given on the command line (a deploy snapshot) leaves it alone.
+	scheduled := true
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "dest" {
+			scheduled = false
+		}
+	})
+	status := func(st backup.Status) {
+		if !scheduled {
+			return
+		}
+		if err := backup.WriteStatus(filepath.Dir(cfg.DBPath), st); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: backup status:", err)
+		}
+	}
 	res, err := backup.Run(opts)
 	if err != nil {
+		status(backup.Status{Time: time.Now(), Error: err.Error()})
 		fatal("%v", err)
 	}
+	status(backup.Status{Time: time.Now(), OK: true, Path: res.Path, Files: res.Files, Bytes: res.Bytes})
 	for _, w := range res.Warnings {
 		fmt.Fprintln(os.Stderr, "warning:", w)
 	}
