@@ -174,6 +174,19 @@ there). Then:
 - delete the zone.
 
 Check: every step shows a confirm + diff, and the audit log has each one.
+— **Done 2026-12-06 19:36–19:41 in the UI**:
+- The zone was created, then records were added with the forms: an A, an SPF via the helper, a TXT with quotes, a backslash and Greek, and an MX. The dotted-target warning showed.
+- An MX whose target had no address was **refused by named-checkzone at apply**, with nothing written.
+- A TXT was edited (one replace) and deleted; the SPF was deleted, then put back by **restore** of snapshot #74 (pre-restore snapshot #75 taken; `dig` answers the SPF again).
+- The zone was deleted, and its file moved aside to `.deleted-…`.
+- Every write is in the audit log as `via=zoned`, and every real zone is byte-identical before and after.
+
+Follow-ups it found:
+- **(a)** the confirm page doesn't run checkzone, so a refusal shows only at apply, on a dead-end "back to dashboard" page, and refused writes aren't logged;
+- **(b)** non-ASCII TXT shows as `\DDD` escapes in the table, the confirm page and the edit form;
+- **(c)** the history page shows a restore's own result only after the next poll (up to 5 min);
+- **(d)** SPF helper: import a provider's pasted SPF record into the fields;
+- **(e)** the SPF checkboxes' labels aren't tied to the inputs (accessibility).
 
 **3. Stop using Webmin (keep it installed for now).**
 
