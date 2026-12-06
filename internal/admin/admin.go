@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/chrismfz/goauth"
+	"github.com/miekg/dns"
 
 	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/config"
@@ -337,8 +338,81 @@ type findRow struct{ Mark, Class, Zone, Message string }
 type rrRow struct {
 	Name, Type, Data, Full string // Full = zone-file line, for the delete form
 	TTL                    uint32
-	Form                   bool // the record forms can edit it
+	Form                   bool   // the record forms can edit it
+	Rel                    string // the name relative to the zone ("@", "www")
+	TTLText                string // "5 min", "1 h"
+	Note                   string // "SPF · 2/10 lookups", "DMARC · p=none"
 }
+
+// recGroup is a zone's records at one name, as the zone page lists them.
+type recGroup struct {
+	Name    string
+	Records []rrRow
+}
+
+type filterChip struct{ Key, Label string }
+
+// zoneList is a zone's records as the zone page lists them.
+type zoneList struct {
+	Groups        []recGroup
+	ApexNS        []string // the zone's own NS (shown in the side panel)
+	Hidden, Shown int      // the server's records folded away; the rows listed
+}
+
+// listZone groups zone's records by name (they come sorted), keeps those
+// matching q (in the name or the value, as it reads — Greek too) and the type
+// filter tf (service.TypeGroup), and folds away SOA, the zone's NS and DNSSEC
+// unless showAll.
+func listZone(zone string, recs []dns.RR, q, tf string, showAll bool) zoneList {
+	var l zoneList
+	lq := strings.ToLower(q)
+	for _, rr := range recs {
+		row := named.Rows([]dns.RR{rr})[0]
+		kind := service.TypeGroup(zone, rr)
+		if ns, ok := rr.(*dns.NS); ok && kind == "managed" {
+			l.ApexNS = append(l.ApexNS, strings.TrimSuffix(ns.Ns, "."))
+		}
+		if kind == "managed" && !showAll {
+			l.Hidden++
+			continue
+		}
+		if tf != "" && kind != tf {
+			continue
+		}
+		if lq != "" && !strings.Contains(strings.ToLower(row.Name+" "+service.PrettyRR(row.Data)+" "+row.Data), lq) {
+			continue
+		}
+		l.Shown++
+		rec := rrRow{
+			Name: row.Name, TTL: row.TTL, Type: row.Type, Data: row.Data,
+			Full:    fmt.Sprintf("%s %d IN %s %s", row.Name, row.TTL, row.Type, row.Data),
+			Form:    formTypes[row.Type],
+			Rel:     relativeName(row.Name, zone),
+			TTLText: service.HumanTTL(row.TTL),
+			Note:    service.RecordNote(rr),
+		}
+		if n := len(l.Groups); n > 0 && strings.EqualFold(l.Groups[n-1].Name, row.Name) {
+			l.Groups[n-1].Records = append(l.Groups[n-1].Records, rec)
+		} else {
+			l.Groups = append(l.Groups, recGroup{Name: row.Name, Records: []rrRow{rec}})
+		}
+	}
+	return l
+}
+
+// relativeName shows a record's name relative to its zone: "@" for the
+// apex, "www" for www.<zone>., the full name otherwise.
+func relativeName(name, zone string) string {
+	n, z := strings.ToLower(strings.TrimSuffix(name, ".")), strings.ToLower(strings.TrimSuffix(zone, "."))
+	switch {
+	case n == z:
+		return "@"
+	case strings.HasSuffix(n, "."+z):
+		return strings.TrimSuffix(n, "."+z)
+	}
+	return name
+}
+
 type nsRow struct {
 	Name, Addr, Note string
 	Serial           uint32
@@ -421,18 +495,40 @@ func (h *Handler) handleZone(w http.ResponseWriter, r *http.Request, a service.A
 		return
 	}
 
-	var rows []rrRow
-	for _, row := range named.Rows(v.Records) {
-		rows = append(rows, rrRow{
-			Name: row.Name, TTL: row.TTL, Type: row.Type, Data: row.Data,
-			Full: fmt.Sprintf("%s %d IN %s %s", row.Name, row.TTL, row.Type, row.Data),
-			Form: formTypes[row.Type],
-		})
+	// The records, grouped by name, filtered by ?q= (name or value) and
+	// ?t= (addr, mail, txt, other); SOA, the apex NS and DNSSEC records are
+	// the server's own and stay folded away unless ?all=1.
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	tf := r.URL.Query().Get("t")
+	showAll := r.URL.Query().Get("all") == "1"
+	zr := listZone(name, v.Records, q, tf, showAll)
+	groups, apexNS, hidden, shown := zr.Groups, zr.ApexNS, zr.Hidden, zr.Shown
+	filters := []filterChip{{"", "All"}, {"addr", "A / AAAA / CNAME"}, {"mail", "Mail"}, {"txt", "TXT"}, {"other", "Other"}}
+	chips := make([]map[string]any, len(filters))
+	for i, f := range filters {
+		qv := url.Values{"name": {name}}
+		if q != "" {
+			qv.Set("q", q)
+		}
+		if f.Key != "" {
+			qv.Set("t", f.Key)
+		}
+		if showAll {
+			qv.Set("all", "1")
+		}
+		chips[i] = map[string]any{"Label": f.Label, "On": f.Key == tf, "Href": "/zone?" + qv.Encode()}
 	}
+	allV := url.Values{"name": {name}, "all": {"1"}}
 	data := map[string]any{
 		"Version": h.version, "User": user, "Active": "zones", "Name": name, "Restricted": a.Role != service.RoleAdmin,
-		"InConf": v.Conf != nil, "Records": rows, "Count": len(v.Records),
-		"RecordTypes": service.RecordTypes, "Helpers": service.Helpers,
+		"InConf": v.Conf != nil, "Groups": groups, "Count": len(v.Records), "Shown": shown, "Hidden": hidden,
+		"Q": q, "T": tf, "All": showAll, "Chips": chips, "AllHref": "/zone?" + allV.Encode(),
+		"ApexNS": apexNS, "RecordTypes": service.RecordTypes, "Helpers": service.Helpers,
+	}
+	// The mail panel only for a domain that has mail (an MX, or any of
+	// SPF/DKIM/DMARC): a DynDNS, ACME or reverse zone has none to set up.
+	if m := service.ZoneMailSetup(name, v.Records); m.MX > 0 || m.SPF || len(m.DKIM) > 0 || m.DMARC {
+		data["Mail"] = &m
 	}
 	if z := v.Conf; z != nil {
 		data["Kind"] = z.Kind()
