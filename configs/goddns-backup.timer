@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily goddns backup
+
+[Timer]
+OnCalendar=*-*-* 00:30:00
+RandomizedDelaySec=10m
+# A run missed while the host was down happens at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

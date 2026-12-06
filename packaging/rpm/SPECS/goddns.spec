@@ -72,6 +72,8 @@ if [ -f "%{buildroot}/lib/systemd/system/goddns.service" ]; then
   mkdir -p "%{buildroot}%{_unitdir}"
   mv "%{buildroot}/lib/systemd/system/goddns.service" "%{buildroot}%{_unitdir}/"
   mv "%{buildroot}/lib/systemd/system/goddns-zoned.service" "%{buildroot}%{_unitdir}/" 2>/dev/null || true
+  mv "%{buildroot}/lib/systemd/system/goddns-backup.service" "%{buildroot}%{_unitdir}/" 2>/dev/null || true
+  mv "%{buildroot}/lib/systemd/system/goddns-backup.timer" "%{buildroot}%{_unitdir}/" 2>/dev/null || true
   rm -rf "%{buildroot}/lib/systemd"
 fi
 
@@ -85,6 +87,10 @@ mkdir -p "%{buildroot}/etc/goddns/proxy.d"
 %{_bindir}/goddns
 %{_unitdir}/goddns.service
 %{_unitdir}/goddns-zoned.service
+# Shipped disabled: enable per host after setting /etc/goddns/backup.env
+# (systemctl enable --now goddns-backup.timer).
+%{_unitdir}/goddns-backup.service
+%{_unitdir}/goddns-backup.timer
 # 0751 (not 0750): "other" gets traverse-only so the `named` user can reach the
 # goddns-owned tsig_keys_file it `include`s (/etc/goddns/tsig.keys, 0640
 # goddns:named). goddns.conf/goddns.env stay unreadable (0640/0600, no other

@@ -95,6 +95,11 @@ make build    # ./bin/goddns (not installed anywhere)
 make rpm      # packaging/rpm/RPMS/*/goddns-*.rpm
 ```
 
+`make rpm` rewrites `Version:`/`Release:` in `packaging/rpm/SPECS/goddns.spec`.
+Restore it afterwards with `git checkout packaging/rpm/SPECS/goddns.spec`
+**only when the spec has no other uncommitted change** — commit spec edits
+before `make rpm`, or that checkout throws them away too.
+
 Release flow: `make rpm` → `make sync` (to repo.nixpal.com) → `yum update goddns`
 on the hosts. `make sync`, `make release` and the `yum update` / `rpm -U` on
 sdns change things outside this checkout: do them only when the user asks in
@@ -135,6 +140,7 @@ sqlite3 /var/lib/goddns/goddns.db ".backup /var/lib/goddns/goddns.db.bak-$TS"
 [ -f /var/lib/goddns/auth.db ] && sqlite3 /var/lib/goddns/auth.db ".backup /var/lib/goddns/auth.db.bak-$TS"
 [ -f /var/lib/goddns/mfa.key ] && cp -a /var/lib/goddns/mfa.key /var/lib/goddns/mfa.key.bak-$TS
 scripts/zone-snapshot.sh /root/deploy-snap/$TS-before      # read-only AXFR export; must exit 0
+goddns backup -dest /root/deploy-snap/$TS-backup -keep 0    # full verified archive (zones+journals, DBs, mfa.key)
 rpm -q goddns                                             # note the rollback version
 ```
 

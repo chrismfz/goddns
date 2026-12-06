@@ -53,6 +53,7 @@ Usage:
   goddns zones [-check]                        # read-only: zones, dynamic, TSIG health (-check: NS serials)
   goddns zone example.com [-export|-check]     # read-only: live records via AXFR (+ backup, NS serials)
   goddns zone example.com -history | -diff     # zone snapshot history / what changed last
+  goddns backup [-dest dir] [-keep n] [-extra paths] | -verify <archive>  # verified archive of BIND + goddns (root; timer: goddns-backup)
   goddns config [-values]                      # read-only: effective settings (defaults applied, secrets redacted)
   goddns version
 `, Version, defaultConf)
@@ -136,6 +137,8 @@ func main() {
 		cmdZones(os.Args[2:])
 	case "config":
 		cmdConfig(os.Args[2:])
+	case "backup":
+		cmdBackup(os.Args[2:])
 	case "zone":
 		cmdZone(os.Args[2:])
 	case "version", "-v", "--version":

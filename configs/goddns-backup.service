@@ -1,0 +1,17 @@
+[Unit]
+Description=goddns backup: BIND config + zones (with journals), goddns config and state
+Documentation=https://github.com/chrismfz/goddns
+After=named.service goddns.service
+
+[Service]
+Type=oneshot
+# Destination, retention and extra paths (see the comments in the file);
+# without it: /var/backups/goddns, 15 kept, no extras.
+EnvironmentFile=-/etc/goddns/backup.env
+ExecStart=/usr/bin/goddns backup
+# Root: it reads zone files, keys and the databases (read-only).
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=read-only

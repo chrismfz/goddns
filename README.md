@@ -786,7 +786,54 @@ yourself — the packaged unit's `ProtectSystem=strict` doesn't allow it). goddn
 itself, and never auto-grants itself access to BIND's files — that stays your
 call.
 
-## Logging
+## Backup and restore
+
+`goddns backup` (as root) writes **one verified archive** of everything needed
+to rebuild the host's DNS:
+
+- named.conf and the files it includes (keys, the managed include);
+- **every zone file BIND serves** — and, for a dynamic zone, its `.jnl`
+  journal, where its recent changes live;
+- `/etc/goddns` (config, env, TSIG keys, certs, `proxy.d`, `editable-zones`);
+- **consistent copies** of `goddns.db` and `auth.db` (SQLite `VACUUM INTO`,
+  integrity-checked — safe while goddns is running), `mfa.key` (without it,
+  enrolled authenticators stop working), `admin.secret`, the ACME storage;
+- any extra paths you list (sshd, users, `/etc/letsencrypt`, ...).
+
+Every archive carries a `MANIFEST` (sha256 + size per file) and is read back
+against it before it is renamed into place, so an archive that exists is one
+that reads. Archives are `goddns-YYYYMMDD-HHMMSS.tar.gz`, mode 0600 (they
+hold keys); only those are ever pruned — other files in the directory are
+left alone.
+
+    goddns backup -dest /mnt/backup/dns -keep 15 -extra "/etc/ssh /etc/letsencrypt"
+    goddns backup -verify /mnt/backup/dns/goddns-20261206-003000.tar.gz   # check + list
+
+**Daily:** the package ships `goddns-backup.timer` (00:30, catches up after
+downtime) **disabled**. Put the destination, retention and extras in
+`/etc/goddns/backup.env` (example: `/usr/share/goddns/configs/backup.env.example`),
+then:
+
+    systemctl enable --now goddns-backup.timer
+    systemctl start goddns-backup.service     # one run now; journalctl -u goddns-backup
+
+**Restore** (paths inside the archive are the absolute paths without the
+leading `/`):
+
+- **One zone**, through the usual safe path (checkzone, backup of the current
+  file, atomic write, reload):
+
+      tar xzf goddns-....tar.gz -O var/named/example.com.hosts > /tmp/example.com.hosts
+      goddns zone import example.com /tmp/example.com.hosts   # shows the diff, asks first
+
+  (For a quick look at what changed recently, the zone's **history** page —
+  automatic snapshots on every serial change — is usually enough.)
+- **goddns's state**: stop goddns, put `var/lib/goddns/goddns.db`,
+  `auth.db`, `mfa.key` back (owner `goddns`), remove stale `-wal`/`-shm`
+  next to them, start goddns.
+- **The whole host**: `tar xzf goddns-....tar.gz -C /` on a fresh install of
+  BIND + goddns, then `named-checkconf` and start the services.
+
 
 By default goddns logs to stderr (journald under systemd). On a busy DNS
 host that journal is shared with named and friends, so the packaged config
