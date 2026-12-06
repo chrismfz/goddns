@@ -122,7 +122,8 @@ type Config struct {
 	ProxyEnabled        bool                 `toml:"proxy_enabled"`
 	ProxyListen         string               `toml:"proxy_listen"`          // e.g. ":443" (CAP_NET_BIND_SERVICE in the unit covers low ports)
 	ProxyRedirectListen string               `toml:"proxy_redirect_listen"` // optional plain-HTTP listener (e.g. ":80") that 308-redirects to https
-	Proxy               map[string]ProxyRule `toml:"proxy"`                 // host -> rule; hot-reloadable
+	Proxy               map[string]ProxyRule `toml:"proxy"`                 // host -> rule; hot-reloadable. Load moves disabled rules out, to ProxyDisabled
+	ProxyDisabled       map[string]ProxyRule `toml:"-"`                     // rules with disabled = true: listed in the admin UI, never served
 
 	// Admin web UI: a built-in vhost on the proxy listener that shows the
 	// DDNS records + proxy table + logs and allows DDNS token CRUD. Off by
@@ -185,6 +186,7 @@ type ProxyRule struct {
 	Allow          []string `toml:"allow"`           // client CIDRs; empty = allow everyone (set it for BMCs!)
 	RateLimit      int      `toml:"rate_limit"`      // max requests/sec per client IP (burst 2x); 0 = unlimited
 	BasicAuth      []string `toml:"basic_auth"`      // "user:bcrypt-hash" entries (generate: goddns passwd); for clients on CGNAT/mobile where CIDRs can't work
+	Disabled       bool     `toml:"disabled"`        // kept but not served: the name answers like an unknown host, its console ports close
 }
 
 func defaults() Config {
@@ -393,7 +395,17 @@ func Load(path string) (*Config, error) {
 			}
 			norm[h] = rule
 		}
-		c.Proxy = norm
+		// A disabled rule is validated like any other (a broken one still
+		// fails the load), then kept apart: everything that serves reads
+		// c.Proxy (routes, console ports, certificate names) and never sees it.
+		c.Proxy, c.ProxyDisabled = map[string]ProxyRule{}, map[string]ProxyRule{}
+		for h, rule := range norm {
+			if rule.Disabled {
+				c.ProxyDisabled[h] = rule
+			} else {
+				c.Proxy[h] = rule
+			}
+		}
 	}
 
 	if c.Admin.Enabled {
@@ -433,7 +445,9 @@ func Load(path string) (*Config, error) {
 			if strings.ContainsAny(h, "/: \t") {
 				return nil, fmt.Errorf("admin: %s %q must be a bare hostname (e.g. dns.example.com)", src, h)
 			}
-			if _, dup := c.Proxy[h]; dup {
+			_, dup := c.Proxy[h]
+			_, dupOff := c.ProxyDisabled[h]
+			if dup || dupOff {
 				return nil, fmt.Errorf("admin: %s %q also has a [proxy] rule — pick a distinct name", src, h)
 			}
 		}
@@ -524,6 +538,16 @@ func (c *Config) ConsolePorts() []int {
 func (c *Config) ProxyHosts() []string {
 	hosts := make([]string, 0, len(c.Proxy))
 	for h := range c.Proxy {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	return hosts
+}
+
+// DisabledProxyHosts returns the hosts whose rule says disabled = true, sorted.
+func (c *Config) DisabledProxyHosts() []string {
+	hosts := make([]string, 0, len(c.ProxyDisabled))
+	for h := range c.ProxyDisabled {
 		hosts = append(hosts, h)
 	}
 	sort.Strings(hosts)

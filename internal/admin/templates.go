@@ -191,6 +191,7 @@ const pages = `
 <div class="check"><input type="checkbox" id="pf-verify" name="verify" value="1" {{if .Verify}}checked{{end}}><label for="pf-verify">Check the inside certificate</label></div>
 <div class="check"><input type="checkbox" id="pf-pres" name="preserve" value="1" {{if .Preserve}}checked{{end}}><label for="pf-pres">Keep the public name (Host header)</label></div>
 <div class="check"><input type="checkbox" id="pf-bmc" name="bmc" value="1" {{if .BMC}}checked{{end}}><label for="pf-bmc">BMC mode (iDRAC / iLO)</label></div>
+<div class="check"><input type="checkbox" id="pf-dis" name="disabled" value="1" {{if .Disabled}}checked{{end}}><label for="pf-dis">Disabled (kept, not served)</label></div>
 </div>
 <div class="row">
 <div style="flex:0 1 160px"><label for="pf-cp">Console ports</label><input id="pf-cp" name="console_ports" value="{{.Console}}" placeholder="5900" class="mono" style="width:100%"></div>
@@ -214,6 +215,7 @@ const pages = `
 {{if .Verify}}<input type="hidden" name="verify" value="1">{{end}}
 {{if .Preserve}}<input type="hidden" name="preserve" value="1">{{end}}
 {{if .BMC}}<input type="hidden" name="bmc" value="1">{{end}}
+{{if .Disabled}}<input type="hidden" name="disabled" value="1">{{end}}
 <input type="hidden" name="console_ports" value="{{.Console}}">
 <input type="hidden" name="confirm" value="1">
 <button type="submit">{{.Action}}</button>

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/proxy"
 )
 
@@ -110,5 +111,62 @@ allow = ["198.51.100.0/24"]
 	}
 	if b := do(h, "POST", "/proxy/del", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "nas.example.net"}, cookie).Body.String(); !strings.Contains(b, `href="/proxy" style="margin-left:1rem`) {
 		t.Error("remove confirm should cancel back to /proxy")
+	}
+}
+
+// Disable / Enable: the rule as it is with disabled flipped, previewed, then
+// written; the page lists the host as disabled with an Enable button.
+func TestProxyToggle(t *testing.T) {
+	confPath := filepath.Join(t.TempDir(), "goddns.conf")
+	if err := os.WriteFile(confPath, []byte("cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	c := mkConfig(t, "")
+	h, _ := newHandler(t, c)
+	h.EnableVhostEditing(confPath, nil)
+	cookie := login(t, h)
+	csrf := h.csrfFor("admin")
+	frag := filepath.Join(filepath.Dir(confPath), "proxy.d", "idrac.example.net.conf")
+	if rr := do(h, "POST", "/proxy/set", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "idrac.example.net",
+		"upstream": "https://10.0.0.202", "allow": "10.0.0.0/8", "bmc": "1", "console_ports": "5900", "confirm": "1"}, cookie); rr.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", rr.Code, rr.Body.String())
+	}
+
+	if rr := do(h, "POST", "/proxy/toggle", "127.0.0.1:1", map[string]string{"host": "idrac.example.net"}, cookie); rr.Code != http.StatusBadRequest {
+		t.Fatalf("toggle without csrf: %d", rr.Code)
+	}
+	pre := do(h, "POST", "/proxy/toggle", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "idrac.example.net"}, cookie).Body.String()
+	if !strings.Contains(pre, "Disable <span class=\"mono\">idrac.example.net</span>") || !strings.Contains(pre, "disabled        = true") ||
+		!strings.Contains(pre, `name="disabled" value="1"`) || !strings.Contains(pre, `name="bmc" value="1"`) || !strings.Contains(pre, `name="console_ports" value="5900"`) {
+		t.Fatalf("preview:\n%s", pre)
+	}
+	if b, _ := os.ReadFile(frag); strings.Contains(string(b), "disabled") {
+		t.Fatal("the preview wrote the fragment")
+	}
+	// confirm: what the preview's form posts
+	if rr := do(h, "POST", "/proxy/set", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "idrac.example.net",
+		"upstream": "https://10.0.0.202", "allow": "10.0.0.0/8", "bmc": "1", "console_ports": "5900", "disabled": "1", "confirm": "1"}, cookie); rr.Code != http.StatusSeeOther {
+		t.Fatalf("confirm: %d", rr.Code)
+	}
+	b, _ := os.ReadFile(frag)
+	if !strings.Contains(string(b), "disabled        = true") || !strings.Contains(string(b), "console_ports   = [5900]") || !strings.Contains(string(b), "bmc_compat      = true") {
+		t.Fatalf("fragment:\n%s", b)
+	}
+
+	// the page: the running config is what a reload would load
+	c2, err := config.Load(confPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Proxy, c.ProxyDisabled = c2.Proxy, c2.ProxyDisabled
+	page := do(h, "GET", "/proxy", "127.0.0.1:1", nil, cookie).Body.String()
+	if !strings.Contains(page, `<span class="badge warn">disabled</span>`) || !strings.Contains(page, ">Enable</button>") ||
+		!strings.Contains(page, "nobody: not served") || strings.Contains(page, "open to anyone") {
+		t.Fatalf("page:\n%s", page)
+	}
+	// and back
+	pre = do(h, "POST", "/proxy/toggle", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "idrac.example.net"}, cookie).Body.String()
+	if !strings.Contains(pre, "Enable <span class=\"mono\">idrac.example.net</span>") || strings.Contains(pre, "disabled        = true") || strings.Contains(pre, `name="disabled"`) {
+		t.Fatalf("enable preview:\n%s", pre)
 	}
 }

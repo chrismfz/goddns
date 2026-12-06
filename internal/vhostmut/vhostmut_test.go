@@ -293,3 +293,24 @@ func TestForConfigReservesAdminHost(t *testing.T) {
 		t.Fatalf("admin hosts not reserved: %v", got)
 	}
 }
+
+func TestDisabledRoundTrips(t *testing.T) {
+	e := newEditor(t, "tls_mode = \"files\"\ncert_file = \"/x/cert.pem\"\nkey_file = \"/x/key.pem\"\n")
+	r := rule()
+	r.Disabled = true
+	res, err := e.Set("idrac.example.net", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Fragment, "disabled        = true") {
+		t.Fatalf("fragment:\n%s", res.Fragment)
+	}
+	entries, err := e.List()
+	if err != nil || len(entries) != 1 || !entries[0].Rule.Disabled || !entries[0].Managed {
+		t.Fatalf("list: %+v %v", entries, err)
+	}
+	r.Disabled = false
+	if res, _ := e.Set("idrac.example.net", r); strings.Contains(res.Fragment, "disabled") {
+		t.Fatalf("enabled again, the line goes:\n%s", res.Fragment)
+	}
+}

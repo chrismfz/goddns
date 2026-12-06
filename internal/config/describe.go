@@ -54,7 +54,11 @@ func Describe(path string) ([]Setting, error) {
 	add([]string{"admin"}, reflect.ValueOf(c.Admin), reflect.TypeOf(c.Admin))
 	hosts := c.ProxyHosts()
 	sort.Strings(hosts)
-	out = append(out, Setting{Key: "proxy", Value: fmt.Sprintf("%d vhost(s) %v", len(hosts), hosts), InFile: md.IsDefined("proxy")})
+	val := fmt.Sprintf("%d vhost(s) %v", len(hosts), hosts)
+	if off := c.DisabledProxyHosts(); len(off) > 0 { // the line stays as it was while none is disabled
+		val += fmt.Sprintf(" + %d disabled %v", len(off), off)
+	}
+	out = append(out, Setting{Key: "proxy", Value: val, InFile: md.IsDefined("proxy")})
 	return out, nil
 }
 

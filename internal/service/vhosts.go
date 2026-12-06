@@ -89,7 +89,7 @@ func (s *Service) VhostSet(a Actor, host string, rule config.ProxyRule, apply bo
 	if _, err := ed.Set(host, rule); err != nil {
 		return nil, err
 	}
-	s.Audit(a, "vhost-%s host=%s upstream=%s", res.Action, res.Host, rule.Upstream)
+	s.Audit(a, "vhost-%s host=%s upstream=%s disabled=%t", res.Action, res.Host, rule.Upstream, rule.Disabled)
 	s.reload()
 	return res, nil
 }

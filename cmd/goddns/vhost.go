@@ -47,6 +47,7 @@ func cmdVhost(args []string) {
 	rate := fs.Int("rate", 0, "max requests/sec per client IP, 0 = unlimited (set)")
 	verify := fs.Bool("verify", false, "verify the upstream's TLS cert (set)")
 	preserve := fs.Bool("preserve-host", false, "keep the inbound Host header (set)")
+	disabled := fs.Bool("disabled", false, "keep the vhost but don't serve it (set)")
 	fs.Parse(flagArgs)
 
 	// The live config (if it loads) tells set which name the admin UI owns.
@@ -71,6 +72,7 @@ func cmdVhost(args []string) {
 			Allow:          splitList(*allow),
 			BasicAuth:      splitList(*auth),
 			RateLimit:      *rate,
+			Disabled:       *disabled,
 		}
 		vhostSet(ed, host, rule, *yes)
 	case "del", "rm", "remove":
@@ -99,6 +101,9 @@ func vhostList(ed *vhostmut.Editor) {
 			managed = "yes"
 			src = "proxy.d/" + e.Host + ".conf"
 		}
+		if e.Rule.Disabled {
+			managed += " (disabled)"
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Host, e.Rule.Upstream, managed, src)
 	}
 	tw.Flush()
@@ -118,6 +123,7 @@ func vhostShow(ed *vhostmut.Editor, host string) {
 		fmt.Printf("upstream:       %s\n", e.Rule.Upstream)
 		fmt.Printf("upstream_verify: %t\n", e.Rule.UpstreamVerify)
 		fmt.Printf("preserve_host:  %t\n", e.Rule.PreserveHost)
+		fmt.Printf("disabled:       %t\n", e.Rule.Disabled)
 		fmt.Printf("allow:          %s\n", strings.Join(e.Rule.Allow, ", "))
 		fmt.Printf("rate_limit:     %d\n", e.Rule.RateLimit)
 		fmt.Printf("basic_auth:     %d entr%s\n", len(e.Rule.BasicAuth), plural(len(e.Rule.BasicAuth)))

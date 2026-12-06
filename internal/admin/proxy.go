@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,7 @@ type proxyRow struct {
 	Preserve       bool
 	Console        string // "5900" or "5900, 5901"
 	Managed        bool   // goddns owns its proxy.d/ fragment (editable)
+	Disabled       bool   // kept, not served
 	Week           int64  // requests over the last 7 days (stored daily)
 	Active         int64  // in flight now (live counters)
 	SeenAgo        string // the last request, live
@@ -63,19 +65,24 @@ func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a serv
 
 	var rows []proxyRow
 	open := 0
-	for _, host := range cfg.ProxyHosts() {
-		rule := cfg.Proxy[host]
+	hosts := append(cfg.ProxyHosts(), cfg.DisabledProxyHosts()...)
+	sort.Strings(hosts)
+	for _, host := range hosts {
+		rule, served := cfg.Proxy[host]
+		if !served {
+			rule = cfg.ProxyDisabled[host]
+		}
 		key := strings.TrimSuffix(strings.ToLower(host), ".")
 		row := proxyRow{
 			Host: host, Upstream: rule.Upstream, Allow: rule.Allow, Logins: len(rule.BasicAuth), Rate: rule.RateLimit,
 			BMC: rule.BMCCompat, Verify: rule.UpstreamVerify, Preserve: rule.PreserveHost, Console: joinInts(rule.ConsolePorts),
-			Managed: managed[key], Week: week[strings.ToLower(host)],
+			Managed: managed[key], Week: week[strings.ToLower(host)], Disabled: !served,
 		}
 		if st, ok := now[strings.ToLower(host)]; ok {
 			row.Live, row.Active, row.SeenAgo = true, st.Active, agoText(st.LastSeen)
 			row.LiveReq, row.Live4xx, row.Live5xx, row.LiveOut = st.Requests, st.Status4xx, st.Status5xx, humanBytes(st.BytesOut)
 		}
-		if len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
+		if served && len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
 			open++
 		}
 		rows = append(rows, row)
@@ -223,14 +230,15 @@ const proxyPages = `
 <div class="tablebox"><table>
 <thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th><th scope="col">Who can open it</th><th scope="col">Mode</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col">Since goddns started</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
 {{range .Rows}}<tr>
-<td class="mono">{{.Host}}</td>
+<td class="mono">{{.Host}}{{if .Disabled}} <span class="badge warn">disabled</span>{{end}}</td>
 <td class="mono muted" style="font-size:13px">{{.Upstream}}</td>
-<td>{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}</td>
+<td>{{if .Disabled}}<span class="muted">nobody: not served</span>{{else}}{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}{{end}}</td>
 <td>{{if .BMC}}<span class="badge">BMC</span> {{end}}{{if .Console}}<span class="badge">console :{{.Console}}</span> {{end}}{{if .Verify}}<span class="badge">checks inside cert</span> {{end}}{{if .Preserve}}<span class="badge">keeps Host</span>{{end}}{{if not (or .BMC .Console .Verify .Preserve)}}<span class="muted">web</span>{{end}}</td>
 <td style="text-align:right">{{.Week}}</td>
 <td class="muted" style="font-size:13px">{{if .Live}}{{if .Active}}<span class="ok">● {{.Active}} open</span>{{else}}last {{.SeenAgo}}{{end}}
 <div style="font-size:12px">{{.LiveReq}} req · {{.LiveOut}} out · 4xx {{.Live4xx}} · {{if .Live5xx}}<span class="warn">5xx {{.Live5xx}}</span>{{else}}5xx 0{{end}}</div>{{else}}—{{end}}</td>
-<td class="acts" style="white-space:nowrap;text-align:right">{{if and $.Edit .Managed}}<a class="btn ghost sm" href="/proxy/edit?host={{.Host}}">Edit</a>
+<td class="acts" style="white-space:nowrap;text-align:right">{{if and $.Edit .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="ghost sm" type="submit" aria-label="{{if .Disabled}}Enable{{else}}Disable{{end}} {{.Host}}">{{if .Disabled}}Enable{{else}}Disable{{end}}</button></form>
+<a class="btn ghost sm" href="/proxy/edit?host={{.Host}}">Edit</a>
 <form class="inline" method="post" action="/proxy/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="danger sm" type="submit" aria-label="Remove {{.Host}}">Remove</button></form>{{else if not .Managed}}<span class="muted" style="font-size:12px" title="defined in goddns.conf: edit it there">in goddns.conf</span>{{else}}<span class="muted" style="font-size:12px">read-only</span>{{end}}</td>
 </tr>{{else}}<tr><td colspan="7" class="muted">No proxy hosts yet.</td></tr>{{end}}
 </tbody></table></div>

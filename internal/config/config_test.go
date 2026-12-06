@@ -673,3 +673,40 @@ func TestAdminHosts(t *testing.T) {
 		t.Fatalf("hosts change should need a restart: %v", f)
 	}
 }
+
+// A disabled proxy rule is validated, then kept out of everything that serves
+// (routes, console ports) and listed apart.
+func TestProxyDisabled(t *testing.T) {
+	base := `
+cert_file = "/tmp/c.pem"
+key_file  = "/tmp/k.pem"
+proxy_enabled = true
+
+[proxy."ha.example.net"]
+upstream = "http://10.0.0.20:8123"
+
+[proxy."IDRAC.example.net."]
+upstream      = "https://10.0.0.202"
+console_ports = [5900]
+disabled      = true
+`
+	c, err := loadString(t, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.ProxyHosts(), ","); got != "ha.example.net" {
+		t.Errorf("served: %q", got)
+	}
+	if got := strings.Join(c.DisabledProxyHosts(), ","); got != "idrac.example.net" {
+		t.Errorf("disabled: %q", got)
+	}
+	if len(c.ConsolePorts()) != 0 {
+		t.Errorf("a disabled host's console port stays closed: %v", c.ConsolePorts())
+	}
+	if _, err := loadString(t, base+"\n[proxy.\"bad.example.net\"]\nupstream = \"ftp://x\"\ndisabled = true\n"); err == nil {
+		t.Error("a broken disabled rule must still fail the load")
+	}
+	if _, err := loadString(t, base+"\n[admin]\nenabled = true\nhost = \"idrac.example.net\"\n"); err == nil {
+		t.Error("the admin host may not share a name with a disabled proxy rule")
+	}
+}
