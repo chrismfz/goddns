@@ -196,7 +196,12 @@ Follow-ups it found:
 
 Check: `ss -ltnp | grep 10000` is empty, and the deploy dir has only
 `goddns.sh` and `stage-wildcard.sh`. (`certbot renew --dry-run` doesn't run
-deploy hooks, so it proves nothing here; the next real renewal does.) Webmin's backup keeps running from
+deploy hooks, so it proves nothing here; the next real renewal does.)
+— **Done 2026-12-06 20:37** (`TS=20261206-203713`): the hook was moved to
+`/root/deploy-snap/$TS-webmin.sh`, and Webmin was stopped and disabled. Nothing
+listens on 10000, the deploy dir has only `goddns.sh` and `stage-wildcard.sh`,
+and Webmin's backup cron is kept. CFM already limited 10000 to cfm.allow
+before this. Logged in /root/OPS.md. Webmin's backup keeps running from
 cron. Rollback: move the hook back, `systemctl enable --now webmin`.
 
 **4. After ≥ 7 nightly goddns backups on the vault, each verified**
