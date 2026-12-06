@@ -42,6 +42,9 @@ var loginJS []byte
 //go:embed static/security.js
 var securityJS []byte
 
+//go:embed static/goddns.css
+var goddnsCSS []byte
+
 // Store is the slice of the token store the admin UI needs.
 type Store = service.Store
 
@@ -190,6 +193,12 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/auth/login": // user + password + code in one step (login.go)
 		h.handleAuthLogin(w, r, peerStr)
+		return
+	case "/static/goddns.css": // the one stylesheet; served before sign-in too (the login page)
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(goddnsCSS)
 		return
 	case "/static/security.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

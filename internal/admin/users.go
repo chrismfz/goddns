@@ -247,7 +247,7 @@ const userPages = `
 </main></body></html>{{end}}
 
 {{define "userdel"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span></div><div><a href="/users">cancel</a></div></header>
+<header><div><a href="/" class="logo">goddns</a></div><div><a href="/users">cancel</a></div></header>
 <main><h2>{{.Name}}</h2>
 <div class="card"><p>Delete this user? Their sessions end at once.</p>
 <form method="post" action="/users">

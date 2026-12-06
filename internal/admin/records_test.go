@@ -284,3 +284,23 @@ func TestConfirmShowsUTF8(t *testing.T) {
 		t.Fatalf("confirm: %d\n%s", rr.Code, b)
 	}
 }
+
+// The one stylesheet: served before sign-in (the login page uses it), as
+// CSS, and every page links it under a CSP that allows it.
+func TestStylesheet(t *testing.T) {
+	h, _ := newHandler(t, mkConfig(t, ""))
+	rr := do(h, "GET", "/static/goddns.css", "127.0.0.1:1", nil, nil)
+	if rr.Code != 200 || !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/css") ||
+		rr.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(rr.Body.String(), "--accent") {
+		t.Fatalf("css: %d %v", rr.Code, rr.Header())
+	}
+	page := do(h, "GET", "/login", "127.0.0.1:1", nil, nil)
+	if !strings.Contains(page.Body.String(), `<link rel="stylesheet" href="/static/goddns.css">`) ||
+		!strings.Contains(page.Header().Get("Content-Security-Policy"), "style-src 'self' 'unsafe-inline'") {
+		t.Fatalf("login page: %s", page.Header().Get("Content-Security-Policy"))
+	}
+	home := do(h, "GET", "/", "127.0.0.1:1", nil, login(t, h))
+	if b := home.Body.String(); !strings.Contains(b, `class="logo"`) || !strings.Contains(b, `aria-current="page"`) {
+		t.Fatalf("header: %s", b[:min(len(b), 800)])
+	}
+}
