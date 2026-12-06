@@ -427,7 +427,7 @@ This page never edits BIND — it only reads.</div>
 <td class="mono muted">{{.Rel}}</td>
 <td><span class="type t-{{.Type}}">{{.Type}}</span></td>
 <td class="mono val">{{pretty .Data}}{{if .Note}} <span class="badge ok note-b">{{.Note}}</span>{{end}}</td>
-<td class="muted" title="{{.TTL}} seconds">{{.TTLText}}</td>
+<td class="muted ttl" title="{{.TTL}} seconds">{{.TTLText}}</td>
 {{if $.Editable}}<td class="acts">{{if .Form}}<a href="/zone/record/form?zone={{$.Name}}&amp;rr={{.Full}}" aria-label="Edit {{.Type}} {{.Rel}}">Edit</a>{{end}}<form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger sm" type="submit" aria-label="Delete {{.Type}} {{.Rel}}">Delete</button></form></td>{{end}}
 </tr>{{end}}
 {{else}}<tr><td colspan="{{if .Editable}}5{{else}}4{{end}}" class="muted">{{if or .Q .T}}No records match.{{else}}(no records){{end}}</td></tr>{{end}}

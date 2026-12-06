@@ -157,6 +157,25 @@ table.records .acts a { margin-right: 8px; font-size: 13px; }
 .type.t-NS, .type.t-SOA { background: var(--raised); color: var(--muted); }
 details.advanced > summary, .side-col details > summary { cursor: pointer; color: var(--muted); }
 
+/* the record page */
+form.card.main-col { gap: 14px; }
+.type-tabs .tab-sep { width: 1px; height: 22px; background: var(--line-2); margin: 0 4px; align-self: center; }
+.check { display: flex; align-items: center; gap: 8px; }
+.check label { margin: 0; color: var(--text); font-size: 14px; }
+fieldset.choices { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+fieldset.choices legend { padding: 0; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+label.choice { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-s);
+               color: var(--text); font-size: 14px; cursor: pointer; }
+label.choice:has(input:checked) { border-color: var(--accent); background: #10283A; }
+label.choice b { display: block; font-weight: 500; }
+label.choice .muted { font-size: 12px; }
+.side-col.preview { flex: 1 1 380px; gap: 12px; }
+.preview pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+ul.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.meter { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: var(--line); }
+.meter > span { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+table.records td.ttl { white-space: nowrap; }
+
 /* narrow screens */
 @media (max-width: 640px) {
   header, .subnav { padding-left: 16px; padding-right: 16px; }
