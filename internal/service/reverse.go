@@ -28,7 +28,8 @@ func ReverseZones(prefix string) ([]string, error) {
 		step = 8
 		if bits > 24 {
 			return nil, invalid("a /%d has no reverse zone of its own: in-addr.arpa zones are per /8, /16 or /24 — "+
-				"create the /24 zone if you hold it, or ask whoever holds the /24 to delegate it (RFC 2317)", bits)
+				"create the /24 zone if you hold it; if the /24's holder delegated this block to you (RFC 2317), "+
+				"create the zone by the name they delegated, e.g. %s", bits, rfc2317Name(n, bits))
 		}
 	}
 	if bits < step {
@@ -44,6 +45,14 @@ func ReverseZones(prefix string) ([]string, error) {
 		out = append(out, reverseZoneOf(net.IP(b), zbits))
 	}
 	return out, nil
+}
+
+// rfc2317Name is the usual RFC 2317 name of a block inside a /24
+// ("192.0.2.64/26" → 64-26.2.0.192.in-addr.arpa): the holder of the /24
+// picks the name, this is only the common form.
+func rfc2317Name(n *net.IPNet, bits int) string {
+	v4 := n.IP.To4()
+	return fmt.Sprintf("%d-%d.%d.%d.%d.in-addr.arpa", v4[3], bits, v4[2], v4[1], v4[0])
 }
 
 func normIP(ip net.IP) net.IP {
@@ -119,13 +128,21 @@ func (s *Service) PTRZone(a Actor, addr string) (string, error) {
 	if err != nil {
 		return "", invalid("%q: %v", addr, err)
 	}
-	inv, err := s.inventory(s.cfg())
+	cfg := s.cfg()
+	inv, err := s.inventory(cfg)
 	if err != nil {
 		return "", err
 	}
 	zone := ownerZone(inv, rev)
 	if zone != "" && s.authZone(a, zone) == nil {
-		return zone, nil
+		z := inv.ZoneByName(zone)
+		if s.fileEditor(cfg).CanEdit(z) || s.recordEditor(cfg).CanEdit(z) {
+			return zone, nil
+		}
+		if a.Role == RoleAdmin {
+			return "", invalid("the PTR of %s goes in %s, which isn't enabled for editing here — enable it (its zone page, or goddns zone enable %s) and try again", ip, zone, zone)
+		}
+		return "", invalid("the PTR of %s goes in %s, which can't be edited here — ask the administrator", ip, zone)
 	}
 	if a.Role != RoleAdmin {
 		return "", invalid("none of your zones holds the reverse record of %s (%s)", ip, rev)
@@ -161,25 +178,79 @@ func (s *Service) ptrWarnings(a Actor, p *dns.PTR) []string {
 	if err != nil {
 		return []string{fmt.Sprintf("couldn't read %s to check that %s points back to %s", fz, p.Ptr, ip)}
 	}
-	for _, r := range recs {
-		if !strings.EqualFold(r.Header().Name, p.Ptr) {
-			continue
-		}
-		switch x := r.(type) {
-		case *dns.A:
-			if x.A.Equal(ip) {
-				return nil
-			}
-		case *dns.AAAA:
-			if x.AAAA.Equal(ip) {
-				return nil
-			}
+	for _, addr := range addrsIn(recs, p.Ptr) {
+		if addr.Equal(ip) {
+			return nil
 		}
 	}
 	typ := "A"
 	if ip.To4() == nil {
 		typ = "AAAA"
 	}
-	return []string{fmt.Sprintf("%s has no %s record for %s in %s — mail servers check that the name points back to the address (forward-confirmed reverse DNS): add %s %s %s there too",
-		p.Ptr, typ, ip, fz, p.Ptr, typ, ip)}
+	return []string{fmt.Sprintf("couldn't confirm that %s points back to %s: %s has no %s record for it — mail servers check that the name points back to the address (forward-confirmed reverse DNS): add %s %s %s there too",
+		p.Ptr, ip, fz, typ, p.Ptr, typ, ip)}
+}
+
+// addrsIn is what name resolves to inside one zone's records: its A/AAAA,
+// through CNAMEs inside the zone, or a wildcard when the name has no records
+// of its own (the closest "*." above it).
+func addrsIn(recs []dns.RR, name string) []net.IP {
+	byName := map[string][]dns.RR{}
+	for _, r := range recs {
+		k := dns.CanonicalName(r.Header().Name)
+		byName[k] = append(byName[k], r)
+	}
+	name = dns.CanonicalName(name)
+	for hop := 0; hop < 8; hop++ {
+		rs := byName[name]
+		if len(rs) == 0 { // a wildcard answers names with no records of their own
+			for l := dns.Split(name); len(l) > 1 && len(rs) == 0; l = l[1:] {
+				rs = byName["*."+name[l[1]:]]
+			}
+		}
+		var out []net.IP
+		next := ""
+		for _, r := range rs {
+			switch x := r.(type) {
+			case *dns.A:
+				out = append(out, x.A)
+			case *dns.AAAA:
+				out = append(out, x.AAAA)
+			case *dns.CNAME:
+				next = dns.CanonicalName(x.Target)
+			}
+		}
+		if next == "" {
+			return out
+		}
+		name = next
+	}
+	return nil
+}
+
+// shadowWarning: a record whose name is inside a more specific zone served
+// here is never answered from this one (BIND answers from the most specific
+// zone). Only admins get that far (a user's record must belong to the zone
+// itself); the delegation records a parent keeps — NS/DS at the child's
+// apex, A/AAAA glue — are left alone.
+func (s *Service) shadowWarning(zone string, rr dns.RR) string {
+	inv, err := s.inventory(s.cfg())
+	if err != nil {
+		return ""
+	}
+	h := rr.Header()
+	oz := ownerZone(inv, h.Name)
+	if oz == "" || oz == NormZone(zone) {
+		return ""
+	}
+	switch h.Rrtype {
+	case dns.TypeA, dns.TypeAAAA:
+		return ""
+	case dns.TypeNS, dns.TypeDS:
+		if dns.CanonicalName(h.Name) == dns.CanonicalName(oz) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s is inside %s, also served here — BIND answers it from %s, so this record in %s is never seen: add it to %s instead",
+		h.Name, oz, oz, NormZone(zone), oz)
 }

@@ -647,6 +647,9 @@ func (s *Service) CheckRecord(a Actor, zone, old, line string) ([]string, error)
 	if p, ok := rr.(*dns.PTR); ok {
 		warns = append(warns, s.ptrWarnings(a, p)...)
 	}
+	if w := s.shadowWarning(zone, rr); w != "" {
+		warns = append(warns, w)
+	}
 	if txt, ok := rr.(*dns.TXT); ok && strings.HasPrefix(strings.Join(txt.Txt, ""), "v=DMARC1") && !strings.HasPrefix(name, "_dmarc.") {
 		warns = append(warns, "a DMARC record only counts at _dmarc.<domain> — this one is at "+name)
 	}

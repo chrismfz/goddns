@@ -97,8 +97,10 @@ func ptrRig(t *testing.T, recs map[string][]string) *Service {
 		{Name: "example.com", Type: "master", Path: "/x/fwd"},
 		{Name: "0.192.in-addr.arpa", Type: "master", Path: "/x/r16"},
 		{Name: "2.0.192.in-addr.arpa", Type: "master", Path: "/x/r24"},
+		{Name: "5.0.192.in-addr.arpa", Type: "master", Path: "/x/r24b"}, // served, not enabled for editing
 	}}
 	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	s.cfg().EditableZones = []string{"example.com", "0.192.in-addr.arpa", "2.0.192.in-addr.arpa"}
 	s.ZoneRecords = func(_ *config.Config, zone string) ([]dns.RR, error) {
 		var out []dns.RR
 		for _, l := range recs[NormZone(zone)] {
@@ -122,6 +124,10 @@ func TestPTRZone(t *testing.T) {
 	}
 	if _, err := s.PTRZone(who, "198.51.100.1"); !IsInvalid(err) || !strings.Contains(err.Error(), "198.51.100.0/24") {
 		t.Fatalf("no zone: %v", err)
+	}
+	// served here but not enabled for editing: say so, never "only dynamic zones"
+	if _, err := s.PTRZone(who, "192.0.5.9"); !IsInvalid(err) || !strings.Contains(err.Error(), "goddns zone enable 5.0.192.in-addr.arpa") {
+		t.Fatalf("not editable: %v", err)
 	}
 	if _, err := s.PTRZone(who, "nope"); !IsInvalid(err) {
 		t.Fatalf("not an IP: %v", err)
@@ -172,7 +178,41 @@ func TestZoneCreateFromPrefix(t *testing.T) {
 	if _, err := s.ZoneCreate(who, "198.51.100.0/23", nil, "", false); !IsInvalid(err) || !strings.Contains(err.Error(), "101.51.198.in-addr.arpa") {
 		t.Fatalf("two zones: %v", err)
 	}
-	if _, err := s.ZoneCreate(who, "192.0.2.0/26", nil, "", false); !IsInvalid(err) || !strings.Contains(err.Error(), "RFC 2317") {
+	if _, err := s.ZoneCreate(who, "192.0.2.64/26", nil, "", false); !IsInvalid(err) || !strings.Contains(err.Error(), "RFC 2317") || !strings.Contains(err.Error(), "64-26.2.0.192.in-addr.arpa") {
 		t.Fatalf("/26: %v", err)
+	}
+}
+
+// The forward check follows CNAMEs and wildcards inside the host's zone.
+func TestPTRForwardCNAMEAndWildcard(t *testing.T) {
+	s := ptrRig(t, map[string][]string{"example.com": {
+		"mx.example.com. 300 IN CNAME real.example.com.", "real.example.com. 300 IN A 192.0.2.9",
+		"*.dyn.example.com. 300 IN A 192.0.2.9",
+		"loop.example.com. 300 IN CNAME loop.example.com.",
+	}})
+	zone := "2.0.192.in-addr.arpa"
+	for _, host := range []string{"mx.example.com.", "x.dyn.example.com.", "a.b.dyn.example.com."} {
+		if w, err := s.CheckRecord(who, zone, "", "9.2.0.192.in-addr.arpa. 300 IN PTR "+host); err != nil || len(w) != 0 {
+			t.Errorf("%s: %v %v", host, w, err)
+		}
+	}
+	if w, _ := s.CheckRecord(who, zone, "", "9.2.0.192.in-addr.arpa. 300 IN PTR loop.example.com."); len(w) != 1 {
+		t.Fatalf("CNAME loop: %v", w)
+	}
+}
+
+// A record that belongs to a more specific zone served here is never seen
+// from the parent: warned (delegation NS and glue excepted).
+func TestShadowWarning(t *testing.T) {
+	s := ptrRig(t, nil)
+	parent := "0.192.in-addr.arpa"
+	w, _ := s.CheckRecord(who, parent, "", "9.2.0.192.in-addr.arpa. 300 IN PTR mail.other.net.")
+	if len(w) != 1 || !strings.Contains(w[0], "add it to 2.0.192.in-addr.arpa instead") {
+		t.Fatalf("shadowed PTR: %v", w)
+	}
+	for _, line := range []string{"2.0.192.in-addr.arpa. 300 IN NS ns1.other.net.", "9.4.0.192.in-addr.arpa. 300 IN PTR mail.other.net."} {
+		if w, _ := s.CheckRecord(who, parent, "", line); len(w) != 0 && strings.Contains(strings.Join(w, ""), "never seen") {
+			t.Errorf("%s: %v", line, w)
+		}
 	}
 }
