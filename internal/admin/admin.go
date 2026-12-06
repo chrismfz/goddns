@@ -846,6 +846,8 @@ func recordViews(recs []store.Record) []recordView {
 		rv = append(rv, recordView{
 			FQDN: rec.FQDN, Zone: rec.Zone, TTL: rec.TTL, LastIP: rec.LastIP,
 			LastChange: stampTime(rec.LastUpdate), LastSeen: stampTime(rec.LastSeen), State: state,
+			ChangeAgo: agoText(rec.LastUpdate), SeenAgo: agoText(rec.LastSeen),
+			Quiet: !rec.LastSeen.IsZero() && time.Since(rec.LastSeen) > quietAfter,
 		})
 	}
 	return rv
@@ -853,7 +855,76 @@ func recordViews(recs []store.Record) []recordView {
 
 type recordView struct {
 	FQDN, Zone, LastIP, LastChange, LastSeen, State string
+	ChangeAgo, SeenAgo                              string // "4 min ago"; "" = never
+	Quiet                                           bool   // the router hasn't called for quietAfter
 	TTL                                             uint32
+}
+
+// quietAfter is how long a DynDNS name's router may stay silent before the
+// overview flags it ("router quiet?"): routers call at least daily.
+const quietAfter = 7 * 24 * time.Hour
+
+// agoText is a time as people say it: "just now", "12 min ago", "3 h ago",
+// "2 days ago"; "" for the zero time (never).
+func agoText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
+}
+
+// zoneCardView is a ZoneCard with its time as people read it.
+type zoneCardView struct {
+	service.ZoneCard
+	Ago string
+}
+
+// overview fills the overview section (zone cards, DynDNS, recent changes)
+// shared by the admin dashboard and a user's home page.
+func (h *Handler) overview(a service.Actor, recs []store.Record, data map[string]any) error {
+	cards, err := h.svc.ZoneCards(a)
+	if err != nil {
+		return err
+	}
+	view := func(cs []service.ZoneCard, lines int) []zoneCardView {
+		out := make([]zoneCardView, len(cs))
+		for i, c := range cs {
+			if len(c.Added) > lines {
+				c.Added = c.Added[:lines]
+			}
+			if len(c.Removed) > lines {
+				c.Removed = c.Removed[:lines]
+			}
+			out[i] = zoneCardView{ZoneCard: c, Ago: agoText(c.Changed)}
+		}
+		return out
+	}
+	rv := recordViews(recs)
+	quiet := 0
+	for _, r := range rv {
+		if r.Quiet {
+			quiet++
+		}
+	}
+	data["Cards"], data["Recent"], data["Records"], data["Quiet"] = view(cards, 3), view(service.RecentChanges(cards, 6), 2), rv, quiet
+	data["CanDDNS"] = a.Role == service.RoleAdmin || len(cards) > 0
+	switch len(cards) {
+	case 0:
+	case 1:
+		data["AddHref"] = "/zone/record/form?" + url.Values{"zone": {cards[0].Name}, "type": {"A"}}.Encode()
+	default:
+		data["AddHref"] = "/zones"
+	}
+	return nil
 }
 
 type proxyView struct {
@@ -908,7 +979,6 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 		return
 	}
 	stamp := stampTime
-	rv := recordViews(recs)
 
 	// Which vhosts goddns owns (proxy.d/ fragments) — those get edit/del
 	// controls; base-config vhosts stay read-only. Best-effort: on any error
@@ -936,12 +1006,11 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 		}
 	}
 
-	render(w, dashTmpl, map[string]any{
+	data := map[string]any{
 		"Version":    h.version,
 		"User":       user,
 		"Active":     "dash",
 		"CSRF":       h.csrfFor(user),
-		"Records":    rv,
 		"Proxies":    pv,
 		"ProxyOn":    cfg.ProxyEnabled,
 		"ProxyEdit":  h.svc.VhostEditing(),
@@ -949,7 +1018,14 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 		"HasStats":   len(ps) > 0,
 		"HasAccess":  cfg.AccessLog != "",
 		"HasEvent":   cfg.LogFile != "",
-	})
+	}
+	if err := h.overview(a, recs, data); err != nil {
+		log.Printf("admin: overview: %v", err) // the page still shows DynDNS and the proxies
+		data["Records"], data["Cards"], data["Recent"] = recordViews(recs), []zoneCardView{}, []zoneCardView{}
+		data["CanDDNS"] = true
+		data["OverviewErr"] = "The zone list couldn't be read from BIND's config: " + err.Error()
+	}
+	render(w, dashTmpl, data)
 }
 
 type trafficView struct {

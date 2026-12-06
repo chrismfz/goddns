@@ -1,9 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/miekg/dns"
+
+	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/named"
 )
 
 func rrs(t *testing.T, lines ...string) []dns.RR {
@@ -74,5 +78,43 @@ func TestSPFLookupsOf(t *testing.T) {
 	}
 	if n := SPFLookupsOf("www.example.com. 60 IN A 192.0.2.1", "example.com"); n != -1 {
 		t.Fatalf("not spf: %d", n)
+	}
+}
+
+// The overview's zone cards come from the stored snapshots alone.
+func TestZoneCards(t *testing.T) {
+	s, _, _, _ := newSvc(t, "")
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}, {Name: "example.org", Type: "master", Path: "/x/b"}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	soa := "example.com. 60 IN SOA ns.example.net. h.example.com. %d 1 2 3 4\n"
+	if _, err := s.store.SnapshotPut("example.com", 1, fmt.Sprintf(soa, 1)+"example.com. 60 IN MX 10 mail.example.com.\n", 50); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.SnapshotPut("example.com", 2, fmt.Sprintf(soa, 2)+"example.com. 60 IN MX 10 mail.example.com.\nexample.com. 60 IN TXT \"v=spf1 mx -all\"\n", 50); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := s.ZoneCards(who)
+	if err != nil || len(cards) != 2 {
+		t.Fatalf("cards: %v %v", cards, err)
+	}
+	c := cards[0]
+	if c.Name != "example.com" || !c.Snapshot || c.Serial != 2 || c.Records != 2 || !c.HasMail || !c.Mail.SPF ||
+		c.FromSerial != 1 || len(c.Added) != 1 || len(c.Removed) != 0 {
+		t.Fatalf("example.com: %+v", c)
+	}
+	if o := cards[1]; o.Name != "example.org" || o.Snapshot || o.HasMail {
+		t.Fatalf("example.org (no history): %+v", o)
+	}
+	if r := RecentChanges(cards, 5); len(r) != 1 || r[0].Name != "example.com" {
+		t.Fatalf("recent: %+v", r)
+	}
+	// a user sees only granted zones; a role-less actor nothing
+	s.UserAdd(who, "ann", "annpass1234", RoleUser)
+	s.Grant(who, "ann", "example.org")
+	if uc, err := s.ZoneCards(Actor{User: "ann", Role: RoleUser}); err != nil || len(uc) != 1 || uc[0].Name != "example.org" {
+		t.Fatalf("user cards: %v %v", uc, err)
+	}
+	if _, err := s.ZoneCards(Actor{User: "x"}); !IsForbidden(err) {
+		t.Fatalf("no role: %v", err)
 	}
 }
