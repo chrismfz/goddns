@@ -923,6 +923,13 @@ func (h *Handler) overview(a service.Actor, recs []store.Record, data map[string
 		}
 	}
 	data["Cards"], data["Recent"], data["Records"], data["Quiet"] = view(cards, 3), view(service.RecentChanges(cards, 6), 2), rv, quiet
+	var quietNames []string
+	for _, r := range rv {
+		if r.Quiet {
+			quietNames = append(quietNames, r.FQDN)
+		}
+	}
+	data["Attention"] = service.Attention(cards, quietNames)
 	data["CanDDNS"] = a.Role == service.RoleAdmin || len(cards) > 0
 	switch len(cards) {
 	case 0:
@@ -959,31 +966,6 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), units[exp])
-}
-
-func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a service.Actor) {
-	user := a.User
-	cfg := h.cfg()
-	recs, err := h.svc.DDNSList(a)
-	if err != nil {
-		http.Error(w, "store error", http.StatusInternalServerError)
-		log.Printf("admin: list: %v", err)
-		return
-	}
-	data := map[string]any{
-		"Version":    h.version,
-		"User":       user,
-		"Active":     "dash",
-		"CSRF":       h.csrfFor(user),
-		"ProxyCount": len(cfg.ProxyHosts()),
-	}
-	if err := h.overview(a, recs, data); err != nil {
-		log.Printf("admin: overview: %v", err) // the page still shows DynDNS and the proxies
-		data["Records"], data["Cards"], data["Recent"] = recordViews(recs), []zoneCardView{}, []zoneCardView{}
-		data["CanDDNS"] = true
-		data["OverviewErr"] = "The zone list couldn't be read from BIND's config: " + err.Error()
-	}
-	render(w, dashTmpl, data)
 }
 
 type trafficView struct {

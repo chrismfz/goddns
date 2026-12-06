@@ -22,6 +22,7 @@ type ZoneCard struct {
 	Records  int
 	Mail     MailSetup
 	HasMail  bool // the zone has mail at all (an MX or any SPF/DKIM/DMARC)
+	Dynamic  bool // updated over RFC 2136 (journal), not a hand-kept file
 
 	// The latest change: the newest two snapshots' difference, SOA dropped.
 	FromSerial     uint32
@@ -32,6 +33,7 @@ type ZoneCard struct {
 // here for an admin, the granted ones for a user.
 func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 	var zones []string
+	dynamic := map[string]bool{}
 	switch a.Role {
 	case RoleAdmin:
 		inv, err := s.inventory(s.cfg())
@@ -43,6 +45,7 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 			if n := NormZone(z.Name); hasHistory(z) && !seen[n] { // once, even if in several views
 				seen[n] = true
 				zones = append(zones, n)
+				dynamic[n] = z.Kind() == "dynamic"
 			}
 		}
 		sort.Strings(zones)
@@ -57,7 +60,9 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 	}
 	cards := make([]ZoneCard, 0, len(zones))
 	for _, z := range zones {
-		cards = append(cards, s.zoneCard(z))
+		c := s.zoneCard(z)
+		c.Dynamic = dynamic[z]
+		cards = append(cards, c)
 	}
 	return cards, nil
 }
