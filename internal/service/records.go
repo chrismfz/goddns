@@ -14,6 +14,7 @@ import (
 	"github.com/chrismfz/goddns/internal/recordmut"
 	"github.com/chrismfz/goddns/internal/store"
 	"github.com/chrismfz/goddns/internal/zoned"
+	"github.com/chrismfz/goddns/internal/zonefile"
 )
 
 // Record edit actions.
@@ -334,14 +335,20 @@ func (s *Service) restoreStatic(a Actor, cfg *config.Config, fed *filezone.Edito
 		if errors.Is(err, ddns.ErrChanged) {
 			return invalid("%s changed since this was computed — nothing was written; reload and try again", zone)
 		}
+		var unsafe *zonefile.UnsafeError
+		if errors.As(err, &unsafe) {
+			return invalid("this can't be done line by line in the zone file (%s) — nothing was written; do it by hand or with goddns zone edit", unsafe.Reason)
+		}
 		if err != nil {
 			return err
 		}
 		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
 		return nil
 	}
-	if !apply {
-		return out, run(false)
+	// The preview runs every check the write will (the guards, the surgical
+	// subset, checkzone): a restore refused there leaves no restore point.
+	if err := run(false); err != nil || !apply {
+		return out, err
 	}
 	// The restore point: the zone as it is now, refused if it can't be kept.
 	var serial uint32

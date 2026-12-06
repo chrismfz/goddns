@@ -80,7 +80,7 @@ type Response struct {
 type Server struct {
 	Cfg     func() (*config.Config, error)
 	PeerGID int                                   // >0: require the connecting peer be uid 0 or this gid (SO_PEERCRED)
-	editor  func(*config.Config) *filezone.Editor // tests override; nil = from cfg
+	Editor  func(*config.Config) *filezone.Editor // tests override (also other packages' tests); nil = from cfg
 	zoneMgr func(*config.Config) *zonemgr.Manager // tests override; nil = zonemgr.ForConfig
 }
 
@@ -202,18 +202,19 @@ func (s *Server) process(req Request) Response {
 	// Audit on the helper's own side: the daemon's audit log is the thing assumed
 	// compromised in this threat model, so the root writer records what it applied.
 	if req.Apply {
+		// the parsed records — what was applied — not the daemon's text
 		if req.Action == "replace" {
-			log.Printf("zoned-audit: replace zone=%s old=%q rr=%q serial=%d backup=%s", req.Zone, req.Old, req.RR, res.Serial, res.Backup)
+			log.Printf("zoned-audit: replace zone=%s old=%q rr=%q serial=%d backup=%s", req.Zone, ops[1].RR.String(), rr.String(), res.Serial, res.Backup)
 		} else {
-			log.Printf("zoned-audit: %s zone=%s rr=%q serial=%d backup=%s", req.Action, req.Zone, req.RR, res.Serial, res.Backup)
+			log.Printf("zoned-audit: %s zone=%s rr=%q serial=%d backup=%s", req.Action, req.Zone, rr.String(), res.Serial, res.Backup)
 		}
 	}
 	return Response{OK: true, Added: res.Added, Removed: res.Removed, Serial: res.Serial, Backup: res.Backup}
 }
 
 func (s *Server) editorFor(cfg *config.Config) *filezone.Editor {
-	if s.editor != nil {
-		return s.editor(cfg)
+	if s.Editor != nil {
+		return s.Editor(cfg)
 	}
 	return &filezone.Editor{
 		NamedConf: cfg.NamedConf, DNSServer: cfg.DNSServer,
@@ -235,6 +236,7 @@ func (s *Server) processBatch(req Request) Response {
 		return Response{Error: fmt.Sprintf("a batch has 1-%d operations (got %d)", maxBatch, len(req.Ops)), Refused: true}
 	}
 	ops := make([]ddns.Op, 0, len(req.Ops))
+	applied := make([]string, 0, len(req.Ops)) // what is audited: the parsed records, not the daemon's text
 	for i, o := range req.Ops {
 		rr, err := filezone.ParseRR(o.RR, req.Zone)
 		if err != nil {
@@ -248,6 +250,7 @@ func (s *Server) processBatch(req Request) Response {
 		default:
 			return Response{Error: fmt.Sprintf("op %d: action %q (a batch has add/del)", i, o.Action), Refused: true}
 		}
+		applied = append(applied, o.Action+" "+rr.String())
 	}
 	ops = filezone.Guarded(ops)
 	ed := s.editorFor(cfg)
@@ -269,8 +272,8 @@ func (s *Server) processBatch(req Request) Response {
 	}
 	if req.Apply {
 		log.Printf("zoned-audit: batch zone=%s ops=%d serial=%d backup=%s", req.Zone, len(req.Ops), res.Serial, res.Backup)
-		for _, o := range req.Ops {
-			log.Printf("zoned-audit: batch zone=%s %s %q", req.Zone, o.Action, o.RR)
+		for _, l := range applied {
+			log.Printf("zoned-audit: batch zone=%s %q", req.Zone, l)
 		}
 	}
 	return Response{OK: true, Added: res.Added, Removed: res.Removed, Serial: res.Serial, Backup: res.Backup}

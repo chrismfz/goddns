@@ -34,7 +34,7 @@ func testServer(t *testing.T, editable []string) (string, string) {
 
 	srv := &Server{
 		Cfg: func() (*config.Config, error) { return cfg, nil },
-		editor: func(*config.Config) *filezone.Editor {
+		Editor: func(*config.Config) *filezone.Editor {
 			return &filezone.Editor{
 				Editable: cfg.EditableZones, LockDir: filepath.Join(dir, "l"), BackupDir: filepath.Join(dir, "b"),
 				HostPanel: func() string { return "" }, // hermetic

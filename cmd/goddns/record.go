@@ -171,10 +171,11 @@ func cmdRecordFile(cfg *config.Config, zone string, ops []ddns.Op, yes bool) {
 	fmt.Printf("edited %s (serial %d) — backup %s\n", res.File, res.Serial, res.Backup)
 }
 
-// cmdRecordRestore rolls a dynamic zone back to a Phase-1 snapshot. With no id
-// it lists the zone's snapshots; with an id it previews the forward delta that
-// re-creates that snapshot's records and, on confirm, applies it as one signed
-// UPDATE (which snapshots-before, so the restore is itself undoable).
+// cmdRecordRestore rolls a zone (dynamic, or an enabled static one) back to a
+// Phase-1 snapshot. With no id it lists the zone's snapshots; with an id it
+// previews the forward delta that re-creates that snapshot's records and, on
+// confirm, applies it through service.Restore (snapshotted first, so the
+// restore is itself undoable).
 //
 //	goddns record restore <zone>          list snapshots to choose from
 //	goddns record restore <zone> <id>     restore that snapshot
@@ -209,43 +210,45 @@ func cmdRecordRestore(cfg *config.Config, rest []string, yes bool) {
 	if _, err := fmt.Sscan(rest[1], &id); err != nil || id <= 0 {
 		fatal("invalid snapshot id %q", rest[1])
 	}
-	snap, ok, err := st.SnapshotByID(id)
-	if err != nil {
-		fatal("read snapshot #%d: %v", id, err)
-	}
-	if !ok {
-		fatal("no snapshot #%d", id)
-	}
-	if !strings.EqualFold(strings.TrimSuffix(snap.Zone, "."), strings.TrimSuffix(zone, ".")) {
-		fatal("snapshot #%d is for zone %q, not %q", id, snap.Zone, zone)
-	}
+	// Through the service, like every operator action: it picks the way the
+	// zone is written (a signed UPDATE for a dynamic zone, one surgical file
+	// write for an enabled static one) and audits it.
+	cfg.ZonedSocket = "" // the console is root: act directly, not through the helper
+	svc := service.New(func() *config.Config { return cfg }, st)
+	defer withAccounts(cfg, st, svc)()
+	logf, closeLog := cliAuditLog(cfg)
+	defer closeLog()
+	svc.Logf = logf
+	a := cliActor()
 
-	ed := service.RecordEditor(cfg, st)
-	ops, res, err := ed.RestorePlan(zone, snap.Content)
+	res, err := svc.Restore(a, zone, id, false)
 	if err != nil {
 		fatal("%v", err)
 	}
-	if len(ops) == 0 {
-		fmt.Printf("%s already matches snapshot #%d — nothing to restore\n", zone, id)
-		return
-	}
 	fmt.Printf("restore %s to snapshot #%d (serial %d, %s):\n",
-		zone, id, snap.Serial, snap.TakenAt.Format("2006-01-02 15:04:05"))
-	printRecordDiff(res)
+		zone, id, res.Snapshot.Serial, res.Snapshot.TakenAt.Format("2006-01-02 15:04:05"))
+	for _, l := range res.Removed {
+		fmt.Printf("- %s\n", l)
+	}
+	for _, l := range res.Added {
+		fmt.Printf("+ %s\n", l)
+	}
 	fmt.Println("(SOA & DNSSEC are left to BIND — the serial moves forward)")
 	if !yes && !confirmPrompt("restore "+zone+"?") {
 		fmt.Println("aborted")
 		return
 	}
-
-	res, err = ed.Apply(zone, ops)
+	res, err = svc.Restore(a, zone, id, true)
 	if err != nil {
 		fatal("restore: %v", err)
 	}
-	cliAudit(cfg, "record-restore zone=%s snapshot=%d key=%s pre-snapshot=%d via=cli", res.Zone, id, res.Key, res.Snapshot)
-	fmt.Printf("restored %s (key %s)", res.Zone, res.Key)
-	if res.Snapshot != 0 {
-		fmt.Printf(" — pre-restore snapshot #%d taken; this restore is itself undoable", res.Snapshot)
+	if res.Static {
+		fmt.Printf("restored %s in its file (serial %d) — backup %s", res.Zone, res.Serial, res.Backup)
+	} else {
+		fmt.Printf("restored %s (key %s)", res.Zone, res.Key)
+	}
+	if res.PreSnapshot != 0 {
+		fmt.Printf(" — pre-restore snapshot #%d taken; this restore is itself undoable", res.PreSnapshot)
 	}
 	fmt.Println()
 }

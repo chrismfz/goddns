@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
+	"github.com/chrismfz/goddns/internal/zoned"
 )
 
 func form(typ, name string, kv ...string) RecordForm {
@@ -423,11 +426,53 @@ func TestRestoreStatic(t *testing.T) {
 		rrs, err := live()
 		return append(rrs, mustNewRR(t, "gone.example. 60 IN A 4.4.4.4")), err
 	}
+	nSnaps := func() int { l, _ := s.store.SnapshotList("example", 100); return len(l) }
+	n := nSnaps()
 	if _, err := s.Restore(who, "example", id, true); !IsInvalid(err) || !strings.Contains(err.Error(), "changed since") {
 		t.Fatalf("stale restore: %v", err)
 	}
 	if after, _ := os.ReadFile(zp); string(after) != string(before) {
 		t.Fatal("a refused restore wrote the zone")
+	}
+	if nSnaps() != n {
+		t.Fatal("a refused restore left a pre-restore snapshot")
+	}
+}
+
+// The same restore through the goddns-zoned root helper (the daemon's path):
+// one batch request, refusals come back as 400-class errors.
+func TestRestoreStaticViaZoned(t *testing.T) {
+	s, _, _, _ := newSvc(t, `editable_zones = ["example"]`)
+	zp := staticZone(t, s, nil)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example", Type: "master", Path: zp}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	fed := s.FileEd
+	srv := &zoned.Server{Cfg: func() (*config.Config, error) { return s.cfg(), nil }, Editor: fed}
+	sock := filepath.Join(t.TempDir(), "z.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go srv.Serve(ctx, ln)
+	s.cfg().ZonedSocket = sock // a test socket, never the live one
+
+	liveRRs := []dns.RR{mustNewRR(t, "example. 60 IN SOA ns.example. host.example. 1 3 4 5 6"),
+		mustNewRR(t, "example. 60 IN NS ns.example."), mustNewRR(t, "www.example. 60 IN A 1.1.1.1")}
+	s.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return liveRRs, nil }
+	id, _ := s.store.SnapshotPut("example", 1, "example. 60 IN NS ns.example.\nwww.example. 60 IN A 2.2.2.2\n", 50)
+
+	res, err := s.Restore(who, "example", id, true)
+	if err != nil || res.Via != "zoned" || len(res.Added) != 1 || len(res.Removed) != 1 || res.PreSnapshot == 0 {
+		t.Fatalf("restore via zoned: %+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(zp); strings.Contains(string(b), "1.1.1.1") || !strings.Contains(string(b), "2.2.2.2") {
+		t.Fatalf("zone after restore:\n%s", b)
+	}
+	// the live view is now stale (still 1.1.1.1): the helper refuses, as a 400
+	if _, err := s.Restore(who, "example", id, true); !IsInvalid(err) || !strings.Contains(err.Error(), "changed since") {
+		t.Fatalf("stale restore via zoned: %v", err)
 	}
 }
 
