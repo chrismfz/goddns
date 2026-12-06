@@ -1186,7 +1186,7 @@ func (h *Handler) handleProxyDel(w http.ResponseWriter, r *http.Request, a servi
 	if !apply {
 		render(w, confirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "FQDN": res.Host, "Host": res.Host,
-			"Action": "/proxy/del", "Verb": "yes, remove",
+			"Action": "/proxy/del", "Verb": "yes, remove", "Back": "/proxy",
 			"Msg": "Remove this proxy vhost? Its " + relBase(res.File) + " fragment is deleted and the route stops on the next reload.",
 		})
 		return
@@ -1251,7 +1251,7 @@ func (h *Handler) handleRotate(w http.ResponseWriter, r *http.Request, a service
 	if r.FormValue("confirm") != "1" {
 		render(w, confirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "FQDN": store.FQDN(fqdn),
-			"Action": "/ddns/rotate", "Verb": "yes, rotate",
+			"Action": "/ddns/rotate", "Verb": "yes, rotate", "Back": "/ddns",
 			"Msg": "Rotate the token? The current token stops working immediately — update your client with the new one.",
 		})
 		return
@@ -1281,7 +1281,7 @@ func (h *Handler) handleDel(w http.ResponseWriter, r *http.Request, a service.Ac
 	if r.FormValue("confirm") != "1" {
 		render(w, confirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "FQDN": store.FQDN(fqdn),
-			"Action": "/ddns/del", "Verb": "yes, delete",
+			"Action": "/ddns/del", "Verb": "yes, delete", "Back": "/ddns",
 			"Msg": "Delete this record? Its token stops working immediately (you can re-add it later).",
 		})
 		return

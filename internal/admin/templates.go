@@ -252,7 +252,7 @@ const pages = `
 {{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}
 <input type="hidden" name="confirm" value="1">
 <button class="danger" type="submit">{{.Verb}}</button>
-<a href="/" style="margin-left:1rem;color:#9aa4b2">cancel</a>
+<a href="{{if .Back}}{{.Back}}{{else}}/{{end}}" style="margin-left:1rem;color:#9aa4b2">cancel</a>
 </form></div></main></body></html>{{end}}
 
 {{define "zones"}}{{template "head" .}}{{template "topbar" .}}

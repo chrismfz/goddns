@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/chrismfz/goddns/internal/proxy"
 )
 
 func TestTunnelPlan(t *testing.T) {
@@ -86,6 +88,12 @@ allow = ["198.51.100.0/24"]
 	if !strings.Contains(b, "ssh -N -L 15432:db1.internal:5432 ops@jump.example.net") || strings.Contains(b, "Example values") {
 		t.Error("helper ignores the form")
 	}
+	h.SetProxyStats(func() []proxy.HostStat {
+		return []proxy.HostStat{{Host: "idrac.example.net", Requests: 40, Status5xx: 3, Status4xx: 1, BytesOut: 2048}}
+	})
+	if b := do(h, "GET", "/proxy", "127.0.0.1:1", nil, cookie).Body.String(); !strings.Contains(b, "40 req · 2.0 KB out · 4xx 1 · <span class=\"warn\">5xx 3</span>") {
+		t.Error("live counters missing")
+	}
 	b = do(h, "GET", "/proxy?target=%24%28id%29", "127.0.0.1:1", nil, cookie).Body.String()
 	if !strings.Contains(b, "couldn&#39;t use the inside address") || strings.Contains(b, "$(id)") {
 		t.Error("a bad target must be refused and not echoed")
@@ -99,5 +107,8 @@ allow = ["198.51.100.0/24"]
 	rr := do(h, "POST", "/proxy/set", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "nas.example.net", "upstream": "http://10.0.0.40", "allow": "10.0.0.0/8", "confirm": "1"}, cookie)
 	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/proxy" {
 		t.Fatalf("set: %d %q", rr.Code, rr.Header().Get("Location"))
+	}
+	if b := do(h, "POST", "/proxy/del", "127.0.0.1:1", map[string]string{"csrf": csrf, "host": "nas.example.net"}, cookie).Body.String(); !strings.Contains(b, `href="/proxy" style="margin-left:1rem`) {
+		t.Error("remove confirm should cancel back to /proxy")
 	}
 }
