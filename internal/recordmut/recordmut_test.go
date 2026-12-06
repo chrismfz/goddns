@@ -1,6 +1,7 @@
 package recordmut
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -279,5 +280,37 @@ func TestBuildResult(t *testing.T) {
 		if !strings.Contains(r, "host.ddns.myip.gr.") {
 			t.Fatalf("removed the wrong record: %s", r)
 		}
+	}
+}
+
+func TestExpandRequires(t *testing.T) {
+	live := []dns.RR{
+		mustRR(t, "www.example.com. 300 IN A 192.0.2.1"),
+		mustRR(t, "www.example.com. 300 IN A 192.0.2.2"),
+		mustRR(t, "www.example.com. 300 IN AAAA 2001:db8::1"),
+		mustRR(t, "mail.example.com. 300 IN A 192.0.2.9"),
+	}
+	add := ddns.Op{Action: ddns.AddRR, RR: mustRR(t, "www.example.com. 300 IN A 192.0.2.3")}
+	ops, err := expandRequires([]ddns.Op{
+		{Action: ddns.Require, RR: mustRR(t, "WWW.example.com. 300 IN A 192.0.2.1")},
+		{Action: ddns.DelRR, RR: mustRR(t, "www.example.com. 300 IN A 192.0.2.1")},
+		add,
+	}, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the whole www/A set (both records, not AAAA, not mail) comes first
+	if len(ops) != 4 || ops[0].Action != ddns.Require || ops[1].Action != ddns.Require ||
+		ops[2].Action != ddns.DelRR || ops[3].Action != ddns.AddRR {
+		t.Fatalf("ops: %v", ops)
+	}
+	for _, op := range ops[:2] {
+		if a, ok := op.RR.(*dns.A); !ok || a.Hdr.Name != "www.example.com." {
+			t.Fatalf("prerequisite outside the www/A set: %v", op.RR)
+		}
+	}
+	// not in the live set → ErrChanged
+	if _, err := expandRequires([]ddns.Op{{Action: ddns.Require, RR: mustRR(t, "www.example.com. 300 IN A 192.0.2.7")}, add}, live); !errors.Is(err, ddns.ErrChanged) {
+		t.Fatalf("want ErrChanged, got %v", err)
 	}
 }

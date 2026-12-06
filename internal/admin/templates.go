@@ -28,9 +28,10 @@ const (
 	userHomeTmpl       = "userhome"
 	zoneConfirmTmpl    = "zoneconfirm"
 	editableConfTmpl   = "editableconfirm"
+	recordFormTmpl     = "recordform"
 )
 
-var tmpls = template.Must(template.Must(template.Must(template.New("").Parse(pages)).Parse(userPages)).Parse(zonePages))
+var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
 
@@ -428,15 +429,18 @@ This page never edits BIND — it only reads.</div>
 {{range .Records}}<tr>
 <td>{{.Name}}</td><td class="muted">{{.TTL}}</td>
 <td>{{.Type}}</td><td style="word-break:break-all">{{.Data}}</td>
-{{if $.Editable}}<td style="white-space:nowrap"><form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger" type="submit">del</button></form></td>{{end}}
+{{if $.Editable}}<td style="white-space:nowrap">{{if .Form}}<a href="/zone/record/form?zone={{$.Name}}&amp;rr={{.Full}}" style="margin-right:.4rem">edit</a>{{end}}<form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger" type="submit">del</button></form></td>{{end}}
 </tr>{{else}}<tr><td colspan="{{if .Editable}}5{{else}}4{{end}}" class="muted">(no records)</td></tr>{{end}}
 </tbody></table>
 {{if .Editable}}
-<div class="card"><form method="post" action="/zone/record"><div class="row">
+<div class="card"><div><b>add record:</b> {{range .RecordTypes}}<a class="btn" href="/zone/record/form?zone={{$.Name}}&amp;type={{.}}" style="margin-right:.5rem">{{.}}</a>{{end}}</div>
+<div style="margin-top:.4rem"><b>mail helpers:</b> {{range .Helpers}}<a href="/zone/record/form?zone={{$.Name}}&amp;type={{.}}" style="margin-right:.5rem">{{.}}</a>{{end}} <span class="muted" style="font-size:.72rem">(TXT records with the right name and syntax)</span></div>
+<details style="margin-top:.5rem"><summary class="muted" style="font-size:.8rem">advanced: a zone-file line</summary>
+<form method="post" action="/zone/record"><div class="row">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="add">
-<div style="flex:1"><label>add record (zone-file line)</label><input name="rr" placeholder="host.{{.Name}}. 60 IN A 203.0.113.9" style="width:100%"></div>
+<div style="flex:1"><input name="rr" placeholder="host.{{.Name}}. 60 IN A 203.0.113.9" style="width:100%"></div>
 <div><button type="submit">add</button></div>
-</div></form>
+</div></form></details>
 <div class="muted" style="font-size:.72rem">{{if .FileEdit}}static zone — del/add rewrite the file in place (surgical), checkzone + backup + rndc reload, with a confirm + diff. Raw whole-file edits stay on the CLI (<code>goddns zone edit</code>).{{else}}dynamic zone — edits go via a signed RFC2136 UPDATE, snapshotted first; del/add show a confirm + diff. The key's update-policy is the hard bound.{{end}}</div></div>
 {{end}}
 <div class="muted" style="font-size:.72rem;margin-top:.4rem">live via AXFR{{if .Auth}} ({{.Auth}}){{end}}.{{if not .Restricted}} CLI: <code>goddns zone {{.Name}}</code> / <code>goddns record …</code>.{{end}}</div>
@@ -494,7 +498,8 @@ This page never edits BIND — it only reads.</div>
 {{define "recordconfirm"}}{{template "head" .}}
 <header><div><span class="b">goddns admin</span> <span class="muted">confirm</span></div>
 <div><a href="/zone?name={{.Zone}}">cancel</a></div></header>
-<main><h2>{{.Action}} record in {{.Zone}}</h2>
+<main><h2>{{if eq .Action "replace"}}edit{{else}}{{.Action}}{{end}} record in {{.Zone}}</h2>
+{{range .Warnings}}<div class="card warn" style="border-color:#5a4a22">⚠ {{.}}</div>{{end}}
 <div class="card">
 <pre>{{range .Removed}}<span class="err">- {{.}}</span>
 {{end}}{{range .Added}}<span class="ok">+ {{.}}</span>
@@ -504,6 +509,7 @@ This page never edits BIND — it only reads.</div>
 <input type="hidden" name="zone" value="{{.Zone}}">
 <input type="hidden" name="action" value="{{.Action}}">
 <input type="hidden" name="rr" value="{{.RR}}">
+{{if .Old}}<input type="hidden" name="old" value="{{.Old}}">{{end}}
 <input type="hidden" name="confirm" value="1">
 <button class="{{if .Removed}}danger{{end}}" type="submit">apply</button>
 <a href="/zone?name={{.Zone}}" style="margin-left:1rem;color:#9aa4b2">cancel</a>

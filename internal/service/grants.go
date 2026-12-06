@@ -80,6 +80,10 @@ func (s *Service) grantSet(a Actor) (map[string]bool, error) {
 	return m, nil
 }
 
+// CanEditZone reports whether a may work on zone's records (an admin: any
+// zone; a user: a granted one) — for pages that only show a form.
+func (s *Service) CanEditZone(a Actor, zone string) error { return s.authZone(a, zone) }
+
 // authZone allows an admin everything and a user only a granted zone. Any
 // other role, or an empty one, is refused.
 func (s *Service) authZone(a Actor, zone string) error {

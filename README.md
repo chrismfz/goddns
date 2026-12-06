@@ -766,6 +766,28 @@ Zones listed in goddns.conf `editable_zones` (legacy) stay editable and are
 shown as such; `goddns zone enable <zone>` and then dropping it from that line
 moves one over. Zones goddns created are always editable.
 
+**Record forms in the admin UI** (any editable zone — dynamic or enabled
+static, and a granted user's own zones): a form per type — A, AAAA, CNAME, MX,
+TXT, SRV, CAA, NS, PTR — that checks the values (an IPv6 address in an A
+record, an MX priority over 65535, an SRV name that isn't `_service._proto`,
+a CAA tag ... are refused before anything happens), plus **mail helpers**:
+
+- **SPF**: who may send (MX, A, ip4/ip6 networks, provider includes) and what
+  happens to everything else (`-all` / `~all` / `?all`);
+- **DKIM**: selector + the public key pasted as your mail server shows it
+  (PEM, a `p=` value or the whole record) → `<selector>._domainkey`, split into
+  255-byte strings for you;
+- **DMARC**: policy, reports, alignment → `_dmarc`.
+
+Every row has **edit**: the form opens filled in from the record, and saving
+**replaces** it in **one** change (one UPDATE / one file write) — a new value
+that fails `checkzone` never leaves the old one deleted, and if the record
+changed meanwhile nothing is written. Before the confirm, the record is
+checked against the live zone: a CNAME sharing its name with anything else is
+refused; a second SPF at a name, an SPF needing more than 10 DNS lookups or a
+DMARC outside `_dmarc` are warnings. The confirm page shows the diff, as for
+every write. A zone-file line can still be typed under "advanced".
+
 The same `add`/`del` is in the **admin per-zone page** for enabled static zones
 (structured edits only; raw whole-file mode stays on the CLI). Every change is
 captured by the history poller (it watches static zones too), so a `nano` edit

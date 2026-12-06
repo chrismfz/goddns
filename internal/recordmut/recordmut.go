@@ -55,6 +55,12 @@ func (e *Editor) Apply(zone string, ops []ddns.Op) (*Result, error) {
 		return nil, err
 	}
 	res := buildResult(zone, key.Name, ops, live)
+	// A replace whose old record is already gone stops here, before the
+	// snapshot: nothing is written, so nothing to restore.
+	ops, err = expandRequires(ops, live)
+	if err != nil {
+		return nil, err
+	}
 
 	// Snapshot before the change is a guarantee, not best-effort: refuse to
 	// mutate if we couldn't capture a restore point.
@@ -69,7 +75,6 @@ func (e *Editor) Apply(zone string, ops []ddns.Op) (*Result, error) {
 		}
 		res.Snapshot = id
 	}
-
 	be, err := ddns.NewRFC2136(e.DNSServer, key.Name, key.Algo, key.Secret)
 	if err != nil {
 		return nil, err
@@ -78,6 +83,40 @@ func (e *Editor) Apply(zone string, ops []ddns.Op) (*Result, error) {
 		return nil, err
 	}
 	return res, nil
+}
+
+// expandRequires turns each Require into the prerequisite RFC 2136 checks:
+// the whole live RRset of that name and type (a value-dependent prerequisite
+// compares the full set), after checking the required record is in it. So
+// the UPDATE applies only if that set is still exactly what was read.
+func expandRequires(ops []ddns.Op, live []dns.RR) ([]ddns.Op, error) {
+	var out, pre []ddns.Op
+	seen := map[string]bool{}
+	for _, op := range ops {
+		if op.Action != ddns.Require {
+			out = append(out, op)
+			continue
+		}
+		want := rrKey(op.RR)
+		h := op.RR.Header()
+		found := false
+		var set []ddns.Op
+		for _, rr := range live {
+			if strings.EqualFold(rr.Header().Name, h.Name) && rr.Header().Rrtype == h.Rrtype {
+				set = append(set, ddns.Op{Action: ddns.Require, RR: rr})
+				found = found || rrKey(rr) == want
+			}
+		}
+		if !found {
+			return nil, ddns.ErrChanged
+		}
+		k := strings.ToLower(h.Name) + "/" + dns.TypeToString[h.Rrtype]
+		if !seen[k] {
+			seen[k] = true
+			pre = append(pre, set...)
+		}
+	}
+	return append(pre, out...), nil
 }
 
 // prepare reads the inventory, validates the zone, validates the ops, and
@@ -255,6 +294,7 @@ func buildResult(zone, keyName string, ops []ddns.Op, live []dns.RR) *Result {
 					res.Removed = append(res.Removed, rr.String())
 				}
 			}
+		case ddns.Require: // a check, not a change
 		}
 	}
 	return res

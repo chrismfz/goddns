@@ -209,6 +209,11 @@ func (f *File) Edit(ops []ddns.Op) ([]byte, error) {
 				}
 				del[r.start] = true
 			}
+		case ddns.Require:
+			// Checked on the file being edited, under the caller's lock.
+			if f.findExact(op.RR) == nil {
+				return nil, ddns.ErrChanged
+			}
 		default:
 			return nil, fmt.Errorf("unknown op action")
 		}

@@ -15,6 +15,11 @@ const (
 	DelRR                  // delete this exact record (name + type + rdata)
 	DelRRset               // delete the whole RRset at the record's name + type
 	DelName                // delete every record at the record's name
+	// Require: this exact record must be in the zone when the batch is
+	// applied, checked inside the same atomic write (a prerequisite of the
+	// RFC 2136 UPDATE; the locked file edit for a static zone). A batch whose
+	// requirement fails changes nothing.
+	Require
 )
 
 // Op is one operation against a zone. For DelRRset only the RR's name and type
@@ -42,15 +47,24 @@ func (u *RFC2136) Apply(zone string, ops []Op) error {
 		if op.RR == nil {
 			return fmt.Errorf("ddns: op %d has a nil RR", i)
 		}
+		// miekg's Remove/RemoveRRset/Used rewrite the header (class, TTL)
+		// of the RR they are given: work on a copy, never the caller's ops.
+		rr := dns.Copy(op.RR)
 		switch op.Action {
 		case AddRR:
-			m.Insert([]dns.RR{op.RR})
+			m.Insert([]dns.RR{rr})
 		case DelRR:
-			m.Remove([]dns.RR{op.RR})
+			m.Remove([]dns.RR{rr})
 		case DelRRset:
-			m.RemoveRRset([]dns.RR{op.RR})
+			m.RemoveRRset([]dns.RR{rr})
 		case DelName:
-			m.RemoveName([]dns.RR{op.RR})
+			m.RemoveName([]dns.RR{rr})
+		case Require:
+			// RFC 2136 §2.4.2 "RRset exists (value dependent)": the server
+			// compares the WHOLE RRset with these records (TTL 0 in the
+			// prerequisite), so callers pass every record of the set.
+			rr.Header().Ttl = 0
+			m.Used([]dns.RR{rr})
 		default:
 			return fmt.Errorf("ddns: unknown mutation action %d", op.Action)
 		}
@@ -65,11 +79,18 @@ func (u *RFC2136) Apply(zone string, ops []Op) error {
 	if err != nil {
 		return fmt.Errorf("dns exchange: %w", err)
 	}
+	if resp.Rcode == dns.RcodeNXRrset {
+		return ErrChanged
+	}
 	if resp.Rcode != dns.RcodeSuccess {
 		return fmt.Errorf("dns update rejected: %s", dns.RcodeToString[resp.Rcode])
 	}
 	return nil
 }
+
+// ErrChanged: a Require prerequisite failed — the record (set) changed since
+// it was read, so nothing was written.
+var ErrChanged = fmt.Errorf("the record changed in the meantime — nothing was written; reload and try again")
 
 // Verify probes whether the server accepts this key, by sending a TSIG-signed
 // SOA query for name (a zone the server is authoritative for) and requiring the

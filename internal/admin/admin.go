@@ -143,7 +143,7 @@ func (h *Handler) renderOpErr(w http.ResponseWriter, err error) {
 var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
-	"/zones": true, "/zone": true, "/zone/record": true, "/zone/restore": true,
+	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/zone/restore": true,
 	"/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 }
 
@@ -276,6 +276,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleZone(w, r, a)
 	case "/zone/record":
 		h.handleRecord(w, r, a)
+	case "/zone/record/form":
+		h.handleRecordForm(w, r, a)
 	case "/zone/restore":
 		h.handleRestore(w, r, a)
 	case "/passwd":
@@ -314,6 +316,7 @@ type findRow struct{ Mark, Class, Zone, Message string }
 type rrRow struct {
 	Name, Type, Data, Full string // Full = zone-file line, for the delete form
 	TTL                    uint32
+	Form                   bool // the record forms can edit it
 }
 type nsRow struct {
 	Name, Addr, Note string
@@ -398,11 +401,13 @@ func (h *Handler) handleZone(w http.ResponseWriter, r *http.Request, a service.A
 		rows = append(rows, rrRow{
 			Name: row.Name, TTL: row.TTL, Type: row.Type, Data: row.Data,
 			Full: fmt.Sprintf("%s %d IN %s %s", row.Name, row.TTL, row.Type, row.Data),
+			Form: formTypes[row.Type],
 		})
 	}
 	data := map[string]any{
 		"Version": h.version, "User": user, "Active": "zones", "Name": name, "Restricted": a.Role != service.RoleAdmin,
 		"InConf": v.Conf != nil, "Records": rows, "Count": len(v.Records),
+		"RecordTypes": service.RecordTypes, "Helpers": service.Helpers,
 	}
 	if z := v.Conf; z != nil {
 		data["Kind"] = z.Kind()
@@ -475,8 +480,26 @@ func (h *Handler) handleRecord(w http.ResponseWriter, r *http.Request, a service
 	zone := strings.TrimSpace(r.FormValue("zone"))
 	action := r.FormValue("action")
 	line := strings.TrimSpace(r.FormValue("rr"))
+	old := strings.TrimSpace(r.FormValue("old"))
 	apply := r.FormValue("confirm") == "1"
-	res, err := h.svc.EditRecord(a, zone, action, line, apply)
+	// An added (or replacing) record is checked against the live zone first,
+	// on the preview and again on apply: a CNAME conflict is refused, the
+	// rest are warnings on the confirm page.
+	var warns []string
+	if action == service.ActionAdd || action == service.ActionReplace {
+		var err error
+		if warns, err = h.svc.CheckRecord(a, zone, old, line); err != nil {
+			h.renderOpErr(w, err)
+			return
+		}
+	}
+	var res *service.RecordResult
+	var err error
+	if action == service.ActionReplace {
+		res, err = h.svc.ReplaceRecord(a, zone, old, line, apply)
+	} else {
+		res, err = h.svc.EditRecord(a, zone, action, line, apply)
+	}
 	if err != nil {
 		h.renderOpErr(w, err)
 		return
@@ -484,12 +507,21 @@ func (h *Handler) handleRecord(w http.ResponseWriter, r *http.Request, a service
 	if !apply {
 		render(w, recordConfirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(user), "Zone": zone,
-			"Action": action, "RR": line, "Added": res.Added, "Removed": res.Removed,
+			"Action": action, "RR": line, "Old": old, "Added": res.Added, "Removed": res.Removed, "Warnings": warns,
 		})
 		return
 	}
 	http.Redirect(w, r, "/zone?name="+url.QueryEscape(zone), http.StatusSeeOther)
 }
+
+// formTypes are the record types the forms can edit (the rest: a raw line).
+var formTypes = func() map[string]bool {
+	m := map[string]bool{}
+	for _, t := range service.RecordTypes {
+		m[t] = true
+	}
+	return m
+}()
 
 // handleZoneEditable turns in-place editing of a static zone on or off
 // (admin only; /zone/editable is not a user path). Two-phase like the other

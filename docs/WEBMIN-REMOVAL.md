@@ -55,9 +55,18 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       144 files, verified, next to Webmin's `configs-*` (untouched).
       Both jobs run side by side until the cut-over; Webmin's is turned off
       then.
-- [ ] **Record forms**: add / edit / delete per type (A, AAAA, CNAME, MX, TXT,
+- [x] **Record forms**: add / edit / delete per type (A, AAAA, CNAME, MX, TXT,
       SRV, CAA, PTR, NS) instead of raw zone-file lines; helpers with syntax
       checks for MX, SPF, DKIM, DMARC.
+      Built: per-type forms + SPF/DKIM/DMARC helpers (no JS), edit = one
+      atomic replace (service + zoned `replace`, refuses a stale old record),
+      CNAME-conflict refusal and SPF/DMARC warnings against the live zone.
+      Review (#86) fixed: the stale-check is inside the write (`ddns.Require`:
+      RFC 2136 prerequisite / locked file check), exact TXT round trip, the
+      API add runs the same checks. Re-review fixed: multi-line TXT never
+      silently shortened, TTL-vs-RRset warning, one AXFR less per apply.
+      Deployed 2026-12-06 (goddns 2026.12.06-1.163825): every static zone
+      byte-identical before/after, config unchanged.
 - [ ] **Reverse zones**: wizard from a prefix (IPv4 /24, IPv6 nibble zones) to
       the zone name; PTR helper (IP + hostname → PTR in the right zone).
       Enable the existing reverse zones for editing.
