@@ -66,7 +66,17 @@ func (s *Service) ReplaceRecord(a Actor, zone, oldLine, newLine string, apply bo
 	return s.edit(a, zone, ActionReplace, oldLine, newLine, apply)
 }
 
-func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*RecordResult, error) {
+func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (_ *RecordResult, err error) {
+	// A write that passed the role and field checks but was refused by the
+	// zone (checkzone, the surgical subset, a record changed meanwhile) or
+	// failed is logged too: who tried what, and why not. Calls refused by
+	// authorization or missing fields are not (they change nothing and say
+	// nothing new).
+	defer func() {
+		if apply && err != nil && !IsForbidden(err) && !IsMissing(err) {
+			s.Audit(a, "record-%s-refused zone=%s old=%q rr=%q err=%q", action, zone, old, line, err.Error())
+		}
+	}()
 	zone = strings.TrimSpace(zone)
 	line = NormalizeRRLine(line, zone) // also what the zoned helper receives
 	if zone == "" || line == "" {
@@ -152,10 +162,26 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*Re
 	return &RecordResult{Zone: zone, Added: res.Added, Removed: res.Removed, Key: res.Key, Snapshot: res.Snapshot}, nil
 }
 
-// staleErr maps "a Require failed inside the write" to the user's words.
+// staleErr maps the errors that refuse a change (nothing written) to a
+// 400-class error the form shows: a Require failed inside the write,
+// named-checkzone rejected the result, or the file layout can't be edited
+// line by line.
 func staleErr(zone string, err error) error {
 	if errors.Is(err, ddns.ErrChanged) {
 		return invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
+	}
+	return refusedErr(err)
+}
+
+// refusedErr: checkzone or the surgical subset refused the change.
+func refusedErr(err error) error {
+	var cz *filezone.CheckZoneError
+	if errors.As(err, &cz) {
+		return invalid("%v — nothing was written", err)
+	}
+	var unsafe *zonefile.UnsafeError
+	if errors.As(err, &unsafe) {
+		return invalid("this can't be done line by line in the zone file (%s) — nothing was written; do it by hand or with goddns zone edit", unsafe.Reason)
 	}
 	return err
 }
@@ -241,7 +267,12 @@ type RestoreResult struct {
 // change — one signed UPDATE for a dynamic zone, one surgical file write (via
 // goddns-zoned) for an enabled static one — snapshotted first, so a restore
 // is itself undoable.
-func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (*RestoreResult, error) {
+func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (_ *RestoreResult, err error) {
+	defer func() {
+		if apply && err != nil && !IsNoChange(err) && !IsForbidden(err) && !IsMissing(err) {
+			s.Audit(a, "record-restore-refused zone=%s snapshot=%d err=%q", zone, id, err.Error())
+		}
+	}()
 	zone = strings.TrimSpace(zone)
 	if err := s.authZone(a, zone); err != nil {
 		return nil, err
@@ -335,12 +366,8 @@ func (s *Service) restoreStatic(a Actor, cfg *config.Config, fed *filezone.Edito
 		if errors.Is(err, ddns.ErrChanged) {
 			return invalid("%s changed since this was computed — nothing was written; reload and try again", zone)
 		}
-		var unsafe *zonefile.UnsafeError
-		if errors.As(err, &unsafe) {
-			return invalid("this can't be done line by line in the zone file (%s) — nothing was written; do it by hand or with goddns zone edit", unsafe.Reason)
-		}
 		if err != nil {
-			return err
+			return refusedErr(err)
 		}
 		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
 		return nil

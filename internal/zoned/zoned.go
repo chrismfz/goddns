@@ -196,6 +196,9 @@ func (s *Server) process(req Request) Response {
 	if errors.Is(err, ddns.ErrChanged) { // the Require failed inside the locked write
 		return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
 	}
+	if r, ok := refusal(err); ok {
+		return r
+	}
 	if err != nil {
 		return Response{Error: err.Error()}
 	}
@@ -263,9 +266,8 @@ func (s *Server) processBatch(req Request) Response {
 	if errors.Is(err, ddns.ErrChanged) {
 		return Response{Error: "the zone changed since this was computed — nothing was written; reload and try again", Refused: true}
 	}
-	var unsafe *zonefile.UnsafeError
-	if errors.As(err, &unsafe) {
-		return Response{Error: "this can't be done line by line in the zone file (" + unsafe.Reason + ") — nothing was written; do it by hand or with goddns zone edit", Refused: true}
+	if r, ok := refusal(err); ok {
+		return r
 	}
 	if err != nil {
 		return Response{Error: err.Error()}
@@ -277,6 +279,21 @@ func (s *Server) processBatch(req Request) Response {
 		}
 	}
 	return Response{OK: true, Added: res.Added, Removed: res.Removed, Serial: res.Serial, Backup: res.Backup}
+}
+
+// refusal maps the errors that refuse a change (nothing written) to a
+// refused response: checkzone rejecting the result, or a file layout that
+// can't be edited line by line. The daemon shows them as a form error.
+func refusal(err error) (Response, bool) {
+	var cz *filezone.CheckZoneError
+	if errors.As(err, &cz) {
+		return Response{Error: err.Error() + " — nothing was written", Refused: true}, true
+	}
+	var unsafe *zonefile.UnsafeError
+	if errors.As(err, &unsafe) {
+		return Response{Error: "this can't be done line by line in the zone file (" + unsafe.Reason + ") — nothing was written; do it by hand or with goddns zone edit", Refused: true}, true
+	}
+	return Response{}, false
 }
 
 // processZone creates or deletes a managed zone. The helper re-derives

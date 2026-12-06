@@ -283,6 +283,13 @@ type ZoneHistory struct {
 	Snapshots  []SnapshotInfo // newest first
 	Restorable bool           // a snapshot can be restored (dynamic + held key, or an enabled static zone)
 
+	// The zone has changed since the newest snapshot (e.g. just edited or
+	// restored): LiveSerial is what BIND serves now; the history poller
+	// captures it within PollSeconds.
+	Pending     bool
+	LiveSerial  uint32
+	PollSeconds int
+
 	HasDiff        bool
 	FromSerial     uint32
 	ToSerial       uint32
@@ -303,6 +310,13 @@ func (s *Service) History(a Actor, name string) (*ZoneHistory, error) {
 	h := &ZoneHistory{Name: name, Restorable: s.canEditDynamic(cfg, name) || EditsInPlace(s.fileEditor(cfg), name)}
 	for _, sn := range snaps {
 		h.Snapshots = append(h.Snapshots, SnapshotInfo{ID: sn.ID, Serial: sn.Serial, TakenAt: sn.TakenAt})
+	}
+	live := s.LiveSerial
+	if live == nil {
+		live = func(cfg *config.Config, zone string) (uint32, bool) { return named.CurrentSerial(zone, server(cfg)) }
+	}
+	if serial, ok := live(cfg, name); ok && (len(snaps) == 0 || serial != snaps[0].Serial) {
+		h.Pending, h.LiveSerial, h.PollSeconds = true, serial, cfg.HistoryInterval
 	}
 	if len(snaps) >= 2 {
 		newer, okN, errN := s.store.SnapshotByID(snaps[0].ID)

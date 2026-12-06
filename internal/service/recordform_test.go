@@ -484,3 +484,76 @@ func mustNewRR(t *testing.T, s string) dns.RR {
 	}
 	return rr
 }
+
+// named-checkzone runs in the preview: a change it refuses is refused before
+// the confirm page, as a form error; a refused apply is logged.
+func TestCheckzoneInPreviewAndRefusalLogged(t *testing.T) {
+	s, _, lines, _ := newSvc(t, `editable_zones = ["example"]`)
+	zp := staticZone(t, s, errors.New(`MX 'mx.example' has no address records`))
+	before, _ := os.ReadFile(zp)
+	_, err := s.EditRecord(who, "example", ActionAdd, "example. 60 IN MX 10 mx.example.", false)
+	if !IsInvalid(err) || !strings.Contains(err.Error(), "checkzone") || !strings.Contains(err.Error(), "nothing was written") {
+		t.Fatalf("preview: %v", err)
+	}
+	*lines = nil
+	if _, err := s.EditRecord(who, "example", ActionAdd, "example. 60 IN MX 10 mx.example.", true); !IsInvalid(err) {
+		t.Fatalf("apply: %v", err)
+	}
+	if after, _ := os.ReadFile(zp); string(after) != string(before) {
+		t.Fatal("a refused change wrote the zone")
+	}
+	if l := strings.Join(*lines, "\n"); !strings.Contains(l, "record-add-refused zone=example") || !strings.Contains(l, "checkzone") {
+		t.Fatalf("refusal not logged: %v", *lines)
+	}
+}
+
+// The history says when the zone has moved past its newest snapshot (just
+// edited or restored), until the poller catches up.
+func TestHistoryPending(t *testing.T) {
+	s, _, _, _ := newSvc(t, "")
+	id, _ := s.store.SnapshotPut("example", 7, "example. 60 IN NS ns.example.\n", 50)
+	_ = id
+	s.LiveSerial = func(*config.Config, string) (uint32, bool) { return 8, true }
+	h, err := s.History(who, "example")
+	if err != nil || !h.Pending || h.LiveSerial != 8 {
+		t.Fatalf("moved on: %+v %v", h, err)
+	}
+	s.LiveSerial = func(*config.Config, string) (uint32, bool) { return 7, true }
+	if h, _ := s.History(who, "example"); h.Pending {
+		t.Fatal("same serial is not pending")
+	}
+	s.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false }
+	if h, _ := s.History(who, "example"); h.Pending {
+		t.Fatal("an unreadable serial is not pending")
+	}
+}
+
+func TestSPFImport(t *testing.T) {
+	f, err := SPFImport(`"v=spf1 mx a ip4:192.0.2.0/24 ip4:198.51.100.7 include:_spf.google.com " "include:spf.protection.outlook.com a:relay.example.com redirect=_spf.example.net ~all"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"mx": "on", "a": "on", "ip4": "192.0.2.0/24 198.51.100.7",
+		"include": "_spf.google.com spf.protection.outlook.com", "other": "a:relay.example.com redirect=_spf.example.net", "all": "~all"}
+	for k, v := range want {
+		if f[k] != v {
+			t.Errorf("%s = %q, want %q", k, f[k], v)
+		}
+	}
+	// and back: the helper writes the same policy
+	got, err := BuildRecord("example.com", RecordForm{Type: "SPF", Name: "@", TTL: 300, F: f})
+	if err != nil || !strings.Contains(got, `"v=spf1 mx a ip4:192.0.2.0/24 ip4:198.51.100.7 include:_spf.google.com include:spf.protection.outlook.com a:relay.example.com redirect=_spf.example.net ~all"`) {
+		t.Fatalf("rebuilt: %q %v", got, err)
+	}
+	for _, bad := range []string{"", "hello", "v=spf1 +all", "v=spf1 mx all"} {
+		if _, err := SPFImport(bad); !IsInvalid(err) {
+			t.Errorf("%q: want refused, got %v", bad, err)
+		}
+	}
+	// "other" keeps only SPF terms
+	for _, bad := range []string{`a:"x"`, `back\slash`, "-all"} {
+		if _, err := BuildRecord("example.com", form("SPF", "@", "mx", "on", "other", bad, "all", "-all")); !IsInvalid(err) {
+			t.Errorf("other %q: want refused, got %v", bad, err)
+		}
+	}
+}

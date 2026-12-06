@@ -4,6 +4,8 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+
+	"github.com/chrismfz/goddns/internal/service"
 )
 
 const (
@@ -32,7 +34,7 @@ const (
 	ptrTmpl            = "ptr"
 )
 
-var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
+var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
 
@@ -258,9 +260,9 @@ pre{background:#0a0c10;border:1px solid #1d222b;border-radius:6px;padding:.6rem;
 </form></div></main></body></html>{{end}}
 
 {{define "result"}}{{template "head" .}}
-<header><div><span class="b">goddns admin</span></div><div><a href="/">&larr; back</a></div></header>
+<header><div><span class="b">goddns admin</span></div><div><a href="{{if .Back}}{{.Back}}{{else}}/{{end}}">&larr; {{if .BackLabel}}{{.BackLabel}}{{else}}back{{end}}</a></div></header>
 <main>
-{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>
+{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{if .Back}}<div><a href="{{.Back}}">&larr; back to {{.BackLabel}}</a></div>{{end}}
 {{else}}
 <h2>token created</h2>
 <div class="card">
@@ -430,7 +432,7 @@ This page never edits BIND — it only reads.</div>
 <table><thead><tr><th>name</th><th>TTL</th><th>type</th><th>data</th>{{if .Editable}}<th></th>{{end}}</tr></thead><tbody>
 {{range .Records}}<tr>
 <td>{{.Name}}</td><td class="muted">{{.TTL}}</td>
-<td>{{.Type}}</td><td style="word-break:break-all">{{.Data}}</td>
+<td>{{.Type}}</td><td style="word-break:break-all">{{pretty .Data}}</td>
 {{if $.Editable}}<td style="white-space:nowrap">{{if .Form}}<a href="/zone/record/form?zone={{$.Name}}&amp;rr={{.Full}}" style="margin-right:.4rem">edit</a>{{end}}<form class="inline" method="post" action="/zone/record"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="action" value="del"><input type="hidden" name="rr" value="{{.Full}}"><button class="danger" type="submit">del</button></form></td>{{end}}
 </tr>{{else}}<tr><td colspan="{{if .Editable}}5{{else}}4{{end}}" class="muted">(no records)</td></tr>{{end}}
 </tbody></table>
@@ -476,10 +478,11 @@ This page never edits BIND — it only reads.</div>
 <main>
 {{if .Error}}<div class="card" style="border-color:#5a2230"><pre style="margin:.5rem 0">{{.Error}}</pre></div>
 {{else}}
+{{if .Pending}}<div class="card muted" style="font-size:.84rem">The zone has changed since the newest snapshot: BIND serves serial <b>{{.LiveSerial}}</b> now. The history captures it {{if .PollSeconds}}within {{.PollSeconds}} s{{else}}when history is on (history_interval){{end}} — <a href="/zone?name={{.Name}}&amp;history=1">refresh</a>.</div>{{end}}
 
 {{if .HasDiff}}<h2>latest change <span class="muted">serial {{.FromSerial}} &rarr; {{.ToSerial}}</span></h2>
-<pre>{{range .Removed}}<span class="err">- {{.}}</span>
-{{end}}{{range .Added}}<span class="ok">+ {{.}}</span>
+<pre>{{range .Removed}}<span class="err">- {{pretty .}}</span>
+{{end}}{{range .Added}}<span class="ok">+ {{pretty .}}</span>
 {{end}}{{if and (not .Removed) (not .Added)}}<span class="muted">(no record changes; serial bumped only)</span>{{end}}</pre>
 {{end}}
 
@@ -503,8 +506,8 @@ This page never edits BIND — it only reads.</div>
 <main><h2>{{if eq .Action "replace"}}edit{{else}}{{.Action}}{{end}} record in {{.Zone}}</h2>
 {{range .Warnings}}<div class="card warn" style="border-color:#5a4a22">⚠ {{.}}</div>{{end}}
 <div class="card">
-<pre>{{range .Removed}}<span class="err">- {{.}}</span>
-{{end}}{{range .Added}}<span class="ok">+ {{.}}</span>
+<pre>{{range .Removed}}<span class="err">- {{pretty .}}</span>
+{{end}}{{range .Added}}<span class="ok">+ {{pretty .}}</span>
 {{end}}{{if and (not .Removed) (not .Added)}}<span class="muted">(nothing would change)</span>{{end}}</pre>
 <form method="post" action="/zone/record">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -522,8 +525,8 @@ This page never edits BIND — it only reads.</div>
 <div><a href="/zone?name={{.Zone}}&amp;history=1">cancel</a></div></header>
 <main><h2>restore {{.Zone}} to snapshot #{{.ID}} <span class="muted">serial {{.Serial}} &middot; {{.Taken}}</span></h2>
 <div class="card">
-<pre>{{range .Removed}}<span class="err">- {{.}}</span>
-{{end}}{{range .Added}}<span class="ok">+ {{.}}</span>
+<pre>{{range .Removed}}<span class="err">- {{pretty .}}</span>
+{{end}}{{range .Added}}<span class="ok">+ {{pretty .}}</span>
 {{end}}</pre>
 <div class="muted" style="font-size:.72rem">SOA &amp; DNSSEC are left to BIND — the serial moves forward and this restore is itself snapshotted (undoable).</div>
 <form method="post" action="/zone/restore">

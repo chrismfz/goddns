@@ -359,6 +359,9 @@ func (h *Handler) handleZoneHistory(w http.ResponseWriter, a service.Actor, name
 		data["Editable"] = true
 		data["CSRF"] = h.csrfFor(user)
 	}
+	if hist.Pending {
+		data["Pending"], data["LiveSerial"], data["PollSeconds"] = true, hist.LiveSerial, hist.PollSeconds
+	}
 	if hist.HasDiff {
 		data["Added"] = hist.Added
 		data["Removed"] = hist.Removed
@@ -492,7 +495,7 @@ func (h *Handler) handleRecord(w http.ResponseWriter, r *http.Request, a service
 	if action == service.ActionAdd || action == service.ActionReplace {
 		var err error
 		if warns, err = h.svc.CheckRecord(a, zone, old, line); err != nil {
-			h.renderOpErr(w, err)
+			h.renderZoneErr(w, zone, err)
 			return
 		}
 	}
@@ -504,7 +507,7 @@ func (h *Handler) handleRecord(w http.ResponseWriter, r *http.Request, a service
 		res, err = h.svc.EditRecord(a, zone, action, line, apply)
 	}
 	if err != nil {
-		h.renderOpErr(w, err)
+		h.renderZoneErr(w, zone, err)
 		return
 	}
 	if !apply {
@@ -581,7 +584,7 @@ func (h *Handler) handleRestore(w http.ResponseWriter, r *http.Request, a servic
 	apply := r.FormValue("confirm") == "1"
 	res, err := h.svc.Restore(a, zone, id, apply)
 	if err != nil {
-		h.renderOpErr(w, err)
+		h.renderZoneErr(w, zone, err)
 		return
 	}
 	if !apply {
@@ -593,6 +596,21 @@ func (h *Handler) handleRestore(w http.ResponseWriter, r *http.Request, a servic
 		return
 	}
 	http.Redirect(w, r, "/zone?name="+url.QueryEscape(zone)+"&history=1", http.StatusSeeOther)
+}
+
+// renderZoneErr is renderOpErr for a zone's pages: the error page leads back
+// to the zone (not to the dashboard), where the change can be tried again.
+func (h *Handler) renderZoneErr(w http.ResponseWriter, zone string, err error) {
+	if service.IsForbidden(err) || zone == "" {
+		h.renderOpErr(w, err)
+		return
+	}
+	code := 0
+	if service.IsInvalid(err) {
+		code = http.StatusBadRequest
+	}
+	renderStatus(w, code, resultTmpl, map[string]any{"Version": h.version, "Error": err.Error(),
+		"Back": "/zone?name=" + url.QueryEscape(zone), "BackLabel": zone})
 }
 
 func renderRecordErr(w http.ResponseWriter, version, format string, a ...any) {

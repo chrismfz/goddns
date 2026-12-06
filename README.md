@@ -796,7 +796,10 @@ record, an MX priority over 65535, an SRV name that isn't `_service._proto`,
 a CAA tag ... are refused before anything happens), plus **mail helpers**:
 
 - **SPF**: who may send (MX, A, ip4/ip6 networks, provider includes) and what
-  happens to everything else (`-all` / `~all` / `?all`);
+  happens to everything else (`-all` / `~all` / `?all`). **Import**: paste the
+  record a provider gives (quoted or not, split into strings or not) and the
+  fields are filled from it to check first; terms the fields don't model
+  (`a:host`, `exists:`, `redirect=` …) are kept as "other terms";
 - **DKIM**: selector + the public key pasted as your mail server shows it
   (PEM, a `p=` value or the whole record) → `<selector>._domainkey`, split into
   255-byte strings for you;
@@ -819,8 +822,13 @@ that fails `checkzone` never leaves the old one deleted, and if the record
 changed meanwhile nothing is written. Before the confirm, the record is
 checked against the live zone: a CNAME sharing its name with anything else is
 refused; a second SPF at a name, an SPF needing more than 10 DNS lookups or a
-DMARC outside `_dmarc` are warnings. The confirm page shows the diff, as for
-every write. A zone-file line can still be typed under "advanced".
+DMARC outside `_dmarc` are warnings. On a static zone the preview also runs
+the same `named-checkzone` the write will, so a change it would refuse (an MX
+to a name with no address, …) is shown on the form, not after "apply"; a
+write refused at apply is logged (`record-…-refused`). The confirm page shows
+the diff, as for every write; text in Greek or other scripts is shown as
+itself, not as `\DDD` escapes. A zone-file line can still be typed under
+"advanced".
 
 The same `add`/`del` is in the **admin per-zone page** for enabled static zones
 (structured edits only; raw whole-file mode stays on the CLI). Every change is
