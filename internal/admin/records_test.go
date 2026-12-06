@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/service"
+	"github.com/chrismfz/goddns/internal/store"
 )
 
 // formRig: an admin signed in, an enabled static zone "example" edited in
@@ -415,5 +417,45 @@ func TestRecordPageSPFRedirect(t *testing.T) {
 		"name": "@", "ttl": "300", "f_other": "redirect=_spf.example.net", "f_all": ""}), cookie)
 	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "&#34;v=spf1 redirect=_spf.example.net&#34;") {
 		t.Fatalf("review: %d\n%s", rr.Code, b)
+	}
+}
+
+func TestAgoText(t *testing.T) {
+	now := time.Now()
+	for d, want := range map[time.Duration]string{10 * time.Second: "just now", 12 * time.Minute: "12 min ago", 3 * time.Hour: "3 h ago", 72 * time.Hour: "3 days ago"} {
+		if got := agoText(now.Add(-d)); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
+	}
+	if agoText(time.Time{}) != "" {
+		t.Error("zero time is never")
+	}
+}
+
+// The overview: zone cards from snapshots, DynDNS names with "router quiet?",
+// and the recent changes.
+func TestOverviewPage(t *testing.T) {
+	h, st := newHandler(t, mkConfig(t, ""))
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	st.SnapshotPut("example.com", 1, "example.com. 60 IN SOA ns. h. 1 1 2 3 4\n", 50)
+	st.SnapshotPut("example.com", 2, "example.com. 60 IN SOA ns. h. 2 1 2 3 4\nwww.example.com. 60 IN A 192.0.2.7\n", 50)
+	page := do(h, "GET", "/", "127.0.0.1:1", nil, login(t, h)).Body.String()
+	for _, want := range []string{`<h1>Overview</h1>`, `href="/zone?name=example.com"`, "2 records", "serial 2",
+		"+ www.example.com.", `id="ddns-add"`, "No DynDNS names yet.", `href="/zone/record/form?type=A&amp;zone=example.com"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("overview lacks %s", want)
+		}
+	}
+}
+
+func TestRecordViewsQuiet(t *testing.T) {
+	rv := recordViews([]store.Record{
+		{FQDN: "home.example.com", LastSeen: time.Now().Add(-time.Hour)},
+		{FQDN: "cam.example.com", LastSeen: time.Now().Add(-9 * 24 * time.Hour)},
+		{FQDN: "new.example.com"},
+	})
+	if rv[0].Quiet || !rv[1].Quiet || rv[2].Quiet || rv[2].SeenAgo != "" || rv[1].SeenAgo != "9 days ago" {
+		t.Fatalf("%+v", rv)
 	}
 }

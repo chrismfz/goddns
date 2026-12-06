@@ -17,6 +17,7 @@ import (
 	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/accounts/acctest"
 	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/store"
 )
@@ -38,7 +39,8 @@ func mfaHandler(t *testing.T, requireMFA bool) *Handler {
 	t.Cleanup(func() { st.Close() })
 	h := New(func() *config.Config { return c }, st, acctest.ManagerFor(t, mfaHost, mfaOrigin),
 		[]byte("0123456789abcdef0123456789abcdef"), "test")
-	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // never AXFR the live BIND
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil }        // never AXFR the live BIND
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil } // never the live named.conf
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}

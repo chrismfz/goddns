@@ -92,6 +92,7 @@ require_mfa = false
 	}
 	c.EditableZonesFile = filepath.Join(filepath.Dir(conf), "editable-zones") // never the live /etc/goddns one
 	c.ZonedSocket = ""                                                        // never the live root helper
+	c.NamedConf = filepath.Join(filepath.Dir(conf), "named.conf")             // never the live /etc/named.conf
 	return c
 }
 
@@ -104,8 +105,9 @@ func newHandler(t *testing.T, c *config.Config) (*Handler, *store.Store) {
 	t.Cleanup(func() { st.Close() })
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	h := New(func() *config.Config { return c }, st, acctest.Manager(t), secret, "test")
-	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // never AXFR the live BIND
-	h.svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false }     // nor SOA-query it
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil }        // never AXFR the live BIND
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil } // never the live named.conf
+	h.svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false }            // nor SOA-query it
 	// The bootstrap admin every test signs in as (goauth, argon2id).
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)

@@ -109,35 +109,72 @@ const pages = `
 
 {{/* ddnstable: the DDNS records with help/rotate/delete — the dashboard and a
    user's home both render it from .Records + .CSRF. */}}
-{{define "ddnstable"}}<table><thead><tr><th>FQDN</th><th>zone</th><th>TTL</th><th>last IP</th><th>last change</th><th>last seen</th><th>state</th><th></th></tr></thead><tbody>
+{{define "ddnstable"}}<div class="tablebox"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Points to</th><th scope="col">Last update</th><th scope="col">Router last seen</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
 {{range .Records}}<tr>
-<td>{{.FQDN}}</td><td class="muted">{{.Zone}}</td><td>{{.TTL}}</td>
-<td>{{if .LastIP}}{{.LastIP}}{{else}}<span class="muted">—</span>{{end}}</td>
-<td class="muted">{{.LastChange}}</td>
-<td class="muted">{{.LastSeen}}</td>
-<td>{{if eq .State "enabled"}}<span class="ok">{{.State}}</span>{{else}}<span class="warn">{{.State}}</span>{{end}}</td>
-<td style="white-space:nowrap">
-<a href="/ddns/help?fqdn={{.FQDN}}">help</a>
-<form class="inline" method="post" action="/ddns/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button type="submit">rotate</button></form>
-<form class="inline" method="post" action="/ddns/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button class="danger" type="submit">delete</button></form>
+<td><span class="mono">{{.FQDN}}</span>{{if ne .State "enabled"}} <span class="badge warn">{{.State}}</span>{{end}}<div class="muted" style="font-size:12px">{{.Zone}} · TTL {{.TTL}}</div></td>
+<td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}<span class="muted">—</span>{{end}}</td>
+<td class="muted" title="{{.LastChange}}">{{.ChangeAgo}}</td>
+<td title="{{.LastSeen}}">{{if .Quiet}}<span class="warn">● {{.SeenAgo}}</span><div class="muted" style="font-size:12px">router quiet?</div>{{else if .SeenAgo}}<span class="ok">●</span> {{.SeenAgo}}{{else}}<span class="muted">never</span>{{end}}</td>
+<td class="acts" style="white-space:nowrap;text-align:right">
+<a href="/ddns/help?fqdn={{.FQDN}}" class="btn ghost sm">Update URL</a>
+<form class="inline" method="post" action="/ddns/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button type="submit" class="ghost sm">New token</button></form>
+<form class="inline" method="post" action="/ddns/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button class="danger sm" type="submit" aria-label="Delete {{.FQDN}}">Delete</button></form>
 </td>
-</tr>{{else}}<tr><td colspan="8" class="muted">(no records)</td></tr>{{end}}
-</tbody></table>{{end}}
+</tr>{{else}}<tr><td colspan="5" class="muted">No DynDNS names yet.</td></tr>{{end}}
+</tbody></table></div>{{end}}
+
+{{define "overview"}}
+<div class="page-head"><div>
+<h1>Overview</h1>
+<div class="muted">{{len .Cards}} zone{{if ne (len .Cards) 1}}s{{end}} · {{len .Records}} DynDNS name{{if ne (len .Records) 1}}s{{end}}{{if .Quiet}} · <span class="warn">{{.Quiet}} quiet</span>{{end}}</div>
+</div>
+<div class="actions">
+{{if .AddHref}}<a class="btn" href="{{.AddHref}}">+ Add record</a>{{end}}
+{{if .CanDDNS}}<a class="btn ghost" href="#ddns-add">+ DynDNS name</a>{{end}}
+<a class="btn ghost" href="/ptr">Reverse DNS (PTR)</a>
+</div></div>
+
+<h2 class="label">Zones</h2>
+{{if .Cards}}<div class="cards">
+{{range .Cards}}<a class="card zone-card" href="/zone?name={{.Name}}">
+<div class="zc-head"><span class="mono zc-name">{{.Name}}</span>{{if .Snapshot}}<span class="badge">{{.Records}} records</span>{{end}}</div>
+{{if .HasMail}}<div class="zc-mail"><span class="muted">Mail</span>
+<span class="{{if gt .Mail.SPFCount 1}}err{{else if .Mail.SPF}}ok{{else}}warn{{end}}">SPF {{if gt .Mail.SPFCount 1}}✗{{else if .Mail.SPF}}✓{{else}}▲{{end}}</span>
+<span class="{{if .Mail.DKIM}}ok{{else}}warn{{end}}">DKIM {{if .Mail.DKIM}}✓{{else}}▲{{end}}</span>
+<span class="{{if .Mail.DMARC}}ok{{else}}warn{{end}}">DMARC {{if .Mail.DMARC}}✓{{else}}▲{{end}}</span></div>{{end}}
+<div class="muted zc-foot">{{if .Snapshot}}serial {{.Serial}} · changed {{.Ago}}{{else}}no history yet{{end}}</div>
+</a>{{end}}
+</div>
+{{else}}<div class="card">No zones are assigned to your account yet, so there is nothing to manage here. Ask an admin to grant you a zone.</div>{{end}}
+
+<div class="layout" style="margin-top:8px">
+<section class="main-col" id="ddns" aria-labelledby="ddns-h">
+<h2 class="label" id="ddns-h">DynDNS names</h2>
+{{template "ddnstable" .}}
+{{if .CanDDNS}}<form method="post" action="/ddns/add" class="card row" id="ddns-add" style="margin:0">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div style="flex:2 1 200px"><label for="dd-fqdn">Name</label><input id="dd-fqdn" name="fqdn" placeholder="home" autocomplete="off" style="width:100%" title="a name in the zone (home), @ for the zone itself, or the full name"></div>
+<div style="flex:2 1 200px"><label for="dd-zone">Zone</label>{{if .MyZones}}<select id="dd-zone" name="zone" style="width:100%">{{range .MyZones}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="dd-zone" name="zone" placeholder="ddns.example.com" style="width:100%">{{end}}</div>
+<div style="flex:1 1 90px"><label for="dd-ttl">TTL</label><input id="dd-ttl" name="ttl" type="number" value="60" style="width:100%"></div>
+<div><button type="submit">Add DynDNS name</button></div>
+<div class="muted" style="flex-basis:100%;font-size:12px">A DynDNS name keeps one hostname pointed at a router's current IP; its update URL is shown once.</div>
+</form>{{end}}
+</section>
+<aside class="side-col" aria-labelledby="act-h">
+<h2 class="label" id="act-h">Recent changes</h2>
+<div class="card" style="gap:0;padding:6px 0">
+{{range .Recent}}<a class="act" href="/zone?name={{.Name}}&amp;history=1">
+{{range .Added}}<div class="mono add act-line">+ {{pretty .}}</div>{{end}}{{range .Removed}}<div class="mono del act-line">− {{pretty .}}</div>{{end}}
+<div class="muted" style="font-size:12px">{{.Name}} · {{.Ago}}</div></a>
+{{else}}<div class="muted" style="padding:10px 18px">No changes recorded yet.</div>{{end}}
+</div></aside>
+</div>
+{{end}}
 
 {{define "dash"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><span class="here">dashboard</span><span class="sp"></span><span class="muted">goddns {{.Version}}</span></div>
 <main>
-
-<h2>DDNS records</h2>
-{{template "ddnstable" .}}
-
-<div class="card"><form method="post" action="/ddns/add"><div class="row">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<div><label>fqdn</label><input name="fqdn" placeholder="home or home.ddns.example.com" size="26" title="a name in the zone, @ for the zone itself, or the full name"></div>
-<div><label>zone</label><input name="zone" placeholder="ddns.example.com" size="20"></div>
-<div><label>ttl</label><input name="ttl" type="number" value="60" size="6" style="width:5rem"></div>
-<div><button type="submit">add token</button></div>
-</div></form></div>
+{{template "overview" .}}
 
 {{if .ProxyOn}}<h2>proxy hosts</h2>
 <table><thead><tr><th>host</th><th>upstream</th><th>allow</th><th>auth</th><th>rate</th>{{if .ProxyEdit}}<th></th>{{end}}</tr></thead><tbody>

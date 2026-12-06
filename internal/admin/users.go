@@ -205,10 +205,15 @@ func (h *Handler) handleUserHome(w http.ResponseWriter, r *http.Request, a servi
 		h.renderOpErr(w, err)
 		return
 	}
-	render(w, userHomeTmpl, map[string]any{
+	data := map[string]any{
 		"Version": h.version, "User": a.User, "Active": "home", "Restricted": true, "Role": a.Role,
-		"Zones": zones, "Records": recordViews(recs), "CSRF": h.csrfFor(a.User),
-	})
+		"MyZones": zones, "CSRF": h.csrfFor(a.User),
+	}
+	if err := h.overview(a, recs, data); err != nil {
+		h.renderOpErr(w, err)
+		return
+	}
+	render(w, userHomeTmpl, data)
 }
 
 const userPages = `
@@ -324,22 +329,7 @@ const userPages = `
 </main></body></html>{{end}}
 
 {{define "userhome"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><span class="here">home</span><span class="sp"></span><span class="muted">{{.User}} · {{.Role}} · goddns {{.Version}}</span></div>
 <main>
-<h2>your zones</h2>
-{{if .Zones}}<div class="card">{{range .Zones}}<div><a href="/zone?name={{.}}">{{.}}</a></div>{{end}}</div>
-{{else}}<div class="card">No zones are assigned to your account yet, so there is nothing to manage here. Ask an admin to grant you a zone.</div>{{end}}
-{{if .Zones}}
-<h2>DDNS records</h2>
-{{template "ddnstable" .}}
-<div class="card"><form method="post" action="/ddns/add">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>hostname</label> <input name="fqdn" placeholder="home" autocomplete="off" title="a name in the zone (home), @ for the zone itself, or the full name">
-<label>zone</label> <select name="zone">{{range .Zones}}<option value="{{.}}">{{.}}</option>{{end}}</select>
-<label>ttl</label> <input name="ttl" value="60" size="5">
-<button type="submit">add DDNS record</button>
-</form>
-<div class="muted" style="font-size:.72rem;margin-top:.5rem">A DDNS record is a token that lets a router or script keep one hostname pointed at its current IP. The token is shown once.</div>
-</div>{{end}}
+{{template "overview" .}}
 </main></body></html>{{end}}
 `
