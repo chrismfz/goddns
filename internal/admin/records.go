@@ -22,9 +22,10 @@ var recordFields = map[string][]formField{
 	"AAAA":  {{"address", "IPv6 address", "2001:db8::1", ""}},
 	"CNAME": {{"target", "points to (host name)", "www  or  host.other.net.", "a name relative to the zone, or a full name ending in a dot"}},
 	"NS":    {{"target", "name server", "ns1.example.net.", ""}},
-	"PTR":   {{"target", "host name", "host.example.com.", "the full name, ending in a dot"}},
-	"MX":    {{"priority", "priority", "10", "lower is tried first"}, {"target", "mail server", "mail  or  mx.provider.net.", ""}},
-	"TXT":   {{"text", "text", "any text", "long values are split into 255-byte strings for you"}},
+	"PTR": {{"ip", "IP address", "192.0.2.9  or  2001:db8::9", "sets the record's name for you (the name above is then ignored); leave empty to give the name yourself"},
+		{"target", "host name", "mail.example.com", "the full host name the address belongs to"}},
+	"MX":  {{"priority", "priority", "10", "lower is tried first"}, {"target", "mail server", "mail  or  mx.provider.net.", ""}},
+	"TXT": {{"text", "text", "any text", "long values are split into 255-byte strings for you"}},
 	"SRV": {{"priority", "priority", "10", ""}, {"weight", "weight", "5", ""}, {"port", "port", "5060", ""},
 		{"target", "target host", "sip", "the name of this record is _service._proto, e.g. _sip._tcp"}},
 	"CAA": {{"flags", "flags", "0", "0, or 128 = critical"}, {"tag", "tag", "issue", "issue, issuewild or iodef"},
@@ -92,7 +93,12 @@ func (h *Handler) handleRecordForm(w http.ResponseWriter, r *http.Request, a ser
 	for _, fld := range recordFields[f.Type] {
 		f.F[fld.Key] = r.FormValue("f_" + fld.Key)
 	}
-	old := strings.TrimSpace(r.FormValue("old"))
+	h.submitRecordForm(w, r, a, zone, f, strings.TrimSpace(r.FormValue("old")))
+}
+
+// submitRecordForm builds and checks a form's record and shows the confirm
+// page (or the form again, with the error and the values kept).
+func (h *Handler) submitRecordForm(w http.ResponseWriter, r *http.Request, a service.Actor, zone string, f service.RecordForm, old string) {
 	if t := strings.TrimSpace(r.FormValue("ttl")); t != "" {
 		ttl, err := strconv.ParseUint(t, 10, 32)
 		if err != nil {
@@ -137,6 +143,38 @@ func (h *Handler) handleRecordForm(w http.ResponseWriter, r *http.Request, a ser
 	})
 }
 
+// handlePTR is the PTR helper: an address and a host name, wherever the
+// address's reverse zone is — the service finds the zone, the rest is the
+// PTR form's own path (checks, confirm, apply).
+func (h *Handler) handlePTR(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	view := func(code int, ip, host, ttl, msg string) {
+		renderStatus(w, code, ptrTmpl, map[string]any{
+			"Version": h.version, "User": a.User, "Active": "zones", "Restricted": a.Role != service.RoleAdmin,
+			"CSRF": h.csrfFor(a.User), "IP": ip, "Host": host, "TTL": ttl, "Error": msg,
+		})
+	}
+	if r.Method == http.MethodGet {
+		view(0, r.FormValue("ip"), "", "3600", "")
+		return
+	}
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	ip, host := strings.TrimSpace(r.FormValue("ip")), strings.TrimSpace(r.FormValue("host"))
+	zone, err := h.svc.PTRZone(a, ip)
+	if err != nil {
+		if service.IsInvalid(err) || service.IsMissing(err) {
+			view(http.StatusBadRequest, ip, host, r.FormValue("ttl"), err.Error())
+			return
+		}
+		h.renderOpErr(w, err)
+		return
+	}
+	f := service.RecordForm{Type: "PTR", Name: "@", F: map[string]string{"ip": ip, "target": host}}
+	h.submitRecordForm(w, r, a, zone, f, "")
+}
+
 func (h *Handler) renderRecordForm(w http.ResponseWriter, a service.Actor, zone string, f service.RecordForm, old, errMsg string) {
 	var fields []formFieldView
 	for _, fld := range recordFields[f.Type] {
@@ -155,6 +193,20 @@ func (h *Handler) renderRecordForm(w http.ResponseWriter, a service.Actor, zone 
 }
 
 const recordPages = `
+{{define "ptr"}}{{template "head" .}}{{template "topbar" .}}
+<div class="subnav"><a href="/zones">&larr; zones</a><span class="here">PTR by address</span></div>
+<main>
+{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
+<div class="card muted" style="font-size:.84rem">The reverse record of an address (what its IP resolves back to). Give the address and the host name: the record goes in the reverse zone served here that holds the address{{if .Restricted}}, if it is one of yours{{end}}. You see the change before it is made.</div>
+<form method="post" action="/ptr" class="card">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div><label for="p-ip">IP address</label> <input id="p-ip" name="ip" value="{{.IP}}" placeholder="192.0.2.9  or  2001:db8::9" size="40"></div>
+<div style="margin-top:.5rem"><label for="p-host">host name</label> <input id="p-host" name="host" value="{{.Host}}" placeholder="mail.example.com" size="40"></div>
+<div style="margin-top:.5rem"><label for="p-ttl">TTL</label> <input id="p-ttl" name="ttl" value="{{.TTL}}" size="8"> <span class="muted" style="font-size:.75rem">seconds</span></div>
+<div style="margin-top:.9rem"><button type="submit">review</button> <a href="/zones" style="margin-left:.6rem">cancel</a></div>
+</form>
+</main></body></html>{{end}}
+
 {{define "recordform"}}{{template "head" .}}{{template "topbar" .}}
 <div class="subnav"><a href="{{.Back}}">&larr; {{.Zone}}</a><span class="here">{{if .Old}}edit{{else}}add{{end}} {{.Type}}{{if .Helper}} (TXT){{end}}</span></div>
 <main>

@@ -81,6 +81,16 @@ func (s *Service) ZoneCreate(a Actor, zone string, ns []string, assignTo string,
 		return nil, err
 	}
 	cfg := s.cfg()
+	if strings.Contains(zone, "/") { // a prefix: its reverse zone
+		zs, err := ReverseZones(zone)
+		if err != nil {
+			return nil, err
+		}
+		if len(zs) != 1 {
+			return nil, invalid("%s needs %d reverse zones — create each one: %s", strings.TrimSpace(zone), len(zs), strings.Join(zs, ", "))
+		}
+		zone = zs[0]
+	}
 	zone = NormZone(zone)
 	if zone == "" {
 		return nil, missing("a zone name is required")

@@ -27,7 +27,8 @@ var Helpers = []string{"SPF", "DKIM", "DMARC"}
 // RecordForm is one record as a form sends it. F holds the type's fields:
 //
 //	A, AAAA     address
-//	CNAME/NS/PTR target
+//	CNAME/NS    target
+//	PTR         ip (sets the name; optional), target
 //	MX          priority, target
 //	TXT         text
 //	SRV         priority, weight, port, target
@@ -63,8 +64,29 @@ func BuildRecord(zone string, f RecordForm) (string, error) {
 		rdata, err = ipOf(f.get("address"), false)
 	case "AAAA":
 		rdata, err = ipOf(f.get("address"), true)
-	case "CNAME", "NS", "PTR":
+	case "CNAME", "NS":
 		rdata, err = hostOf(f.get("target"), zone, "target")
+	case "PTR":
+		if a := f.get("ip"); a != "" { // the name from the address
+			ip := net.ParseIP(a)
+			if ip == nil {
+				return "", invalid("%q is not an IP address", a)
+			}
+			name, _ = dns.ReverseAddr(ip.String())
+			if !dns.IsSubDomain(dns.Fqdn(zone), name) {
+				return "", invalid("%s is not in this zone (%s): its PTR goes in another reverse zone", ip, zone)
+			}
+		}
+		// A PTR points out of the reverse zone: the target is always a full
+		// host name ("mail.example.com" means mail.example.com.).
+		t := f.get("target")
+		if t != "" && !strings.HasSuffix(t, ".") {
+			if !strings.Contains(t, ".") {
+				return "", invalid("give the full host name (e.g. mail.example.com), not %q", t)
+			}
+			t += "."
+		}
+		rdata, err = hostOf(t, zone, "host name")
 	case "MX":
 		var pri uint16
 		if pri, err = u16(f.get("priority"), "priority"); err == nil {
@@ -469,7 +491,7 @@ func dmarcValue(f RecordForm) (string, error) {
 // ("mx.other.net" → mx.other.net.example.com.), which is seldom meant.
 func FormWarnings(zone string, f RecordForm) []string {
 	switch strings.ToUpper(f.Type) {
-	case "CNAME", "NS", "PTR", "MX", "SRV":
+	case "CNAME", "NS", "MX", "SRV": // a PTR target is always absolute
 	default:
 		return nil
 	}
@@ -496,6 +518,9 @@ func FormFromRR(zone string, rr dns.RR) RecordForm {
 		f.F["target"] = relName(r.Ns, zone)
 	case *dns.PTR:
 		f.F["target"] = r.Ptr
+		if ip := IPFromReverse(h.Name); ip != nil {
+			f.F["ip"] = ip.String()
+		}
 	case *dns.MX:
 		f.F["priority"], f.F["target"] = strconv.Itoa(int(r.Preference)), relName(r.Mx, zone)
 	case *dns.TXT:
@@ -618,6 +643,9 @@ func (s *Service) CheckRecord(a Actor, zone, old, line string) ([]string, error)
 		if n := spfLookups(strings.Join(rr.(*dns.TXT).Txt, "")); n > 10 {
 			warns = append(warns, fmt.Sprintf("this SPF needs %d DNS lookups; receivers stop at 10 (permerror) — use fewer includes or ip4/ip6", n))
 		}
+	}
+	if p, ok := rr.(*dns.PTR); ok {
+		warns = append(warns, s.ptrWarnings(a, p)...)
 	}
 	if txt, ok := rr.(*dns.TXT); ok && strings.HasPrefix(strings.Join(txt.Txt, ""), "v=DMARC1") && !strings.HasPrefix(name, "_dmarc.") {
 		warns = append(warns, "a DMARC record only counts at _dmarc.<domain> — this one is at "+name)
