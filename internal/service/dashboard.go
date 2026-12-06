@@ -38,9 +38,11 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 		if err != nil {
 			return nil, err
 		}
+		seen := map[string]bool{}
 		for _, z := range inv.UserZones() {
-			if holdsRecords(z) {
-				zones = append(zones, NormZone(z.Name))
+			if n := NormZone(z.Name); hasHistory(z) && !seen[n] { // once, even if in several views
+				seen[n] = true
+				zones = append(zones, n)
 			}
 		}
 		sort.Strings(zones)
@@ -60,11 +62,12 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 	return cards, nil
 }
 
-// holdsRecords: the zone has data of its own to show (a master or a slave),
-// unlike the root hints ("." type hint), a forward or a stub zone.
-func holdsRecords(z named.Zone) bool {
-	switch z.Type {
-	case "master", "primary", "slave", "secondary":
+// hasHistory: the zone is one the history poller snapshots (a master, static
+// or dynamic), so its card can fill in. Not the root hints ("." type hint),
+// a slave, a forward or a stub zone.
+func hasHistory(z named.Zone) bool {
+	switch z.Kind() {
+	case "static file", "dynamic":
 		return true
 	}
 	return false
