@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -363,18 +364,117 @@ func spfValue(f RecordForm) (string, error) {
 		}
 		parts = append(parts, "include:"+strings.TrimSuffix(x, "."))
 	}
+	redirect := false
+	for _, x := range strings.Fields(f.get("other")) {
+		l := strings.ToLower(x)
+		if !spfTermRe.MatchString(x) || strings.HasPrefix(l, "v=") ||
+			strings.HasSuffix(l, "all") && !strings.Contains(x, ":") && !strings.Contains(x, "=") {
+			return "", invalid("other term %q isn't an SPF term goddns keeps (a:/mx: with a host, exists:, redirect=, ptr, exp=; \"all\" goes below)", x)
+		}
+		redirect = redirect || strings.HasPrefix(l, "redirect=")
+		parts = append(parts, x)
+	}
+	if len(parts) == 1 {
+		return "", missing("say who may send: mx, a, an ip4/ip6 or an include")
+	}
 	all := f.get("all")
+	if redirect {
+		// RFC 7208 §6.1: redirect= is ignored when the record has an "all";
+		// a record that redirects ends without one.
+		if all != "" {
+			return "", invalid("redirect= is ignored when the record also has %s — leave \"everything else\" empty", all)
+		}
+		return strings.Join(parts, " "), nil
+	}
 	if all == "" {
 		all = "~all"
 	}
 	if all != "-all" && all != "~all" && all != "?all" {
 		return "", invalid("all is -all (reject), ~all (soft fail) or ?all (neutral)")
 	}
-	if len(parts) == 1 {
-		return "", missing("say who may send: mx, a, an ip4/ip6 or an include")
-	}
 	return strings.Join(append(parts, all), " "), nil
 }
+
+// spfTermRe is an SPF term the helper keeps verbatim ("other"): an optional
+// qualifier, a mechanism or modifier name, and its argument (macros allowed);
+// no spaces, quotes or backslashes.
+var spfTermRe = regexp.MustCompile(`^[+\-~?]?[A-Za-z][A-Za-z0-9._-]*([:=/][A-Za-z0-9.%{}_:=/+\-]*)?$`)
+
+// SPFImport fills the SPF helper's fields from a record a provider gives —
+// the value or the whole TXT, quoted or not, split into strings or not — so
+// it can be checked and adjusted before review. Terms the fields don't model
+// (a:host, mx:host, exists:, redirect=, ptr, exp=) go to "other", verbatim.
+func SPFImport(text string) (map[string]string, error) {
+	v := strings.TrimSpace(text)
+	if i := strings.Index(v, `"`); i >= 0 { // the whole TXT: join its strings
+		var s []string
+		for _, m := range quotedRe.FindAllStringSubmatch(v, -1) {
+			s = append(s, m[1])
+		}
+		v = strings.Join(s, "")
+	}
+	terms := strings.Fields(v)
+	if len(terms) == 0 || !strings.EqualFold(terms[0], "v=spf1") {
+		return nil, invalid("that isn't an SPF record: it must start with v=spf1")
+	}
+	f := map[string]string{}
+	// SPF evaluates its terms in order (the first match wins). The fields
+	// reorder them (mx, a, ip4, ip6, include, then the rest), which is only
+	// harmless when every mechanism passes. A record with -/~/? on anything
+	// but "all" keeps all its terms, in order, in "other terms".
+	for _, t := range terms[1:] {
+		l := strings.ToLower(t)
+		if strings.HasPrefix(l, "v=") {
+			return nil, invalid("%q: an SPF record has one version tag", t)
+		}
+		if l == "all" || l == "+all" {
+			return nil, invalid("%q lets anyone send as this domain — the helper doesn't write that", t)
+		}
+		if strings.ContainsAny(l[:1], "-~?") && l != "-all" && l != "~all" && l != "?all" {
+			var other []string
+			for _, t := range terms[1:] {
+				switch l := strings.ToLower(t); l {
+				case "-all", "~all", "?all":
+					f["all"] = l
+				default:
+					other = append(other, t)
+				}
+			}
+			f["other"] = strings.Join(other, " ")
+			return f, nil
+		}
+	}
+	add := func(k, x string) {
+		if f[k] != "" {
+			f[k] += " "
+		}
+		f[k] += x
+	}
+	for _, t := range terms[1:] {
+		l := strings.ToLower(t)
+		switch {
+		case l == "mx" || l == "+mx":
+			f["mx"] = "on"
+		case l == "a" || l == "+a":
+			f["a"] = "on"
+		case strings.HasPrefix(l, "ip4:") || strings.HasPrefix(l, "+ip4:"):
+			add("ip4", t[strings.Index(l, ":")+1:])
+		case strings.HasPrefix(l, "ip6:") || strings.HasPrefix(l, "+ip6:"):
+			add("ip6", t[strings.Index(l, ":")+1:])
+		case strings.HasPrefix(l, "include:") || strings.HasPrefix(l, "+include:"):
+			add("include", t[strings.Index(l, ":")+1:])
+		case l == "-all" || l == "~all" || l == "?all":
+			f["all"] = l
+		case l == "all" || l == "+all":
+			return nil, invalid("%q lets anyone send as this domain — the helper doesn't write that", t)
+		default:
+			add("other", t)
+		}
+	}
+	return f, nil
+}
+
+var quotedRe = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
 
 // dkimValue returns the selector and "v=DKIM1; k=..; p=<key>".
 func dkimValue(f RecordForm) (string, string, error) {
@@ -540,12 +640,17 @@ func FormFromRR(zone string, rr dns.RR) RecordForm {
 // miekg keeps the strings escaped, and txtStrings passes a quoted value
 // through untouched.
 func txtField(txt []string) string {
-	if len(txt) == 1 && txt[0] != "" && !strings.ContainsAny(txt[0], `\"`) && strings.TrimSpace(txt[0]) == txt[0] {
-		return txt[0]
+	// Non-ASCII text is shown as itself (PrettyRR), not as \DDD escapes: raw
+	// UTF-8 typed back in — plain or between quotes — is the same bytes.
+	if len(txt) == 1 {
+		p := PrettyRR(txt[0])
+		if p != "" && !strings.ContainsAny(p, `\"`) && strings.TrimSpace(p) == p {
+			return p
+		}
 	}
 	q := make([]string, len(txt))
 	for i, s := range txt {
-		q[i] = `"` + s + `"`
+		q[i] = `"` + PrettyRR(s) + `"`
 	}
 	return strings.Join(q, " ")
 }

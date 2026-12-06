@@ -102,6 +102,9 @@ type Service struct {
 	// ZoneRecords overrides how a zone's live records are read for
 	// CheckRecord (tests inject them); nil ⇒ AXFR from dns_server.
 	ZoneRecords func(cfg *config.Config, zone string) ([]dns.RR, error)
+	// LiveSerial overrides how a zone's current SOA serial is read for the
+	// history page (tests inject it); nil ⇒ a SOA query to dns_server.
+	LiveSerial func(cfg *config.Config, zone string) (uint32, bool)
 	// Logf is where audit lines go; nil ⇒ log.Printf.
 	Logf func(format string, a ...any)
 }

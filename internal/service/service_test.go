@@ -36,7 +36,8 @@ func newSvc(t *testing.T, extra string) (*Service, *store.Store, *[]string, stri
 	}
 	t.Cleanup(func() { st.Close() })
 	s := New(func() *config.Config { return c }, st)
-	s.Accounts = acctest.Store(t) // a real goauth in the temp dir
+	s.Accounts = acctest.Store(t)                                                  // a real goauth in the temp dir
+	s.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false } // never query the live BIND
 	var lines []string
 	s.Logf = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
 	return s, st, &lines, conf

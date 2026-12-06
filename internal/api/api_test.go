@@ -59,6 +59,7 @@ func newFixture(t *testing.T) *fixture {
 	}}
 	svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
 	svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // CheckRecord's view of the zone
+	svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false }     // never SOA-query the live BIND
 	var lines []string
 	svc.Logf = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
 	f := &fixture{cfg: cfg, svc: svc, st: st, audit: &lines, peer: "203.0.113.10"}

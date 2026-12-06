@@ -253,3 +253,34 @@ func TestHistoryRestoreOnStaticZone(t *testing.T) {
 		t.Fatalf("history page: %d\n%s", page.Code, b)
 	}
 }
+
+// Pasting a provider's SPF fills the helper's fields (nothing written yet);
+// the checkboxes have labels tied to them.
+func TestSPFImportForm(t *testing.T) {
+	h, cookie, csrf, zp := formRig(t)
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "SPF",
+		"name": "@", "ttl": "300", "f_import": `"v=spf1 mx include:_spf.example.net ~all"`}), cookie)
+	b := rr.Body.String()
+	if rr.Code != 200 || !strings.Contains(b, "Filled from the pasted record") || !strings.Contains(b, `value="_spf.example.net"`) ||
+		!strings.Contains(b, `id="rf-mx" name="f_mx" value="on" checked`) || !strings.Contains(b, `<label for="rf-mx">`) {
+		t.Fatalf("import: %d\n%s", rr.Code, b)
+	}
+	if z, _ := os.ReadFile(zp); strings.Contains(string(z), "spf1") {
+		t.Fatal("the import wrote the zone")
+	}
+	rr = do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "SPF",
+		"name": "@", "f_import": "v=spf1 +all"}), cookie)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "lets anyone send") {
+		t.Fatalf("+all: %d", rr.Code)
+	}
+}
+
+// Greek text reads as Greek on the confirm page, not as \DDD escapes.
+func TestConfirmShowsUTF8(t *testing.T) {
+	h, cookie, csrf, _ := formRig(t)
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "TXT",
+		"name": "note", "ttl": "60", "f_text": "καλημέρα"}), cookie)
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "καλημέρα") || strings.Contains(b, `\206`) {
+		t.Fatalf("confirm: %d\n%s", rr.Code, b)
+	}
+}

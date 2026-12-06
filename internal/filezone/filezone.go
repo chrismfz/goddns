@@ -114,6 +114,25 @@ func ParseRR(line, zone string) (dns.RR, error) {
 	return rr, nil
 }
 
+// CheckZoneError is named-checkzone refusing the zone a change would produce
+// — a refusal of the change (nothing written), not a failure of goddns.
+type CheckZoneError struct{ Err error }
+
+func (e *CheckZoneError) Error() string { return "checkzone: " + e.Err.Error() }
+func (e *CheckZoneError) Unwrap() error { return e.Err }
+
+// checkZone runs the editor's checkzone (named-checkzone by default).
+func (e *Editor) checkZone(zone string, content []byte) error {
+	check := e.CheckZone
+	if check == nil {
+		check = zonefile.CheckZone
+	}
+	if err := check(zone, content); err != nil {
+		return &CheckZoneError{Err: err}
+	}
+	return nil
+}
+
 // Guarded prefixes a batch of AddRR/DelRR ops with the checks that make it
 // apply only to the file it was computed from: each deleted record must
 // still be there (Require), each added one must not be yet (RequireAbsent).
@@ -279,6 +298,11 @@ func (e *Editor) Preview(zone string, ops []ddns.Op) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The preview runs the same named-checkzone the write will, so a change
+	// it would refuse is refused here, before the confirm page — not after.
+	if err := e.checkZone(zone, newBytes); err != nil {
+		return nil, err
+	}
 	res := diff(zone, z.Path, orig, newBytes)
 	return res, nil
 }
@@ -373,12 +397,8 @@ func (e *Editor) PreviewRaw(zone string, newBytes []byte) (*Result, []byte, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	check := e.CheckZone
-	if check == nil {
-		check = zonefile.CheckZone
-	}
-	if err := check(zone, newBytes); err != nil {
-		return nil, nil, fmt.Errorf("checkzone: %w", err)
+	if err := e.checkZone(zone, newBytes); err != nil {
+		return nil, nil, err
 	}
 	return diff(zone, z.Path, cur, newBytes), cur, nil
 }
@@ -421,12 +441,8 @@ func currentSerial(content []byte, zone string) (uint32, bool) {
 // and verify. The caller holds the lock and supplies `expected` = the bytes it
 // based newBytes on.
 func (e *Editor) commit(z *named.Zone, zone string, expected, newBytes []byte) (*Result, error) {
-	check := e.CheckZone
-	if check == nil {
-		check = zonefile.CheckZone
-	}
-	if err := check(zone, newBytes); err != nil {
-		return nil, fmt.Errorf("checkzone: %w", err)
+	if err := e.checkZone(zone, newBytes); err != nil {
+		return nil, err
 	}
 
 	if e.beforeWrite != nil {

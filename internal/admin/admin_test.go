@@ -105,6 +105,7 @@ func newHandler(t *testing.T, c *config.Config) (*Handler, *store.Store) {
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	h := New(func() *config.Config { return c }, st, acctest.Manager(t), secret, "test")
 	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // never AXFR the live BIND
+	h.svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false }     // nor SOA-query it
 	// The bootstrap admin every test signs in as (goauth, argon2id).
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)
@@ -300,7 +301,8 @@ func TestRecordHandlerGates(t *testing.T) {
 	csrf := h.csrfFor("admin")
 	rr = do(h, "POST", "/zone/record", "127.0.0.1:1",
 		map[string]string{"csrf": csrf, "zone": "ddns.myip.gr", "action": "add", "rr": "notarecord"}, cookie)
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "parse record") {
+	// (a 400 page that leads back to the zone)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "parse record") || !strings.Contains(rr.Body.String(), `href="/zone?name=ddns.myip.gr"`) {
 		t.Fatalf("bad record should render a parse error: %d\n%s", rr.Code, rr.Body.String())
 	}
 }

@@ -2,6 +2,7 @@ package zoned
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -161,5 +162,14 @@ func TestZonedBatch(t *testing.T) {
 		if resp, err := Call(sock, Request{Zone: "example", Action: "batch", Ops: bad}); err == nil || !resp.Refused {
 			t.Errorf("%v: want refused, got %+v %v", bad, resp, err)
 		}
+	}
+}
+
+func TestRefusalMapping(t *testing.T) {
+	if r, ok := refusal(&filezone.CheckZoneError{Err: errors.New("no address records")}); !ok || !r.Refused || !strings.Contains(r.Error, "nothing was written") {
+		t.Fatalf("checkzone: %+v %v", r, ok)
+	}
+	if _, ok := refusal(errors.New("disk full")); ok {
+		t.Fatal("a plain failure is not a refusal")
 	}
 }
