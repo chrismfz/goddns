@@ -331,3 +331,45 @@ func TestStylesheet(t *testing.T) {
 		t.Fatalf("header: %s", b[:min(len(b), 800)])
 	}
 }
+
+func TestListZone(t *testing.T) {
+	var recs []dns.RR
+	for _, l := range []string{
+		"example.com. 60 IN SOA ns1.example.net. h.example.com. 1 2 3 4 5",
+		"example.com. 60 IN NS ns1.example.net.",
+		"example.com. 60 IN NS ns2.example.net.",
+		"example.com. 60 IN MX 10 mail.example.com.",
+		`example.com. 60 IN TXT "v=spf1 mx -all"`,
+		`example.com. 60 IN TXT "καλημέρα"`,
+		"mail.example.com. 300 IN A 192.0.2.25",
+		"www.example.com. 3600 IN CNAME example.com.",
+	} {
+		rr, err := dns.NewRR(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, rr)
+	}
+	l := listZone("example.com", recs, "", "", false)
+	if l.Hidden != 3 || l.Shown != 5 || len(l.Groups) != 3 || len(l.ApexNS) != 2 || l.ApexNS[0] != "ns1.example.net" {
+		t.Fatalf("all: hidden %d shown %d groups %d ns %v", l.Hidden, l.Shown, len(l.Groups), l.ApexNS)
+	}
+	if g := l.Groups[0]; g.Name != "example.com." || len(g.Records) != 3 || g.Records[0].Rel != "@" || g.Records[1].Note != "SPF · 1/10 lookups" {
+		t.Fatalf("apex group: %+v", g)
+	}
+	if r := l.Groups[1].Records[0]; r.Rel != "mail" || r.TTLText != "5 min" {
+		t.Fatalf("mail row: %+v", r)
+	}
+	if m := listZone("example.com", recs, "", "mail", false); m.Shown != 2 { // the MX and the SPF
+		t.Fatalf("t=mail: %d", m.Shown)
+	}
+	if g := listZone("example.com", recs, "Καλημέρα", "", false); g.Shown != 1 { // Greek, any case
+		t.Fatalf("Greek search: %d", g.Shown)
+	}
+	if a := listZone("example.com", recs, "", "", true); a.Hidden != 0 || a.Shown != 8 {
+		t.Fatalf("all=1: %+v", a)
+	}
+	if n := listZone("example.com", recs, "nothing-like-this", "", false); n.Shown != 0 || len(n.Groups) != 0 {
+		t.Fatalf("no match: %+v", n)
+	}
+}

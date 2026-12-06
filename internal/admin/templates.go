@@ -458,7 +458,7 @@ This page never edits BIND — it only reads.</div>
 
 <section class="card">
 <h3>Nameservers</h3>
-{{if .Checked}}{{range .NS}}<div class="kv mono"><span>{{.Name}}</span>{{if .OK}}<span class="ok">{{.Serial}} ✓</span>{{else}}<span class="warn">{{if .Serial}}{{.Serial}} {{end}}{{if .Note}}{{.Note}}{{else}}?{{end}}</span>{{end}}</div>{{else}}<div class="muted">(no nameservers)</div>{{end}}
+{{if .Checked}}{{range .NS}}<div class="kv mono"><span>{{.Name}}{{if .Addr}} <span class="muted" style="font-size:12px">{{.Addr}}</span>{{end}}</span>{{if .OK}}<span class="ok">{{.Serial}} ✓</span>{{else}}<span class="warn">{{if .Serial}}{{.Serial}} {{end}}{{if .Note}}{{.Note}}{{else}}?{{end}}</span>{{end}}</div>{{else}}<div class="muted">(no nameservers)</div>{{end}}
 {{if .NoAuth}}<div class="warn">⚠ no nameserver answered authoritatively</div>{{else if .Agree}}<div class="ok">✓ all agree on the serial</div>{{else}}<div class="err">✗ serial mismatch — a secondary is out of sync</div>{{end}}
 {{else}}{{range .ApexNS}}<div class="kv mono"><span>{{.}}</span></div>{{end}}
 <a href="/zone?name={{.Name}}&amp;check=1">Check them live</a>{{end}}
