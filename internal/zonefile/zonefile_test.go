@@ -361,3 +361,28 @@ func TestCheckZoneIntegration(t *testing.T) {
 		t.Fatal("checkzone should have rejected a malformed zone")
 	}
 }
+
+func TestRequirePresentAndMissing(t *testing.T) {
+	f := parse(t, handZone)
+	// present: the replace goes through
+	out, err := f.Edit([]ddns.Op{
+		{Action: ddns.Require, RR: mustRR(t, "www.example. 3600 IN A 1.2.3.4")},
+		{Action: ddns.DelRR, RR: mustRR(t, "www.example. 3600 IN A 1.2.3.4")},
+		{Action: ddns.AddRR, RR: mustRR(t, "www.example. 3600 IN A 1.2.3.5")},
+	})
+	if err != nil {
+		t.Fatalf("present: %v", err)
+	}
+	if strings.Contains(string(out), "1.2.3.4") || !strings.Contains(string(out), "1.2.3.5") {
+		t.Fatalf("replace not applied:\n%s", out)
+	}
+	// missing: nothing written, ErrChanged
+	f = parse(t, handZone)
+	out, err = f.Edit([]ddns.Op{
+		{Action: ddns.Require, RR: mustRR(t, "www.example. 3600 IN A 9.9.9.9")},
+		{Action: ddns.AddRR, RR: mustRR(t, "www.example. 3600 IN A 1.2.3.5")},
+	})
+	if !errors.Is(err, ddns.ErrChanged) || out != nil {
+		t.Fatalf("missing: want ErrChanged and no output, got %v / %q", err, out)
+	}
+}

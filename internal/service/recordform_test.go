@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -236,5 +237,87 @@ func TestReplaceRecordCheckzoneFailureKeepsOld(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(zp); string(after) != string(before) {
 		t.Fatal("the old record was touched although the new one failed")
+	}
+}
+
+// An edit of a TXT record that changes nothing writes the same strings:
+// quotes, backslashes, several strings, non-ASCII bytes.
+func TestTXTRoundTripExact(t *testing.T) {
+	long := strings.Repeat("k", 300)
+	for _, line := range []string{
+		`example.com. 300 IN TXT "say \"hi\""`,
+		`example.com. 300 IN TXT "a\\b"`,
+		`example.com. 300 IN TXT "abc" "def"`,
+		`example.com. 300 IN TXT "καλημέρα κόσμε"`,
+		`example.com. 300 IN TXT "semi;colon (paren)"`,
+		`example.com. 300 IN TXT "` + long[:255] + `" "` + long[255:] + `"`,
+	} {
+		want, err := dns.NewRR(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := FormFromRR("example.com", want)
+		got, err := BuildRecord("example.com", f)
+		if err != nil {
+			t.Errorf("%s: %v (form text %q)", line, err, f.F["text"])
+			continue
+		}
+		rr, err := dns.NewRR(got)
+		if err != nil {
+			t.Fatalf("%q: %v", got, err)
+		}
+		if !dns.IsDuplicate(rr, want) || strings.Join(rr.(*dns.TXT).Txt, "|") != strings.Join(want.(*dns.TXT).Txt, "|") {
+			t.Errorf("round trip changed the record:\n got  %v\n want %v (form text %q)", rr, want, f.F["text"])
+		}
+	}
+	// a new value typed as plain text keeps its quotes and backslashes literally
+	got, err := BuildRecord("example.com", form("TXT", "@", "text", `say "hi" \o/ καλημέρα`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr, _ := dns.NewRR(got)
+	if b, _ := txtBytes(rr.(*dns.TXT).Txt[0]); string(b) != `say "hi" \o/ καλημέρα` {
+		t.Errorf("plain text: %q", got)
+	}
+}
+
+// txtBytes undoes miekg's presentation escapes (\" \\ \DDD).
+func txtBytes(s string) ([]byte, error) {
+	var out []byte
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			out = append(out, s[i])
+			continue
+		}
+		if i+3 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' {
+			n, err := strconv.Atoi(s[i+1 : i+4])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, byte(n))
+			i += 3
+			continue
+		}
+		out = append(out, s[i+1])
+		i++
+	}
+	return out, nil
+}
+
+func TestCAAQuotingAndFormWarnings(t *testing.T) {
+	got, err := BuildRecord("example.com", form("CAA", "@", "flags", "0", "tag", "iodef", "value", `mailto:a\b@example.com`))
+	if err != nil || got != `example.com. 300 IN CAA 0 iodef "mailto:a\\b@example.com"` {
+		t.Fatalf("CAA quoting: %q %v", got, err)
+	}
+	if _, err := BuildRecord("example.com", form("CAA", "@", "flags", "0", "tag", "iodef", "value", "mailto:ü@example.com")); !IsInvalid(err) {
+		t.Fatalf("non-ASCII CAA: %v", err)
+	}
+	if w := FormWarnings("example.com", form("MX", "@", "target", "mx.other.net")); len(w) != 1 || !strings.Contains(w[0], "mx.other.net.example.com.") {
+		t.Fatalf("dotted target: %v", w)
+	}
+	for _, tgt := range []string{"mail", "mx.other.net.", "@"} {
+		if w := FormWarnings("example.com", form("MX", "@", "target", tgt)); w != nil {
+			t.Errorf("%q: unexpected warning %v", tgt, w)
+		}
 	}
 }

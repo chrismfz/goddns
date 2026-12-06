@@ -11,6 +11,7 @@ import (
 
 	"github.com/miekg/dns"
 
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
 	"github.com/chrismfz/goddns/internal/named"
@@ -162,5 +163,28 @@ func TestZonePageRecordControls(t *testing.T) {
 	}
 	if strings.Count(b, ">edit</a>") != 1 {
 		t.Errorf("an edit link only on form-editable rows (want 1, got %d)", strings.Count(b, ">edit</a>"))
+	}
+}
+
+// The form page itself is only for a zone the user may edit, and a bad TTL
+// or a dotted target without its final dot is caught before the confirm.
+func TestRecordFormGrantTTLAndTarget(t *testing.T) {
+	h, cookie, csrf, _ := formRig(t)
+	if err := h.svc.Accounts.Create("una", "unapass1234", accounts.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	ucookie := signIn(t, h, "una", "unapass1234")
+	if c := do(h, "GET", "/zone/record/form?zone=example&type=A", "127.0.0.1:1", nil, ucookie).Code; c != http.StatusForbidden {
+		t.Fatalf("ungranted zone form: %d", c)
+	}
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "A",
+		"name": "x", "ttl": "1h", "f_address": "192.0.2.1"}), cookie)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "the TTL is a number of seconds") {
+		t.Fatalf("bad TTL: %d\n%s", rr.Code, rr.Body.String())
+	}
+	rr = do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "CNAME",
+		"name": "blog", "ttl": "60", "f_target": "host.other.net"}), cookie)
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "has no final dot") || !strings.Contains(b, "host.other.net.example.") {
+		t.Fatalf("dotted target warning: %d\n%s", rr.Code, b)
 	}
 }

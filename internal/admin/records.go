@@ -63,6 +63,10 @@ var helperIntro = map[string]string{
 func (h *Handler) handleRecordForm(w http.ResponseWriter, r *http.Request, a service.Actor) {
 	zone := strings.TrimSpace(r.FormValue("zone"))
 	if r.Method == http.MethodGet {
+		if err := h.svc.CanEditZone(a, zone); err != nil { // the form is for a zone the user may edit
+			h.renderOpErr(w, err)
+			return
+		}
 		f := service.RecordForm{Type: strings.ToUpper(r.FormValue("type")), Name: "@", TTL: 3600, F: map[string]string{}}
 		old := strings.TrimSpace(r.FormValue("rr"))
 		if old != "" { // edit: start from the record
@@ -85,17 +89,23 @@ func (h *Handler) handleRecordForm(w http.ResponseWriter, r *http.Request, a ser
 		return
 	}
 	f := service.RecordForm{Type: strings.ToUpper(r.FormValue("type")), Name: r.FormValue("name"), F: map[string]string{}}
-	if ttl, err := strconv.ParseUint(strings.TrimSpace(r.FormValue("ttl")), 10, 32); err == nil {
-		f.TTL = uint32(ttl)
-	}
 	for _, fld := range recordFields[f.Type] {
 		f.F[fld.Key] = r.FormValue("f_" + fld.Key)
 	}
 	old := strings.TrimSpace(r.FormValue("old"))
+	if t := strings.TrimSpace(r.FormValue("ttl")); t != "" {
+		ttl, err := strconv.ParseUint(t, 10, 32)
+		if err != nil {
+			h.renderRecordForm(w, a, zone, f, old, "the TTL is a number of seconds (got "+strconv.Quote(t)+")")
+			return
+		}
+		f.TTL = uint32(ttl)
+	}
 	line, err := service.BuildRecord(zone, f)
 	var warns []string
 	if err == nil {
 		warns, err = h.svc.CheckRecord(a, zone, old, line)
+		warns = append(service.FormWarnings(zone, f), warns...)
 	}
 	var res *service.RecordResult
 	if err == nil {

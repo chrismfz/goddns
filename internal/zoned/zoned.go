@@ -11,6 +11,7 @@ package zoned
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -165,7 +166,7 @@ func (s *Server) process(req Request) Response {
 		if err != nil {
 			return Response{Error: fmt.Sprintf("parse %q: %v", req.Old, err)}
 		}
-		ops = []ddns.Op{{Action: ddns.DelRR, RR: oldRR}, {Action: ddns.AddRR, RR: rr}}
+		ops = []ddns.Op{{Action: ddns.Require, RR: oldRR}, {Action: ddns.DelRR, RR: oldRR}, {Action: ddns.AddRR, RR: rr}}
 	}
 
 	ed := s.editorFor(cfg)
@@ -173,11 +174,14 @@ func (s *Server) process(req Request) Response {
 		// The helper re-checks on its own side that the old record is still
 		// there: a replace must never quietly become an add.
 		pre, err := ed.Preview(req.Zone, ops)
+		if errors.Is(err, ddns.ErrChanged) {
+			return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
+		}
 		if err != nil {
 			return Response{Error: err.Error()}
 		}
 		if len(pre.Removed) == 0 {
-			return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone"}
+			return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
 		}
 	}
 	var res *filezone.Result
@@ -185,6 +189,9 @@ func (s *Server) process(req Request) Response {
 		res, err = ed.Apply(req.Zone, ops)
 	} else {
 		res, err = ed.Preview(req.Zone, ops)
+	}
+	if errors.Is(err, ddns.ErrChanged) { // the Require failed inside the locked write
+		return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
 	}
 	if err != nil {
 		return Response{Error: err.Error()}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/miekg/dns"
+
 	"github.com/chrismfz/goddns/internal/accounts/acctest"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/filezone"
@@ -43,6 +45,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	cfg.EditableZonesFile = filepath.Join(dir, "editable-zones") // never the live /etc/goddns one
 	cfg.ZonedSocket = ""                                         // never the live root helper
+	cfg.DNSServer = refusingDNS(t)                               // never the live BIND on :53
 	st, err := store.Open(filepath.Join(dir, "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -55,11 +58,31 @@ func newFixture(t *testing.T) *fixture {
 		{Name: "other.net", Type: "master", Path: "/x/other.net.db", Dynamic: true},
 	}}
 	svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil } // CheckRecord's view of the zone
 	var lines []string
 	svc.Logf = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
 	f := &fixture{cfg: cfg, svc: svc, st: st, audit: &lines, peer: "203.0.113.10"}
 	f.h = New(svc, func(r *http.Request) net.IP { return net.ParseIP(f.peer) }).Mux()
 	return f
+}
+
+// refusingDNS is a local DNS server (TCP, where AXFR goes) that answers
+// REFUSED to everything — so a test that reaches an AXFR fails fast and
+// never talks to the BIND on this host.
+func refusingDNS(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &dns.Server{Listener: l, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetRcode(r, dns.RcodeRefused)
+		w.WriteMsg(m)
+	})}
+	go srv.ActivateAndServe()
+	t.Cleanup(func() { srv.Shutdown() })
+	return l.Addr().String()
 }
 
 func (f *fixture) do(t *testing.T, method, path, tok, body string) (int, map[string]any) {
@@ -286,6 +309,28 @@ func TestAPIRecordWriteDryRunThenApply(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(zp); !strings.Contains(string(b), "192.0.2.80") {
 		t.Fatal("apply did not write the zone")
+	}
+}
+
+func TestAPIRecordAddChecks(t *testing.T) {
+	f := newFixture(t)
+	f.staticZone(t)
+	tok := f.userWithToken(t, "hal", []string{service.ScopeRecordsWrite}, nil)
+	live := []dns.RR{}
+	for _, l := range []string{"www.example.com. 300 IN A 192.0.2.1", `example.com. 300 IN TXT "v=spf1 mx -all"`} {
+		rr, _ := dns.NewRR(l)
+		live = append(live, rr)
+	}
+	f.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return live, nil }
+	// a CNAME next to an A: refused
+	code, out := f.do(t, "POST", "/api/v1/zones/example.com/records", tok, `{"action":"add","rr":"www.example.com 60 IN CNAME other.net.","dry_run":true}`)
+	if code != 400 || !strings.Contains(fmt.Sprint(out["error"]), "CNAME") {
+		t.Fatalf("CNAME conflict: %d %v", code, out)
+	}
+	// a second SPF: allowed, with the warning in the result
+	code, out = f.do(t, "POST", "/api/v1/zones/example.com/records", tok, `{"action":"add","rr":"example.com 60 IN TXT \"v=spf1 a -all\"","dry_run":true}`)
+	if ws, _ := out["warnings"].([]any); code != 200 || len(ws) != 1 || !strings.Contains(fmt.Sprint(ws[0]), "SPF") {
+		t.Fatalf("second SPF: %d %v", code, out)
 	}
 }
 

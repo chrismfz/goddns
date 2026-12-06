@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -113,7 +114,10 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*Re
 	}
 	ops := []ddns.Op{{Action: opFor(action), RR: rr}}
 	if action == ActionReplace {
-		ops = []ddns.Op{{Action: ddns.DelRR, RR: oldRR}, {Action: ddns.AddRR, RR: rr}}
+		// Require: the old record must still be there INSIDE the write
+		// (a prerequisite of the UPDATE / checked under the file lock), so
+		// a concurrent edit can't turn this replace into a plain add.
+		ops = []ddns.Op{{Action: ddns.Require, RR: oldRR}, {Action: ddns.DelRR, RR: oldRR}, {Action: ddns.AddRR, RR: rr}}
 	}
 	fed := s.fileEditor(cfg)
 	if EditsInPlace(fed, zone) {
@@ -123,7 +127,7 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*Re
 	ed := s.recordEditor(cfg)
 	res, err := ed.Preview(zone, ops)
 	if err != nil {
-		return nil, err
+		return nil, staleErr(zone, err)
 	}
 	if action == ActionReplace && len(res.Removed) == 0 {
 		return nil, invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
@@ -133,7 +137,7 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*Re
 	}
 	res, err = ed.Apply(zone, ops)
 	if err != nil {
-		return nil, err
+		return nil, staleErr(zone, err)
 	}
 	if action == ActionReplace {
 		s.Audit(a, "record-replace zone=%s old=%q rr=%q key=%s snapshot=%d", zone, old, line, res.Key, res.Snapshot)
@@ -141,6 +145,14 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*Re
 		s.Audit(a, "record-%s zone=%s rr=%q key=%s snapshot=%d", action, zone, line, res.Key, res.Snapshot)
 	}
 	return &RecordResult{Zone: zone, Added: res.Added, Removed: res.Removed, Key: res.Key, Snapshot: res.Snapshot}, nil
+}
+
+// staleErr maps "a Require failed inside the write" to the user's words.
+func staleErr(zone string, err error) error {
+	if errors.Is(err, ddns.ErrChanged) {
+		return invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
+	}
+	return err
 }
 
 func opFor(action string) ddns.Action {
@@ -160,6 +172,9 @@ func (s *Service) editStatic(a Actor, cfg *config.Config, fed *filezone.Editor, 
 			out.Via = "zoned"
 			resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: action, RR: line, Old: old, Apply: apply})
 			if err != nil {
+				if resp != nil && resp.Refused {
+					return invalid("%s", resp.Error)
+				}
 				return err
 			}
 			out.Added, out.Removed, out.Serial, out.Backup = resp.Added, resp.Removed, resp.Serial, resp.Backup
@@ -173,7 +188,7 @@ func (s *Service) editStatic(a Actor, cfg *config.Config, fed *filezone.Editor, 
 			res, err = fed.Preview(zone, ops)
 		}
 		if err != nil {
-			return err
+			return staleErr(zone, err)
 		}
 		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
 		return nil

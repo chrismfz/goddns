@@ -409,13 +409,26 @@ func (h *Handler) record(w http.ResponseWriter, r *http.Request, c ctxActor) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	res, err := h.svc.EditRecord(c.a, r.PathValue("zone"), in.Action, in.RR, !in.DryRun)
+	zone := r.PathValue("zone")
+	warns := []string{}
+	if in.Action == service.ActionAdd {
+		// the same checks as the UI: a CNAME conflict is refused, the
+		// SPF/DMARC warnings come back with the result.
+		ws, err := h.svc.CheckRecord(c.a, zone, "", in.RR)
+		if err != nil {
+			writeOpErr(w, c, err)
+			return
+		}
+		warns = append(warns, ws...)
+	}
+	res, err := h.svc.EditRecord(c.a, zone, in.Action, in.RR, !in.DryRun)
 	if err != nil {
 		writeOpErr(w, c, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"zone": res.Zone, "applied": !in.DryRun,
-		"added": res.Added, "removed": res.Removed, "in_place": res.Static, "serial": res.Serial, "snapshot": res.Snapshot})
+		"added": res.Added, "removed": res.Removed, "in_place": res.Static, "serial": res.Serial, "snapshot": res.Snapshot,
+		"warnings": warns})
 }
 
 // restore: {"id": 42, "dry_run": true}

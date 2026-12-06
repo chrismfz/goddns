@@ -228,13 +228,19 @@ func caaData(f RecordForm) (string, error) {
 		return "", invalid("CAA tag is issue, issuewild or iodef")
 	}
 	v := f.get("value")
+	for _, c := range []byte(v) {
+		if c < 0x20 || c > 0x7e {
+			return "", invalid("a CAA value is printable ASCII (a domain, mailto: or https:// URL)")
+		}
+	}
 	switch {
 	case tag == "iodef" && !strings.HasPrefix(v, "mailto:") && !strings.HasPrefix(v, "https://"):
 		return "", invalid("a CAA iodef value is mailto:... or https://...")
 	case tag != "iodef" && v != ";" && (v == "" || strings.ContainsAny(v, " \t\"")):
 		return "", invalid("a CAA issue value is a CA's domain, e.g. letsencrypt.org (or ; for none)")
 	}
-	return fmt.Sprintf("%s %s %q", flags, tag, v), nil
+	q := strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), `"`, `\"`) // zone-file quoting, not Go's
+	return fmt.Sprintf(`%s %s "%s"`, flags, tag, q), nil
 }
 
 func list(s string) []string {
@@ -409,6 +415,23 @@ func dmarcValue(f RecordForm) (string, error) {
 	return strings.Join(parts, "; "), nil
 }
 
+// FormWarnings are notes on the form's own values, shown on the confirm
+// page: a target typed with dots but no final dot is inside the zone
+// ("mx.other.net" → mx.other.net.example.com.), which is seldom meant.
+func FormWarnings(zone string, f RecordForm) []string {
+	switch strings.ToUpper(f.Type) {
+	case "CNAME", "NS", "PTR", "MX", "SRV":
+	default:
+		return nil
+	}
+	t := f.get("target")
+	if t == "" || t == "@" || t == "." || strings.HasSuffix(t, ".") || !strings.Contains(t, ".") {
+		return nil
+	}
+	return []string{fmt.Sprintf("the target %q has no final dot, so it means %s — if you meant the host %s outside the zone, end it with a dot (%s.)",
+		t, QualifyName(t, NormZone(zone)), t, t)}
+}
+
 // FormFromRR describes an existing record as a form (to edit it), in zone.
 func FormFromRR(zone string, rr dns.RR) RecordForm {
 	h := rr.Header()
@@ -427,7 +450,7 @@ func FormFromRR(zone string, rr dns.RR) RecordForm {
 	case *dns.MX:
 		f.F["priority"], f.F["target"] = strconv.Itoa(int(r.Preference)), relName(r.Mx, zone)
 	case *dns.TXT:
-		f.F["text"] = strings.Join(r.Txt, "")
+		f.F["text"] = txtField(r.Txt)
 	case *dns.SRV:
 		f.F["priority"], f.F["weight"], f.F["port"] = strconv.Itoa(int(r.Priority)), strconv.Itoa(int(r.Weight)), strconv.Itoa(int(r.Port))
 		f.F["target"] = relName(r.Target, zone)
@@ -435,6 +458,22 @@ func FormFromRR(zone string, rr dns.RR) RecordForm {
 		f.F["flags"], f.F["tag"], f.F["value"] = strconv.Itoa(int(r.Flag)), r.Tag, r.Value
 	}
 	return f
+}
+
+// txtField shows a TXT record's strings in the form so that saving it
+// unchanged writes the same record: one plain string as it is, anything else
+// (several strings, quotes, backslashes, \DDD bytes) in zone-file form —
+// miekg keeps the strings escaped, and txtStrings passes a quoted value
+// through untouched.
+func txtField(txt []string) string {
+	if len(txt) == 1 && !strings.ContainsAny(txt[0], `\"`) {
+		return txt[0]
+	}
+	q := make([]string, len(txt))
+	for i, s := range txt {
+		q[i] = `"` + s + `"`
+	}
+	return strings.Join(q, " ")
 }
 
 // relName shows a name relative to zone where it is inside it ("@" for the
