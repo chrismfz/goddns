@@ -8,6 +8,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/chrismfz/goddns/internal/history"
+	"github.com/chrismfz/goddns/internal/named"
 )
 
 // ZoneCard is one zone on the overview page, read from its stored snapshots
@@ -37,8 +38,12 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 		if err != nil {
 			return nil, err
 		}
+		seen := map[string]bool{}
 		for _, z := range inv.UserZones() {
-			zones = append(zones, NormZone(z.Name))
+			if n := NormZone(z.Name); hasHistory(z) && !seen[n] { // once, even if in several views
+				seen[n] = true
+				zones = append(zones, n)
+			}
 		}
 		sort.Strings(zones)
 	case RoleUser:
@@ -55,6 +60,17 @@ func (s *Service) ZoneCards(a Actor) ([]ZoneCard, error) {
 		cards = append(cards, s.zoneCard(z))
 	}
 	return cards, nil
+}
+
+// hasHistory: the zone is one the history poller snapshots (a master, static
+// or dynamic), so its card can fill in. Not the root hints ("." type hint),
+// a slave, a forward or a stub zone.
+func hasHistory(z named.Zone) bool {
+	switch z.Kind() {
+	case "static file", "dynamic":
+		return true
+	}
+	return false
 }
 
 func (s *Service) zoneCard(zone string) ZoneCard {
