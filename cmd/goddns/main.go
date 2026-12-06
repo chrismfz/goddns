@@ -47,7 +47,7 @@ Usage:
   goddns zone enable|disable <zone> [-y]  # in-place editing of a static zone (editable_zones_file)
   goddns zoned                     # privileged root helper for web static-zone edits (systemd: goddns-zoned)
   goddns zone init                 # create the (empty) managed include; then include it from named.conf
-  goddns zone create <zone> [-ns a,b] [-assign user] | delete <zone>  # zones goddns manages (managed_include)
+  goddns zone create <zone|prefix> [-ns a,b] [-assign user] | delete <zone>  # zones goddns manages (managed_include); a prefix = its reverse zone
   goddns zone edit|import|export <zone> [file]  # raw whole-file edit / import / export of an enabled static zone
   goddns vhost list|set|del ...    # manage reverse-proxy vhosts (proxy.d/ fragments)
   goddns zones [-check]                        # read-only: zones, dynamic, TSIG health (-check: NS serials)

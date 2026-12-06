@@ -143,7 +143,7 @@ func (h *Handler) renderOpErr(w http.ResponseWriter, err error) {
 var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
-	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/zone/restore": true,
+	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true,
 	"/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 }
 
@@ -278,6 +278,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleRecord(w, r, a)
 	case "/zone/record/form":
 		h.handleRecordForm(w, r, a)
+	case "/ptr":
+		h.handlePTR(w, r, a)
 	case "/zone/restore":
 		h.handleRestore(w, r, a)
 	case "/passwd":

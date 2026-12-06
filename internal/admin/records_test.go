@@ -188,3 +188,45 @@ func TestRecordFormGrantTTLAndTarget(t *testing.T) {
 		t.Fatalf("dotted target warning: %d\n%s", rr.Code, b)
 	}
 }
+
+// The PTR helper finds the reverse zone from the address and goes through
+// the record form's checks and confirm page.
+func TestPTRHelper(t *testing.T) {
+	c := mkConfig(t, "")
+	zone := "2.0.192.in-addr.arpa"
+	c.EditableZones = []string{zone}
+	h, _ := newHandler(t, c)
+	dir := t.TempDir()
+	zp := filepath.Join(dir, "rev.db")
+	os.WriteFile(zp, []byte("$ORIGIN "+zone+".\n$TTL 60\n@ IN SOA ns.example. host.example. 1 3 4 5 6\n@ IN NS ns.example.\n"), 0o640)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: zone, Type: "master", Path: zp}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	h.svc.FileEd = func(*config.Config) *filezone.Editor {
+		return &filezone.Editor{
+			Editable: []string{zone}, LockDir: filepath.Join(dir, "l"), BackupDir: filepath.Join(dir, "b"),
+			HostPanel: func() string { return "" },
+			Inv:       func() (*named.Inventory, error) { return inv, nil },
+			CheckZone: func(string, []byte) error { return nil },
+			Reload:    func(string) error { return nil },
+			Verify:    func(string, uint32) error { return nil },
+		}
+	}
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil }
+	cookie := login(t, h)
+	csrf := h.csrfFor("admin")
+
+	if page := do(h, "GET", "/ptr", "127.0.0.1:1", nil, cookie); page.Code != 200 || !strings.Contains(page.Body.String(), `name="host"`) {
+		t.Fatalf("ptr page: %d", page.Code)
+	}
+	rr := do(h, "POST", "/ptr", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "ip": "192.0.2.9", "host": "mail.example.com", "ttl": "3600"}), cookie)
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "9.2.0.192.in-addr.arpa. 3600 IN PTR mail.example.com.") || !strings.Contains(b, `name="zone" value="2.0.192.in-addr.arpa"`) {
+		t.Fatalf("confirm: %d\n%s", rr.Code, b)
+	}
+	if b, _ := os.ReadFile(zp); strings.Contains(string(b), "PTR") {
+		t.Fatal("the helper wrote before the confirm")
+	}
+	rr = do(h, "POST", "/ptr", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "ip": "198.51.100.1", "host": "mail.example.com"}), cookie)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "no reverse zone served here") || !strings.Contains(rr.Body.String(), `value="198.51.100.1"`) {
+		t.Fatalf("no zone: %d\n%s", rr.Code, rr.Body.String())
+	}
+}

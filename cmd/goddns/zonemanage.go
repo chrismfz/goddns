@@ -13,7 +13,8 @@ import (
 // cmdZoneManage creates or deletes a goddns-managed zone from the console
 // (as root, directly; same service checks and audit as the UI):
 //
-//	goddns zone create <zone> [-ns ns1.example.com,ns2.example.com] [-assign user] [-y]
+//	goddns zone create <zone|prefix> [-ns ns1.example.com,ns2.example.com] [-assign user] [-y]
+//	                   (a prefix — 192.0.2.0/24, 2001:db8::/48 — creates its reverse zone)
 //	goddns zone delete <zone> [-y]
 func cmdZoneManage(sub string, args []string) {
 	fs := flag.NewFlagSet("zone "+sub, flag.ExitOnError)
@@ -24,7 +25,7 @@ func cmdZoneManage(sub string, args []string) {
 	fs.Parse(flagsFirst(args, "-config", "--config", "-ns", "--ns", "-assign", "--assign"))
 	if fs.NArg() != 1 {
 		fmt.Fprintf(os.Stderr, "usage: goddns zone %s <zone>%s [-y] [-config path]\n", sub,
-			map[string]string{"create": " [-ns ns1,ns2] [-assign user]", "delete": ""}[sub])
+			map[string]string{"create": " (or a prefix: 192.0.2.0/24) [-ns ns1,ns2] [-assign user]", "delete": ""}[sub])
 		os.Exit(2)
 	}
 	zone := fs.Arg(0)

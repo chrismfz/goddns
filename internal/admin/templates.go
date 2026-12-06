@@ -29,6 +29,7 @@ const (
 	zoneConfirmTmpl    = "zoneconfirm"
 	editableConfTmpl   = "editableconfirm"
 	recordFormTmpl     = "recordform"
+	ptrTmpl            = "ptr"
 )
 
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
@@ -351,13 +352,14 @@ read-only view, add it to the named group:<br>
 </tbody></table>
 {{if .Checked}}<div class="muted" style="font-size:.72rem;margin-top:.3rem">live NS check: <span class="ok">✓ serial</span> = all nameservers agree · <span class="err">✗ mismatch</span> = a secondary is out of sync · <a href="/zones?check=1">re-check</a> · <a href="/zones">clear</a></div>
 {{else}}<div style="font-size:.78rem;margin-top:.3rem"><a href="/zones?check=1">▸ check nameservers live</a> <span class="muted">(probe every zone's NS for serial agreement)</span></div>{{end}}
+<div style="font-size:.78rem;margin-top:.3rem"><a href="/ptr">▸ add a PTR by IP address</a> <span class="muted">(finds the reverse zone for you)</span></div>
 {{if not .Restricted}}<div class="card" style="margin-top:.8rem"><form method="post" action="/zones/create">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<b>new zone</b> <input name="zone" placeholder="example.org" autocomplete="off">
+<b>new zone</b> <input name="zone" placeholder="example.org  or  192.0.2.0/24" autocomplete="off">
 <label>NS</label> <input name="ns" value="{{.ZoneNS}}" placeholder="ns1.example.com, ns2.example.com" size="34">
 {{if .Assignable}}<label>assign to</label> <select name="assign"><option value="">—</option>{{range .Assignable}}<option>{{.}}</option>{{end}}</select>{{end}}
 <button type="submit">create…</button>
-<div class="muted" style="font-size:.72rem;margin-top:.4rem">A static master zone in <code>{{.ManagedInclude}}</code> (include it once from named.conf). You see the file and what it changes before it is created; zones defined elsewhere in named.conf are never created or deleted here.</div>
+<div class="muted" style="font-size:.72rem;margin-top:.4rem">A static master zone in <code>{{.ManagedInclude}}</code> (include it once from named.conf). You see the file and what it changes before it is created; zones defined elsewhere in named.conf are never created or deleted here. For a reverse zone give the prefix (<code>192.0.2.0/24</code>, <code>2001:db8:1::/48</code>): it becomes the in-addr.arpa / ip6.arpa name.</div>
 </form></div>{{end}}
 {{if and .Builtin (not .Restricted)}}<div class="muted" style="font-size:.72rem;margin-top:.3rem">(+ {{.Builtin}} built-in empty zones hidden; <code>goddns zones -all</code> on the CLI to show)</div>{{end}}
 
