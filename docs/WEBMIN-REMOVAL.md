@@ -36,7 +36,7 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
 
 ### Phase 1 — what Webmin covers today (needed to uninstall it)
 
-- [~] **Backup**: `goddns backup` + `goddns-backup.timer` — BIND config and
+- [x] **Backup**: `goddns backup` + `goddns-backup.timer` — BIND config and
       every zone file BIND serves (dynamic ones with their journals), goddns
       config and state (consistent SQLite copies, mfa.key), plus the system
       files Webmin's job had (configurable), verified after writing, N kept,
@@ -48,9 +48,13 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       matches the live files (tsig.keys goddns:named 640, proxy.d 2770,
       journals named:named), and the restored goddns.db/auth.db pass
       integrity_check with their data.
-      To do after deploy: `/etc/goddns/backup.env` with
-      `GODDNS_BACKUP_DEST=/mnt/vault/sdns` + the extras, enable the timer,
-      run both jobs side by side for a while before turning Webmin's off.
+      Deployed 2026-12-06 (goddns 2026.12.06): `/etc/goddns/backup.env` →
+      `/mnt/vault/sdns`, 15 kept, extras = what Webmin's job had (sshd,
+      users, exports, hosts, resolv.conf, network, /etc/letsencrypt);
+      `goddns-backup.timer` enabled (00:30 ± 10 min). First run via systemd:
+      144 files, verified, next to Webmin's `configs-*` (untouched).
+      Both jobs run side by side until the cut-over; Webmin's is turned off
+      then.
 - [ ] **Record forms**: add / edit / delete per type (A, AAAA, CNAME, MX, TXT,
       SRV, CAA, PTR, NS) instead of raw zone-file lines; helpers with syntax
       checks for MX, SPF, DKIM, DMARC.
@@ -83,3 +87,6 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
 
 - 2026-12-06 — plan written; Phase 1 backup started (`goddns backup`,
   `goddns-backup.timer`; README "Backup and restore").
+- 2026-12-06 — backup reviewed twice (#84: owners/modes/dirs, DB dedup,
+  named.conf fallback fixed), deployed, timer enabled on sdns, first run
+  to the vault verified.
