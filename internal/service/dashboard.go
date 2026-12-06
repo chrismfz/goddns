@@ -69,7 +69,11 @@ func (s *Service) zoneCard(zone string) ZoneCard {
 	}
 	c.Snapshot, c.Serial, c.Changed = true, newest.Serial, newest.TakenAt
 	rrs := snapshotRecords(newest.Content)
-	c.Records = len(rrs)
+	for _, rr := range rrs { // as the zone page lists them: not SOA, the zone's NS or DNSSEC
+		if TypeGroup(zone, rr) != "managed" {
+			c.Records++
+		}
+	}
 	c.Mail = ZoneMailSetup(zone, rrs)
 	c.HasMail = c.Mail.MX > 0 || c.Mail.SPF || len(c.Mail.DKIM) > 0 || c.Mail.DMARC
 	if len(snaps) > 1 {

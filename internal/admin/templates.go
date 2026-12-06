@@ -136,6 +136,7 @@ const pages = `
 </div></div>
 
 <h2 class="label">Zones</h2>
+{{if .OverviewErr}}<div class="note warn">{{.OverviewErr}}</div>{{end}}
 {{if .Cards}}<div class="cards">
 {{range .Cards}}<a class="card zone-card" href="/zone?name={{.Name}}">
 <div class="zc-head"><span class="mono zc-name">{{.Name}}</span>{{if .Snapshot}}<span class="badge">{{.Records}} records</span>{{end}}</div>
@@ -143,7 +144,7 @@ const pages = `
 <span class="{{if gt .Mail.SPFCount 1}}err{{else if .Mail.SPF}}ok{{else}}warn{{end}}">SPF {{if gt .Mail.SPFCount 1}}✗{{else if .Mail.SPF}}✓{{else}}▲{{end}}</span>
 <span class="{{if .Mail.DKIM}}ok{{else}}warn{{end}}">DKIM {{if .Mail.DKIM}}✓{{else}}▲{{end}}</span>
 <span class="{{if .Mail.DMARC}}ok{{else}}warn{{end}}">DMARC {{if .Mail.DMARC}}✓{{else}}▲{{end}}</span></div>{{end}}
-<div class="muted zc-foot">{{if .Snapshot}}serial {{.Serial}} · changed {{.Ago}}{{else}}no history yet{{end}}</div>
+<div class="muted zc-foot">{{if .Snapshot}}serial {{.Serial}} · {{if .FromSerial}}changed {{.Ago}}{{else}}recorded since {{.Ago}}{{end}}{{else}}no history yet{{end}}</div>
 </a>{{end}}
 </div>
 {{else}}<div class="card">No zones are assigned to your account yet, so there is nothing to manage here. Ask an admin to grant you a zone.</div>{{end}}
@@ -175,6 +176,7 @@ const pages = `
 {{define "dash"}}{{template "head" .}}{{template "topbar" .}}
 <main>
 {{template "overview" .}}
+<p class="muted" style="font-size:12px;margin:8px 0 0">goddns {{.Version}}</p>
 
 {{if .ProxyOn}}<h2>proxy hosts</h2>
 <table><thead><tr><th>host</th><th>upstream</th><th>allow</th><th>auth</th><th>rate</th>{{if .ProxyEdit}}<th></th>{{end}}</tr></thead><tbody>

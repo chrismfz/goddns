@@ -98,7 +98,7 @@ func TestZoneCards(t *testing.T) {
 		t.Fatalf("cards: %v %v", cards, err)
 	}
 	c := cards[0]
-	if c.Name != "example.com" || !c.Snapshot || c.Serial != 2 || c.Records != 3 || !c.HasMail || !c.Mail.SPF ||
+	if c.Name != "example.com" || !c.Snapshot || c.Serial != 2 || c.Records != 2 || !c.HasMail || !c.Mail.SPF ||
 		c.FromSerial != 1 || len(c.Added) != 1 || len(c.Removed) != 0 {
 		t.Fatalf("example.com: %+v", c)
 	}

@@ -1021,7 +1021,9 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 	}
 	if err := h.overview(a, recs, data); err != nil {
 		log.Printf("admin: overview: %v", err) // the page still shows DynDNS and the proxies
-		data["Records"] = recordViews(recs)
+		data["Records"], data["Cards"], data["Recent"] = recordViews(recs), []zoneCardView{}, []zoneCardView{}
+		data["CanDDNS"] = true
+		data["OverviewErr"] = "The zone list couldn't be read from BIND's config: " + err.Error()
 	}
 	render(w, dashTmpl, data)
 }
