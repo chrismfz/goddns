@@ -67,9 +67,20 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       silently shortened, TTL-vs-RRset warning, one AXFR less per apply.
       Deployed 2026-12-06 (goddns 2026.12.06-1.163825): every static zone
       byte-identical before/after, config unchanged.
-- [ ] **Reverse zones**: wizard from a prefix (IPv4 /24, IPv6 nibble zones) to
+- [x] **Reverse zones**: wizard from a prefix (IPv4 /24, IPv6 nibble zones) to
       the zone name; PTR helper (IP + hostname → PTR in the right zone).
       Enable the existing reverse zones for editing.
+      Built (#87): a prefix in "new zone" / `goddns zone create`
+      becomes its reverse zone (several zones listed, /25+ refused: RFC 2317);
+      the PTR form takes the IP; zones → "add a PTR by IP address" finds the
+      zone (a user: only theirs); PTR check warns when the host's A/AAAA
+      doesn't point back (when its zone is served here and readable).
+      Review fixed: /ptr only uses editable zones (says "enable it"
+      otherwise), a warning for records shadowed by a more specific zone,
+      the RFC 2317 delegated-name hint, CNAME/wildcard-aware forward check.
+      Deployed 2026-12-06 (goddns 2026.12.06-1.165352): zones byte-identical,
+      config unchanged. Enabling the existing reverse zones is part of the
+      cut-over (until then /ptr says they aren't enabled).
 - [ ] **Restore for static zones** from a snapshot (today the UI restores
       dynamic zones only; static ones have snapshots, diffs and pre-edit file
       backups, restorable only via `goddns zone import` on the CLI).
@@ -80,6 +91,9 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
 
 ### Phase 2 — the rest of the wish list
 
+- [ ] **UI/UX for customers**: users and customers will use the panel, so a
+      redesign — a mockup first, then a modern look (JS/CSS welcome) over the
+      same no-JS forms (progressive enhancement; CSP and CSRF unchanged).
 - [ ] **Undo one change** from a zone's history diff (a single record, not the
       whole zone).
 - [ ] **Zone owner from the zone page** (grant / revoke there, not only on the

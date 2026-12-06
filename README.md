@@ -550,6 +550,19 @@ page, the console, or the API:
     goddns zone create example.org -ns sdns.example.com,ns2.example.com -assign alice
     goddns zone delete example.org
 
+**Reverse zones**: give the prefix instead of the name and goddns works the
+name out — `192.0.2.0/24` → `2.0.192.in-addr.arpa`, `2001:db8:1::/48` →
+`1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa` (the same in the UI's "new zone" box):
+
+    goddns zone create 192.0.2.0/24
+
+A prefix between zone boundaries (IPv4: /8, /16, /24; IPv6: every 4 bits)
+needs several zones — a /22 is four /24 zones — and goddns lists them for you
+to create one by one. An IPv4 prefix longer than /24 has no zone of its own:
+that is RFC 2317 delegation by whoever holds the /24 — if a block was
+delegated to you, create the zone by the name its holder used (commonly
+`64-26.2.0.192.in-addr.arpa` for 192.0.2.64/26).
+
 **goddns never edits named.conf.** Its zones live in **one managed include**,
 a plain named.conf fragment you include once. **Create the file first** —
 BIND refuses an include of a missing file, and then named-checkconf, a reload
@@ -778,6 +791,17 @@ a CAA tag ... are refused before anything happens), plus **mail helpers**:
   (PEM, a `p=` value or the whole record) → `<selector>._domainkey`, split into
   255-byte strings for you;
 - **DMARC**: policy, reports, alignment → `_dmarc`.
+
+**PTR records**: the PTR form takes the **IP address** and works out the
+record's name, and **zones → "add a PTR by IP address"** finds the reverse
+zone for you (the most specific one served here that holds the address — for
+a user, one of theirs). The host name is always a full name
+(`mail.example.com`). If the host's own zone is served here too, the check
+warns when its A/AAAA (through CNAMEs or a wildcard in that zone) doesn't
+point back to the address — mail servers want forward-confirmed reverse DNS.
+A record whose name belongs to a more specific zone served here (a PTR in a
+/16 zone when the /24 zone exists) is never answered from where it was put:
+that is a warning too.
 
 Every row has **edit**: the form opens filled in from the record, and saving
 **replaces** it in **one** change (one UPDATE / one file write) — a new value

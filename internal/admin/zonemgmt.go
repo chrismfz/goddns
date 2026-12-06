@@ -52,7 +52,7 @@ func (h *Handler) handleZoneCreate(w http.ResponseWriter, r *http.Request, a ser
 	if !apply {
 		render(w, zoneConfirmTmpl, map[string]any{
 			"Version": h.version, "CSRF": h.csrfFor(a.User), "Create": true, "P": p,
-			"Zone": zone, "NS": strings.Join(ns, ", "), "Assign": assign,
+			"Zone": p.Zone, "NS": strings.Join(ns, ", "), "Assign": assign, // a prefix is now its zone's name
 		})
 		return
 	}
