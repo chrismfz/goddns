@@ -114,6 +114,89 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       records, OpenAPI docs; then the WHMCS module / mycs integration.
 - [ ] **Passkeys** (needs goauth: let a TOTP account sign in with a passkey).
 
+## Cut-over runbook (Phase 1, last item)
+
+Inventory (2026-12-06, read-only):
+
+- **Static zones**: `myip.gr` and `49.54.84.in-addr.arpa` are already
+  enabled. goddns's own enable preflight passes for the rest, all with
+  surgical edits possible: `116.153.194.in-addr.arpa`,
+  `0.8.2.4.4.1.a.2.ip6.arpa`, `1.8.2.4.4.1.a.2.ip6.arpa`, `syscode.gr`,
+  `i-eglezakis.gr`. Each one transfers to localhost (AXFR), which the zone
+  page and the history need. The dynamic zones (`ddns.myip.gr`, both
+  `_acme-challenge.*`) are RFC 2136 and need nothing.
+- **Webmin**: `webmin-2.680-1` (no usermin/virtualmin), miniserv on :10000
+  (IPv4 + IPv6). There is no host firewall (firewalld off, nftables has no
+  rule for 10000), so it's open to whatever reaches sdns.
+- **Webmin's backup**: root's crontab `@daily
+  /etc/webmin/backup-config/backup.pl 176925705614686` → `/mnt/vault/sdns/configs-*.tar.gz`
+  (bind8, exports, net, sshd, useradmin, webmin, servers, acl). It runs
+  without miniserv, so stopping Webmin doesn't stop it.
+- **certbot**: `renewal-hooks/deploy/webmin.sh` copies the wildcard cert
+  into miniserv.pem and restarts webmin. `goddns.sh` and
+  `stage-wildcard.sh` don't depend on Webmin.
+- **goddns backup**: `goddns-backup.timer` is enabled. Its first nightly run
+  is 2026-12-07 00:33; one manual run is on the vault so far.
+
+Each step: an explicit OK, then the commands, then the check. Nothing
+here restarts or reloads named.
+
+**0. Before (read-only + copies)**
+
+    TS=$(date +%Y%m%d-%H%M%S); echo "$TS" > /root/deploy-snap/LAST
+    scripts/zone-snapshot.sh /root/deploy-snap/$TS-before
+    goddns backup -dest /root/deploy-snap/$TS-backup -keep 0
+    tar -C / -czf /root/deploy-snap/$TS-etc-webmin.tar.gz etc/webmin
+    crontab -l > /root/deploy-snap/$TS-root.crontab
+
+**1. Enable the static zones for editing.** This writes only
+`/etc/goddns/editable-zones`; no zone file is touched until someone edits.
+
+    for z in 116.153.194.in-addr.arpa 0.8.2.4.4.1.a.2.ip6.arpa \
+             1.8.2.4.4.1.a.2.ip6.arpa syscode.gr i-eglezakis.gr; do
+      goddns zone enable "$z" -y
+    done
+
+Check: each zone page shows the add/edit controls; `zone-snapshot.sh` into
+`$TS-after` and `diff -r` against `$TS-before`, every zone byte-identical.
+Rollback: `goddns zone disable <zone> -y`.
+
+**2. Smoke test on a throwaway zone, never a live one (AGENTS.md §0).**
+In the UI, create `cutover-test.invalid` (nothing in the world points
+there). Then:
+- add records with the forms (A, MX, an SPF, a TXT with quotes);
+- edit one;
+- delete one;
+- restore an earlier snapshot from its history page;
+- delete the zone.
+
+Check: every step shows a confirm + diff, and the audit log has each one.
+
+**3. Stop using Webmin (keep it installed for now).**
+
+    mv /etc/letsencrypt/renewal-hooks/deploy/webmin.sh /root/deploy-snap/$TS-webmin.sh
+    systemctl disable --now webmin
+
+Check: `ss -ltnp | grep 10000` is empty, and a `certbot renew --dry-run`
+runs the remaining hooks without error. Webmin's backup keeps running from
+cron. Rollback: move the hook back, `systemctl enable --now webmin`.
+
+**4. After ≥ 7 nightly goddns backups on the vault, each verified**
+(`goddns backup -verify <archive>`), remove Webmin's backup job and the
+package:
+
+    crontab -l | grep -v '/etc/webmin/backup-config/backup.pl' | crontab -
+    dnf remove webmin
+
+Check: `rpm -q webmin` reports it isn't installed, and root's crontab has
+no Webmin line. Webmin's old `configs-*` archives stay on the vault.
+Rollback: `dnf install webmin-2.680` (a webmin.com repo, or the rpm),
+restore `$TS-etc-webmin.tar.gz` and `$TS-root.crontab`, move `webmin.sh`
+back.
+
+**5. Docs.** Tick the cut-over, and update AGENTS.md §0's host table (no
+Webmin; the enabled zones).
+
 ## Log
 
 - 2026-12-06 — plan written; Phase 1 backup started (`goddns backup`,
