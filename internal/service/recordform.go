@@ -364,21 +364,33 @@ func spfValue(f RecordForm) (string, error) {
 		}
 		parts = append(parts, "include:"+strings.TrimSuffix(x, "."))
 	}
+	redirect := false
 	for _, x := range strings.Fields(f.get("other")) {
-		if !spfTermRe.MatchString(x) || strings.HasSuffix(strings.ToLower(x), "all") && !strings.Contains(x, ":") && !strings.Contains(x, "=") {
+		l := strings.ToLower(x)
+		if !spfTermRe.MatchString(x) || strings.HasPrefix(l, "v=") ||
+			strings.HasSuffix(l, "all") && !strings.Contains(x, ":") && !strings.Contains(x, "=") {
 			return "", invalid("other term %q isn't an SPF term goddns keeps (a:/mx: with a host, exists:, redirect=, ptr, exp=; \"all\" goes below)", x)
 		}
+		redirect = redirect || strings.HasPrefix(l, "redirect=")
 		parts = append(parts, x)
 	}
+	if len(parts) == 1 {
+		return "", missing("say who may send: mx, a, an ip4/ip6 or an include")
+	}
 	all := f.get("all")
+	if redirect {
+		// RFC 7208 §6.1: redirect= is ignored when the record has an "all";
+		// a record that redirects ends without one.
+		if all != "" {
+			return "", invalid("redirect= is ignored when the record also has %s — leave \"everything else\" empty", all)
+		}
+		return strings.Join(parts, " "), nil
+	}
 	if all == "" {
 		all = "~all"
 	}
 	if all != "-all" && all != "~all" && all != "?all" {
 		return "", invalid("all is -all (reject), ~all (soft fail) or ?all (neutral)")
-	}
-	if len(parts) == 1 {
-		return "", missing("say who may send: mx, a, an ip4/ip6 or an include")
 	}
 	return strings.Join(append(parts, all), " "), nil
 }
@@ -406,6 +418,32 @@ func SPFImport(text string) (map[string]string, error) {
 		return nil, invalid("that isn't an SPF record: it must start with v=spf1")
 	}
 	f := map[string]string{}
+	// SPF evaluates its terms in order (the first match wins). The fields
+	// reorder them (mx, a, ip4, ip6, include, then the rest), which is only
+	// harmless when every mechanism passes. A record with -/~/? on anything
+	// but "all" keeps all its terms, in order, in "other terms".
+	for _, t := range terms[1:] {
+		l := strings.ToLower(t)
+		if strings.HasPrefix(l, "v=") {
+			return nil, invalid("%q: an SPF record has one version tag", t)
+		}
+		if l == "all" || l == "+all" {
+			return nil, invalid("%q lets anyone send as this domain — the helper doesn't write that", t)
+		}
+		if strings.ContainsAny(l[:1], "-~?") && l != "-all" && l != "~all" && l != "?all" {
+			var other []string
+			for _, t := range terms[1:] {
+				switch l := strings.ToLower(t); l {
+				case "-all", "~all", "?all":
+					f["all"] = l
+				default:
+					other = append(other, t)
+				}
+			}
+			f["other"] = strings.Join(other, " ")
+			return f, nil
+		}
+	}
 	add := func(k, x string) {
 		if f[k] != "" {
 			f[k] += " "

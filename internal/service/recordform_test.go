@@ -526,15 +526,19 @@ func TestHistoryPending(t *testing.T) {
 	if h, _ := s.History(who, "example"); h.Pending {
 		t.Fatal("an unreadable serial is not pending")
 	}
+	s.LiveSerial = func(*config.Config, string) (uint32, bool) { return 9, true }
+	if h, _ := s.History(who, "other.example"); h.Pending {
+		t.Fatal("a zone with no snapshot yet has nothing to be newer than")
+	}
 }
 
 func TestSPFImport(t *testing.T) {
-	f, err := SPFImport(`"v=spf1 mx a ip4:192.0.2.0/24 ip4:198.51.100.7 include:_spf.google.com " "include:spf.protection.outlook.com a:relay.example.com redirect=_spf.example.net ~all"`)
+	f, err := SPFImport(`"v=spf1 mx a ip4:192.0.2.0/24 ip4:198.51.100.7 include:_spf.google.com " "include:spf.protection.outlook.com a:relay.example.com exists:%{i}.spf.example.net ~all"`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"mx": "on", "a": "on", "ip4": "192.0.2.0/24 198.51.100.7",
-		"include": "_spf.google.com spf.protection.outlook.com", "other": "a:relay.example.com redirect=_spf.example.net", "all": "~all"}
+		"include": "_spf.google.com spf.protection.outlook.com", "other": "a:relay.example.com exists:%{i}.spf.example.net", "all": "~all"}
 	for k, v := range want {
 		if f[k] != v {
 			t.Errorf("%s = %q, want %q", k, f[k], v)
@@ -542,18 +546,48 @@ func TestSPFImport(t *testing.T) {
 	}
 	// and back: the helper writes the same policy
 	got, err := BuildRecord("example.com", RecordForm{Type: "SPF", Name: "@", TTL: 300, F: f})
-	if err != nil || !strings.Contains(got, `"v=spf1 mx a ip4:192.0.2.0/24 ip4:198.51.100.7 include:_spf.google.com include:spf.protection.outlook.com a:relay.example.com redirect=_spf.example.net ~all"`) {
+	if err != nil || !strings.Contains(got, `"v=spf1 mx a ip4:192.0.2.0/24 ip4:198.51.100.7 include:_spf.google.com include:spf.protection.outlook.com a:relay.example.com exists:%{i}.spf.example.net ~all"`) {
 		t.Fatalf("rebuilt: %q %v", got, err)
 	}
-	for _, bad := range []string{"", "hello", "v=spf1 +all", "v=spf1 mx all"} {
+	// order-sensitive records (qualified mechanisms) keep their terms in order
+	rebuild := func(in string) string {
+		f, err := SPFImport(in)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		got, err := BuildRecord("example.com", RecordForm{Type: "SPF", Name: "@", TTL: 300, F: f})
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		return got
+	}
+	for in, want := range map[string]string{
+		"v=spf1 -ip4:192.0.2.5 ip4:192.0.2.0/24 ~all": `"v=spf1 -ip4:192.0.2.5 ip4:192.0.2.0/24 ~all"`,
+		"v=spf1 redirect=_spf.example.net":            `"v=spf1 redirect=_spf.example.net"`, // no all added
+		"v=spf1 mx ?include:x.example.net -all":       `"v=spf1 mx ?include:x.example.net -all"`,
+	} {
+		if got := rebuild(in); !strings.HasSuffix(got, want) {
+			t.Errorf("%q → %s, want %s", in, got, want)
+		}
+	}
+	if _, err := BuildRecord("example.com", form("SPF", "@", "other", "redirect=_spf.example.net", "all", "~all")); !IsInvalid(err) {
+		t.Fatalf("redirect with an all: %v", err)
+	}
+	for _, bad := range []string{"", "hello", "v=spf1 +all", "v=spf1 mx all", "v=spf1 mx v=spf1 -all"} {
 		if _, err := SPFImport(bad); !IsInvalid(err) {
 			t.Errorf("%q: want refused, got %v", bad, err)
 		}
 	}
 	// "other" keeps only SPF terms
-	for _, bad := range []string{`a:"x"`, `back\slash`, "-all"} {
+	for _, bad := range []string{`a:"x"`, `back\slash`, "-all", "v=spf1"} {
 		if _, err := BuildRecord("example.com", form("SPF", "@", "mx", "on", "other", bad, "all", "-all")); !IsInvalid(err) {
 			t.Errorf("other %q: want refused, got %v", bad, err)
 		}
+	}
+}
+
+func TestRefusedOrFailed(t *testing.T) {
+	if refusedOrFailed(invalid("checkzone: no")) != "refused" || refusedOrFailed(errors.New("dial unix: no such file")) != "failed" {
+		t.Fatal("refused vs failed")
 	}
 }

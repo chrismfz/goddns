@@ -74,7 +74,7 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (_ *
 	// nothing new).
 	defer func() {
 		if apply && err != nil && !IsForbidden(err) && !IsMissing(err) {
-			s.Audit(a, "record-%s-refused zone=%s old=%q rr=%q err=%q", action, zone, old, line, err.Error())
+			s.Audit(a, "record-%s-%s zone=%s old=%q rr=%q err=%q", action, refusedOrFailed(err), zone, old, line, err.Error())
 		}
 	}()
 	zone = strings.TrimSpace(zone)
@@ -160,6 +160,17 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (_ *
 		s.Audit(a, "record-%s zone=%s rr=%q key=%s snapshot=%d", action, zone, line, res.Key, res.Snapshot)
 	}
 	return &RecordResult{Zone: zone, Added: res.Added, Removed: res.Removed, Key: res.Key, Snapshot: res.Snapshot}, nil
+}
+
+// refusedOrFailed names an apply error for the log: "refused" when the
+// change itself was turned down (an InvalidError: checkzone, the surgical
+// subset, a record changed meanwhile, a CNAME conflict), "failed" when goddns
+// couldn't carry it out (the helper unreachable, a reload or AXFR error).
+func refusedOrFailed(err error) string {
+	if IsInvalid(err) {
+		return "refused"
+	}
+	return "failed"
 }
 
 // staleErr maps the errors that refuse a change (nothing written) to a
@@ -270,7 +281,7 @@ type RestoreResult struct {
 func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (_ *RestoreResult, err error) {
 	defer func() {
 		if apply && err != nil && !IsNoChange(err) && !IsForbidden(err) && !IsMissing(err) {
-			s.Audit(a, "record-restore-refused zone=%s snapshot=%d err=%q", zone, id, err.Error())
+			s.Audit(a, "record-restore-%s zone=%s snapshot=%d err=%q", refusedOrFailed(err), zone, id, err.Error())
 		}
 	}()
 	zone = strings.TrimSpace(zone)

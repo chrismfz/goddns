@@ -799,7 +799,10 @@ a CAA tag ... are refused before anything happens), plus **mail helpers**:
   happens to everything else (`-all` / `~all` / `?all`). **Import**: paste the
   record a provider gives (quoted or not, split into strings or not) and the
   fields are filled from it to check first; terms the fields don't model
-  (`a:host`, `exists:`, `redirect=` …) are kept as "other terms";
+  (`a:host`, `exists:`, `redirect=` …) are kept as "other terms". SPF stops
+  at the first matching term, so a record with `-`/`~`/`?` on anything but
+  `all` keeps all its terms, in order, in "other terms"; a record that ends in
+  `redirect=` gets no `all` (it would make receivers ignore the redirect);
 - **DKIM**: selector + the public key pasted as your mail server shows it
   (PEM, a `p=` value or the whole record) → `<selector>._domainkey`, split into
   255-byte strings for you;
@@ -825,7 +828,7 @@ refused; a second SPF at a name, an SPF needing more than 10 DNS lookups or a
 DMARC outside `_dmarc` are warnings. On a static zone the preview also runs
 the same `named-checkzone` the write will, so a change it would refuse (an MX
 to a name with no address, …) is shown on the form, not after "apply"; a
-write refused at apply is logged (`record-…-refused`). The confirm page shows
+write refused or failed at apply is logged (`record-…-refused` / `-failed`). The confirm page shows
 the diff, as for every write; text in Greek or other scripts is shown as
 itself, not as `\DDD` escapes. A zone-file line can still be typed under
 "advanced".

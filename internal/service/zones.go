@@ -315,7 +315,8 @@ func (s *Service) History(a Actor, name string) (*ZoneHistory, error) {
 	if live == nil {
 		live = func(cfg *config.Config, zone string) (uint32, bool) { return named.CurrentSerial(zone, server(cfg)) }
 	}
-	if serial, ok := live(cfg, name); ok && (len(snaps) == 0 || serial != snaps[0].Serial) {
+	// (with no snapshot yet the page already says the first one is coming)
+	if serial, ok := live(cfg, name); ok && len(snaps) > 0 && serial != snaps[0].Serial {
 		h.Pending, h.LiveSerial, h.PollSeconds = true, serial, cfg.HistoryInterval
 	}
 	if len(snaps) >= 2 {
