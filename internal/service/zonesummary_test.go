@@ -67,3 +67,12 @@ func TestHumanTTL(t *testing.T) {
 		}
 	}
 }
+
+func TestSPFLookupsOf(t *testing.T) {
+	if n := SPFLookupsOf(`example.com. 60 IN TXT "v=spf1 mx include:a.example.net -all"`, "example.com"); n != 2 {
+		t.Fatalf("spf: %d", n)
+	}
+	if n := SPFLookupsOf("www.example.com. 60 IN A 192.0.2.1", "example.com"); n != -1 {
+		t.Fatalf("not spf: %d", n)
+	}
+}

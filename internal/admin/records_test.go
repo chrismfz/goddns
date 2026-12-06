@@ -96,7 +96,7 @@ func TestRecordFormEdit(t *testing.T) {
 	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "A",
 		"name": "www", "ttl": "60", "f_address": "2.2.2.2", "old": old}), cookie)
 	body := rr.Body.String()
-	if rr.Code != 200 || !strings.Contains(body, "- www.example.") || !strings.Contains(body, "+ www.example.") || !strings.Contains(body, `name="action" value="replace"`) {
+	if rr.Code != 200 || !strings.Contains(body, "− www.example.") || !strings.Contains(body, "+ www.example.") || !strings.Contains(body, `name="action" value="replace"`) {
 		t.Fatalf("edit confirm: %d\n%s", rr.Code, body)
 	}
 	rr = do(h, "POST", "/zone/record", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "action": "replace",
@@ -371,5 +371,34 @@ func TestListZone(t *testing.T) {
 	}
 	if n := listZone("example.com", recs, "nothing-like-this", "", false); n.Shown != 0 || len(n.Groups) != 0 {
 		t.Fatalf("no match: %+v", n)
+	}
+}
+
+// The record page: type tabs and a waiting preview before Review; after
+// Review the same page shows the change, the checks and Apply.
+func TestRecordPagePreview(t *testing.T) {
+	h, cookie, csrf, zp := formRig(t)
+	page := do(h, "GET", "/zone/record/form?zone=example&type=SPF", "127.0.0.1:1", nil, cookie).Body.String()
+	for _, want := range []string{`aria-current="page">SPF</a>`, `href="/zone/record/form?type=A&amp;zone=example"`,
+		"press <b>Review</b>", `name="f_all" value="~all" checked`, `<legend>Everything else</legend>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("before review: lacks %s", want)
+		}
+	}
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "SPF",
+		"name": "@", "ttl": "300", "f_mx": "on", "f_include": "_spf.example.net", "f_all": "-all"}), cookie)
+	b := rr.Body.String()
+	for _, want := range []string{
+		"+ example.\t300\tIN\tTXT\t&#34;v=spf1 mx include:_spf.example.net -all&#34;", // the diff
+		"passes the server's check (named-checkzone)", "DNS lookups: 2 of 10", `style="width:20%"`,
+		`name="confirm" value="1"`, `name="action" value="add"`, "Apply change", "Review again",
+		`name="f_all" value="-all" checked`, `value="_spf.example.net"`, // the form keeps its values
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("after review: lacks %s", want)
+		}
+	}
+	if z, _ := os.ReadFile(zp); strings.Contains(string(z), "spf1") {
+		t.Fatal("review wrote the zone")
 	}
 }

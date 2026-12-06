@@ -124,3 +124,13 @@ func HumanTTL(s uint32) string {
 	}
 	return fmt.Sprintf("%d s", s)
 }
+
+// SPFLookupsOf is how many DNS lookups the SPF record in line costs, or -1
+// when line is not an SPF record (the record page's lookup meter).
+func SPFLookupsOf(line, zone string) int {
+	rr, err := ParseRR(NormalizeRRLine(line, zone), zone)
+	if err != nil || !isSPF(rr) {
+		return -1
+	}
+	return spfLookups(strings.Join(rr.(*dns.TXT).Txt, ""))
+}

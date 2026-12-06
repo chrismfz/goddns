@@ -155,11 +155,25 @@ func (h *Handler) submitRecordForm(w http.ResponseWriter, r *http.Request, a ser
 	if old != "" {
 		action = service.ActionReplace
 	}
-	render(w, recordConfirmTmpl, map[string]any{
-		"Version": h.version, "CSRF": h.csrfFor(a.User), "Zone": zone, "Action": action,
-		"RR": line, "Old": old, "Added": res.Added, "Removed": res.Removed, "Warnings": warns,
+	// The same page again, values kept, with the preview beside the form:
+	// the change, its warnings, the checks it passed, and Apply.
+	h.renderRecordPage(w, a, zone, f, old, "", "", &recordPreview{
+		Action: action, RR: line, Added: res.Added, Removed: res.Removed, Warnings: warns,
+		Static: res.Static, Lookups: service.SPFLookupsOf(line, zone),
 	})
 }
+
+// recordPreview is what the record page shows beside the form after Review.
+type recordPreview struct {
+	Action, RR     string
+	Added, Removed []string
+	Warnings       []string
+	Static         bool // a static zone: named-checkzone already passed in the preview
+	Lookups        int  // an SPF record's DNS lookups (the meter), -1 otherwise
+}
+
+// LookupPct is the meter's fill, capped at 100.
+func (p *recordPreview) LookupPct() int { return min(100, p.Lookups*10) }
 
 // handlePTR is the PTR helper: an address and a host name, wherever the
 // address's reverse zone is — the service finds the zone, the rest is the
@@ -194,10 +208,34 @@ func (h *Handler) handlePTR(w http.ResponseWriter, r *http.Request, a service.Ac
 }
 
 func (h *Handler) renderRecordForm(w http.ResponseWriter, a service.Actor, zone string, f service.RecordForm, old, errMsg string) {
-	h.renderRecordFormNote(w, a, zone, f, old, errMsg, "")
+	h.renderRecordPage(w, a, zone, f, old, errMsg, "", nil)
 }
 
 func (h *Handler) renderRecordFormNote(w http.ResponseWriter, a service.Actor, zone string, f service.RecordForm, old, errMsg, note string) {
+	h.renderRecordPage(w, a, zone, f, old, errMsg, note, nil)
+}
+
+// typeTab is one of the record page's type links.
+type typeTab struct {
+	Type, Href string
+	On         bool
+}
+
+// renderRecordPage is the record form, its type tabs, and — after Review —
+// the preview panel (pv) with Apply.
+func (h *Handler) renderRecordPage(w http.ResponseWriter, a service.Actor, zone string, f service.RecordForm, old, errMsg, note string, pv *recordPreview) {
+	tabs := func(types []string) []typeTab {
+		out := make([]typeTab, len(types))
+		for i, t := range types {
+			out[i] = typeTab{Type: t, On: t == f.Type,
+				Href: "/zone/record/form?" + url.Values{"zone": {zone}, "type": {t}}.Encode()}
+		}
+		return out
+	}
+	allChoice := f.F["all"]
+	if allChoice == "" {
+		allChoice = "~all"
+	}
 	var fields []formFieldView
 	for _, fld := range recordFields[f.Type] {
 		fields = append(fields, formFieldView{formField: fld, Value: f.F[fld.Key], Checkbox: fld.Help == "checkbox"})
@@ -210,6 +248,7 @@ func (h *Handler) renderRecordFormNote(w http.ResponseWriter, a service.Actor, z
 		"Version": h.version, "User": a.User, "Active": "zones", "Restricted": a.Role != service.RoleAdmin,
 		"CSRF": h.csrfFor(a.User), "Zone": zone, "Type": f.Type, "Name": f.Name, "TTL": f.TTL,
 		"Fields": fields, "Old": old, "Error": errMsg, "Note": note, "Intro": helperIntro[f.Type],
+		"Tabs": tabs(service.RecordTypes), "HelperTabs": tabs(service.Helpers), "Preview": pv, "AllChoice": allChoice,
 		"Helper": helperIntro[f.Type] != "", "Back": "/zone?name=" + url.QueryEscape(zone),
 	})
 }
@@ -230,23 +269,72 @@ const recordPages = `
 </main></body></html>{{end}}
 
 {{define "recordform"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><a href="{{.Back}}">&larr; {{.Zone}}</a><span class="here">{{if .Old}}edit{{else}}add{{end}} {{.Type}}{{if .Helper}} (TXT){{end}}</span></div>
+<div class="subnav"><a href="/zones">&larr; Zones</a><a href="{{.Back}}">{{.Zone}}</a><span class="here">{{if .Old}}Edit{{else}}Add{{end}} {{.Type}}{{if .Helper}} (TXT){{end}}</span></div>
 <main>
-{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
-{{if .Note}}<div class="card" style="border-color:#22543a;font-size:.84rem">{{.Note}}</div>{{end}}
-{{if .Intro}}<div class="card muted" style="font-size:.84rem">{{.Intro}}</div>{{end}}
-{{if .Old}}<div class="card" style="font-size:.84rem">editing <code>{{pretty .Old}}</code> — the change replaces it in one step (the confirm page shows the diff).</div>{{end}}
-<form method="post" action="/zone/record/form" class="card">
+<div class="page-head"><div>
+<h1>{{if .Old}}Edit a record in{{else}}Add a record to{{end}} <span class="mono" style="font-weight:500">{{.Zone}}</span></h1>
+{{if .Old}}<div class="muted" style="font-size:13px">Replacing <code>{{pretty .Old}}</code> — in one step, never delete-then-add.</div>{{end}}
+</div></div>
+
+{{if not .Old}}<nav class="chips type-tabs" aria-label="Record type">
+{{range .Tabs}}<a href="{{.Href}}" {{if .On}}class="on" aria-current="page"{{end}}>{{.Type}}</a>{{end}}
+<span class="tab-sep" aria-hidden="true"></span><span class="label" style="align-self:center">Mail</span>
+{{range .HelperTabs}}<a href="{{.Href}}" {{if .On}}class="on" aria-current="page"{{end}}>{{.Type}}</a>{{end}}
+</nav>{{end}}
+
+<div class="layout" style="margin-top:16px">
+<form method="post" action="/zone/record/form" class="card main-col" style="margin:0">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Zone}}">
 <input type="hidden" name="type" value="{{.Type}}"><input type="hidden" name="old" value="{{.Old}}">
-<div><label for="rf-name">name</label> <input id="rf-name" name="name" value="{{.Name}}" placeholder="@" size="30"> <span class="muted" style="font-size:.75rem">@ = {{.Zone}} itself; a short name is inside the zone{{if .Helper}} (the record goes at the helper's own name under it){{end}}</span></div>
-<div style="margin-top:.5rem"><label for="rf-ttl">TTL</label> <input id="rf-ttl" name="ttl" value="{{.TTL}}" size="8"> <span class="muted" style="font-size:.75rem">seconds</span></div>
-{{range .Fields}}<div style="margin-top:.5rem">
-{{if .Checkbox}}<input type="checkbox" id="rf-{{.Key}}" name="f_{{.Key}}" value="on" {{if eq .Value "on"}}checked{{end}}> <label for="rf-{{.Key}}">{{.Label}}</label>
-{{else}}<label for="rf-{{.Key}}">{{.Label}}</label> {{if eq .Key "key" "text" "import"}}<textarea id="rf-{{.Key}}" name="f_{{.Key}}" rows="4" style="width:100%" placeholder="{{.Placeholder}}">{{.Value}}</textarea>{{else}}<input id="rf-{{.Key}}" name="f_{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" size="40">{{end}}
-{{if .Help}}<div class="muted" style="font-size:.72rem">{{.Help}}</div>{{end}}{{end}}
+{{if .Error}}<div class="note err" role="alert">{{.Error}}</div>{{end}}
+{{if .Note}}<div class="note">{{.Note}}</div>{{end}}
+{{if .Intro}}<p class="muted" style="margin:0">{{.Intro}}</p>{{end}}
+<div class="row">
+<div style="flex:2 1 220px"><label for="rf-name">Name</label><input id="rf-name" name="name" value="{{.Name}}" placeholder="@" class="mono" style="width:100%"></div>
+<div style="flex:1 1 100px"><label for="rf-ttl">TTL <span class="muted">(seconds)</span></label><input id="rf-ttl" name="ttl" value="{{.TTL}}" inputmode="numeric" style="width:100%"></div>
+</div>
+<div class="muted" style="font-size:12px;margin-top:-6px">@ = {{.Zone}} itself; a short name is inside the zone{{if .Helper}} (the record goes at the helper's own name under it){{end}}</div>
+{{range .Fields}}
+{{if .Checkbox}}<div class="check"><input type="checkbox" id="rf-{{.Key}}" name="f_{{.Key}}" value="on" {{if eq .Value "on"}}checked{{end}}> <label for="rf-{{.Key}}">{{.Label}}</label></div>
+{{else if and (eq $.Type "SPF") (eq .Key "all")}}<fieldset class="choices"><legend>Everything else</legend>
+<label class="choice"><input type="radio" name="f_all" value="-all" {{if eq $.AllChoice "-all"}}checked{{end}}><span><b>Reject</b><span class="muted">-all · strict</span></span></label>
+<label class="choice"><input type="radio" name="f_all" value="~all" {{if eq $.AllChoice "~all"}}checked{{end}}><span><b>Mark as suspicious</b><span class="muted">~all · a good start</span></span></label>
+<label class="choice"><input type="radio" name="f_all" value="?all" {{if eq $.AllChoice "?all"}}checked{{end}}><span><b>No opinion</b><span class="muted">?all · neutral</span></span></label>
+</fieldset>
+{{else}}<div>
+<label for="rf-{{.Key}}">{{.Label}}</label>
+{{if eq .Key "key" "text" "import"}}<textarea id="rf-{{.Key}}" name="f_{{.Key}}" rows="{{if eq .Key "import"}}2{{else}}4{{end}}" style="width:100%" placeholder="{{.Placeholder}}">{{.Value}}</textarea>{{else}}<input id="rf-{{.Key}}" name="f_{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" style="width:100%">{{end}}
+{{if .Help}}<div class="muted" style="font-size:12px;margin-top:4px">{{.Help}}</div>{{end}}
 </div>{{end}}
-<div style="margin-top:.9rem"><button type="submit">review</button> <a href="{{.Back}}" style="margin-left:.6rem">cancel</a></div>
+{{end}}
+<div class="row"><button type="submit">{{if .Preview}}Review again{{else}}Review{{end}}</button><a class="btn ghost" href="{{.Back}}">Cancel</a></div>
 </form>
+
+<aside class="card side-col preview" aria-label="What will change" style="margin:0">
+<h3>What will change</h3>
+{{with .Preview}}
+<pre>{{range .Removed}}<span class="err">− {{pretty .}}</span>
+{{end}}{{range .Added}}<span class="ok">+ {{pretty .}}</span>
+{{end}}{{if and (not .Removed) (not .Added)}}<span class="muted">(nothing would change)</span>{{end}}</pre>
+{{range .Warnings}}<div class="note warn">▲ {{.}}</div>{{end}}
+<ul class="checks">
+<li><span class="ok">✓</span> A valid {{$.Type}} record{{if $.Helper}} (TXT){{end}}</li>
+{{if .Static}}<li><span class="ok">✓</span> The zone passes the server's check (named-checkzone)</li>{{else}}<li><span class="muted">·</span> BIND checks it as it applies the update</li>{{end}}
+{{if ge .Lookups 0}}<li><span class="{{if gt .Lookups 10}}err{{else}}ok{{end}}">{{if gt .Lookups 10}}✗{{else}}✓{{end}}</span> DNS lookups: {{.Lookups}} of 10
+<span class="meter" role="img" aria-label="{{.Lookups}} of 10 lookups"><span style="width:{{.LookupPct}}%"></span></span></li>{{end}}
+</ul>
+<form method="post" action="/zone/record" class="row">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Zone}}">
+<input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="rr" value="{{.RR}}">
+{{if $.Old}}<input type="hidden" name="old" value="{{$.Old}}">{{end}}
+<input type="hidden" name="confirm" value="1">
+<button type="submit">Apply change</button><a class="btn ghost" href="{{$.Back}}">Cancel</a>
+</form>
+<p class="muted" style="margin:0;font-size:12px">{{if .Static}}A backup of the zone file is kept{{else}}The zone is snapshotted first{{end}} — you can undo it from History.</p>
+{{else}}
+<p class="muted" style="margin:0">Fill in the record and press <b>Review</b>: the change, its checks and the Apply button show here. Nothing is written before Apply.</p>
+{{end}}
+</aside>
+</div>
 </main></body></html>{{end}}
 `
