@@ -37,6 +37,7 @@ func testServer(t *testing.T, editable []string) (string, string) {
 		editor: func(*config.Config) *filezone.Editor {
 			return &filezone.Editor{
 				Editable: cfg.EditableZones, LockDir: filepath.Join(dir, "l"), BackupDir: filepath.Join(dir, "b"),
+				HostPanel: func() string { return "" }, // hermetic
 				Inv:       func() (*named.Inventory, error) { return inv, nil },
 				CheckZone: func(string, []byte) error { return nil },
 				Reload:    func(string) error { return nil },
@@ -98,5 +99,30 @@ func TestZonedRejectsBadAction(t *testing.T) {
 	if _, err := Call(sock, Request{Zone: "example", Action: "delset", RR: "www A", Apply: true}); err == nil ||
 		!strings.Contains(err.Error(), "unsupported action") {
 		t.Fatalf("helper must reject non add/del actions, got %v", err)
+	}
+}
+
+// replace: the helper removes the old record and adds the new one in one
+// write, and refuses (writing nothing) when the old one isn't there.
+func TestZonedReplace(t *testing.T) {
+	sock, zonePath := testServer(t, []string{"example"})
+	resp, err := Call(sock, Request{Zone: "example", Action: "replace", Old: "www 60 IN A 1.1.1.1", RR: "www 300 IN A 2.2.2.2", Apply: true})
+	if err != nil || len(resp.Removed) != 1 || len(resp.Added) != 1 {
+		t.Fatalf("replace: %+v %v", resp, err)
+	}
+	b, _ := os.ReadFile(zonePath)
+	if strings.Contains(string(b), "1.1.1.1") || !strings.Contains(string(b), "2.2.2.2") {
+		t.Fatalf("zone after replace:\n%s", b)
+	}
+	before := string(b)
+	if _, err := Call(sock, Request{Zone: "example", Action: "replace", Old: "www 60 IN A 1.1.1.1", RR: "www 60 IN A 3.3.3.3", Apply: true}); err == nil ||
+		!strings.Contains(err.Error(), "no longer in the zone") {
+		t.Fatalf("a replace of a record that's gone must be refused, got %v", err)
+	}
+	if b, _ := os.ReadFile(zonePath); string(b) != before {
+		t.Fatal("a refused replace wrote the zone")
+	}
+	if _, err := Call(sock, Request{Zone: "example", Action: "replace", Old: "garbage", RR: "www 60 IN A 3.3.3.3", Apply: true}); err == nil {
+		t.Fatal("an unparsable old record must be refused")
 	}
 }
