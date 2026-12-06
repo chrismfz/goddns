@@ -55,6 +55,12 @@ func (e *Editor) Apply(zone string, ops []ddns.Op) (*Result, error) {
 		return nil, err
 	}
 	res := buildResult(zone, key.Name, ops, live)
+	// A replace whose old record is already gone stops here, before the
+	// snapshot: nothing is written, so nothing to restore.
+	ops, err = expandRequires(ops, live)
+	if err != nil {
+		return nil, err
+	}
 
 	// Snapshot before the change is a guarantee, not best-effort: refuse to
 	// mutate if we couldn't capture a restore point.
@@ -68,11 +74,6 @@ func (e *Editor) Apply(zone string, ops []ddns.Op) (*Result, error) {
 			return nil, fmt.Errorf("snapshot before change failed (%w) — refusing to mutate without a restore point", err)
 		}
 		res.Snapshot = id
-	}
-
-	ops, err = expandRequires(ops, live)
-	if err != nil {
-		return nil, err
 	}
 	be, err := ddns.NewRFC2136(e.DNSServer, key.Name, key.Algo, key.Secret)
 	if err != nil {

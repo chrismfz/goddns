@@ -106,6 +106,11 @@ func ParseRR(line, zone string) (dns.RR, error) {
 	if !ok || rr == nil {
 		return nil, fmt.Errorf("no record in %q", line)
 	}
+	// One record, nothing after it: a second line must never be dropped
+	// silently (the diff would show it, but it is easy to miss).
+	if _, more := zp.Next(); more || zp.Err() != nil {
+		return nil, fmt.Errorf("more than one record in %q — one record per edit", line)
+	}
 	return rr, nil
 }
 

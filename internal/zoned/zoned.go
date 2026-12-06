@@ -170,20 +170,8 @@ func (s *Server) process(req Request) Response {
 	}
 
 	ed := s.editorFor(cfg)
-	if req.Action == "replace" {
-		// The helper re-checks on its own side that the old record is still
-		// there: a replace must never quietly become an add.
-		pre, err := ed.Preview(req.Zone, ops)
-		if errors.Is(err, ddns.ErrChanged) {
-			return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
-		}
-		if err != nil {
-			return Response{Error: err.Error()}
-		}
-		if len(pre.Removed) == 0 {
-			return Response{Error: "the record being edited is no longer in the zone (changed meanwhile?) — reload the zone", Refused: true}
-		}
-	}
+	// A replace never quietly becomes an add: its Require is checked by the
+	// helper itself, inside the locked write.
 	var res *filezone.Result
 	if req.Apply {
 		res, err = ed.Apply(req.Zone, ops)

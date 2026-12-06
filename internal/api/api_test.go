@@ -328,7 +328,7 @@ func TestAPIRecordAddChecks(t *testing.T) {
 		t.Fatalf("CNAME conflict: %d %v", code, out)
 	}
 	// a second SPF: allowed, with the warning in the result
-	code, out = f.do(t, "POST", "/api/v1/zones/example.com/records", tok, `{"action":"add","rr":"example.com 60 IN TXT \"v=spf1 a -all\"","dry_run":true}`)
+	code, out = f.do(t, "POST", "/api/v1/zones/example.com/records", tok, `{"action":"add","rr":"example.com 300 IN TXT \"v=spf1 a -all\"","dry_run":true}`)
 	if ws, _ := out["warnings"].([]any); code != 200 || len(ws) != 1 || !strings.Contains(fmt.Sprint(ws[0]), "SPF") {
 		t.Fatalf("second SPF: %d %v", code, out)
 	}

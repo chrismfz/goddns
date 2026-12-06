@@ -77,7 +77,7 @@ func BuildRecord(zone string, f RecordForm) (string, error) {
 		if f.get("text") == "" {
 			return "", missing("the text is required")
 		}
-		rdata = txtStrings(f.F["text"])
+		rdata, err = txtStrings(f.F["text"])
 	case "SRV":
 		rdata, err = srvData(f, zone)
 		if err == nil && !srvName(name) {
@@ -89,21 +89,21 @@ func BuildRecord(zone string, f RecordForm) (string, error) {
 		typ = "TXT"
 		var v string
 		if v, err = spfValue(f); err == nil {
-			rdata = txtStrings(v)
+			rdata, err = txtStrings(v)
 		}
 	case "DKIM":
 		typ = "TXT"
 		var sel, v string
 		if sel, v, err = dkimValue(f); err == nil {
 			name = sel + "._domainkey" + subOf(name)
-			rdata = txtStrings(v)
+			rdata, err = txtStrings(v)
 		}
 	case "DMARC":
 		typ = "TXT"
 		var v string
 		if v, err = dmarcValue(f); err == nil {
 			name = "_dmarc" + subOf(name)
-			rdata = txtStrings(v)
+			rdata, err = txtStrings(v)
 		}
 	default:
 		return "", invalid("unsupported record type %q", f.Type)
@@ -173,10 +173,18 @@ func u16(s, what string) (uint16, error) {
 
 // txtStrings quotes a TXT value as zone-file character-strings, split into
 // 255-byte pieces (a DKIM key is longer than one string may be).
-func txtStrings(v string) string {
-	v = strings.TrimSpace(v)
-	if strings.HasPrefix(v, `"`) && strings.HasSuffix(v, `"`) && len(v) >= 2 {
-		return v // already in zone-file form: the user's own quoting
+func txtStrings(v string) (string, error) {
+	if q := strings.TrimSpace(v); strings.HasPrefix(q, `"`) && strings.HasSuffix(q, `"`) && len(q) >= 2 {
+		// already in zone-file form, the user's own quoting: line breaks
+		// between the strings (a pasted DKIM key) are just separators.
+		return quotedTXT(q)
+	}
+	v = strings.Trim(v, "\r\n") // a textarea's trailing newline
+	if strings.ContainsAny(v, "\r\n") {
+		return "", invalid(`the text has a line break — a TXT record is one line; for several strings quote each one: "first" "second"`)
+	}
+	if hasControl(v) {
+		return "", invalid("the text has control characters (tab, ...) — remove them")
 	}
 	var parts []string
 	for len(v) > 0 {
@@ -185,7 +193,48 @@ func txtStrings(v string) string {
 		parts = append(parts, `"`+chunk+`"`)
 		v = v[n:]
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " "), nil
+}
+
+// quotedTXT checks a TXT value the user gave in zone-file form: line breaks
+// and tabs between the strings become spaces, one inside a string is refused
+// (it would change the text), as is any other control character.
+func quotedTXT(q string) (string, error) {
+	var b strings.Builder
+	in, esc := false, false
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		switch {
+		case esc:
+			esc = false
+		case in && c == '\\':
+			esc = true
+		case c == '"':
+			in = !in
+		case c == '\r' || c == '\n' || c == '\t':
+			if in {
+				return "", invalid(`the text has a line break inside a quoted string — close the quote first: "first" "second"`)
+			}
+			if b.Len() > 0 && b.String()[b.Len()-1] == ' ' {
+				continue // CRLF, or a break after a space: one separator
+			}
+			c = ' '
+		}
+		if c < 0x20 || c == 0x7f {
+			return "", invalid("the text has control characters — use \\DDD escapes inside the quotes")
+		}
+		b.WriteByte(c)
+	}
+	return b.String(), nil
+}
+
+func hasControl(s string) bool {
+	for _, c := range []byte(s) {
+		if c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func srvName(name string) bool {
@@ -466,7 +515,7 @@ func FormFromRR(zone string, rr dns.RR) RecordForm {
 // miekg keeps the strings escaped, and txtStrings passes a quoted value
 // through untouched.
 func txtField(txt []string) string {
-	if len(txt) == 1 && !strings.ContainsAny(txt[0], `\"`) {
+	if len(txt) == 1 && txt[0] != "" && !strings.ContainsAny(txt[0], `\"`) && strings.TrimSpace(txt[0]) == txt[0] {
 		return txt[0]
 	}
 	q := make([]string, len(txt))
@@ -541,6 +590,7 @@ func (s *Service) CheckRecord(a Actor, zone, old, line string) ([]string, error)
 	name := strings.ToLower(rr.Header().Name)
 	isCNAME := rr.Header().Rrtype == dns.TypeCNAME
 	var warns []string
+	ttlWarned := false
 	for _, x := range live {
 		if !strings.EqualFold(x.Header().Name, name) || (oldRR != nil && dns.IsDuplicate(x, oldRR)) {
 			continue
@@ -554,6 +604,11 @@ func (s *Service) CheckRecord(a Actor, zone, old, line string) ([]string, error)
 			return nil, invalid("%s already has a %s record — a CNAME can't share its name with any other record", name, dns.TypeToString[t])
 		case !isCNAME && t == dns.TypeCNAME:
 			return nil, invalid("%s is a CNAME — no other record can live at that name (edit or delete the CNAME first)", name)
+		}
+		if t == rr.Header().Rrtype && !isCNAME && x.Header().Ttl != rr.Header().Ttl && !ttlWarned {
+			ttlWarned = true
+			warns = append(warns, fmt.Sprintf("the other %s records at %s have TTL %d — records of one name and type share one TTL, so BIND won't keep %d for this one alone (a dynamic zone changes them all to it); set the same TTL on all of them",
+				dns.TypeToString[t], name, x.Header().Ttl, rr.Header().Ttl))
 		}
 		if txt, ok := x.(*dns.TXT); ok && isSPF(rr) && isSPF(txt) {
 			warns = append(warns, fmt.Sprintf("%s already has an SPF record — two of them make receivers fail SPF (permerror): change the existing one instead", name))

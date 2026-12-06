@@ -125,17 +125,19 @@ func (s *Service) edit(a Actor, zone, action, old, line string, apply bool) (*Re
 	}
 
 	ed := s.recordEditor(cfg)
-	res, err := ed.Preview(zone, ops)
-	if err != nil {
-		return nil, staleErr(zone, err)
-	}
-	if action == ActionReplace && len(res.Removed) == 0 {
-		return nil, invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
-	}
 	if !apply {
+		res, err := ed.Preview(zone, ops)
+		if err != nil {
+			return nil, staleErr(zone, err)
+		}
+		if action == ActionReplace && len(res.Removed) == 0 {
+			return nil, invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
+		}
 		return &RecordResult{Zone: zone, Added: res.Added, Removed: res.Removed, Key: res.Key}, nil
 	}
-	res, err = ed.Apply(zone, ops)
+	// No preview first: Apply reads the zone once, and a replace's Require
+	// refuses there (and again in the UPDATE) when the old record is gone.
+	res, err := ed.Apply(zone, ops)
 	if err != nil {
 		return nil, staleErr(zone, err)
 	}
@@ -193,17 +195,15 @@ func (s *Service) editStatic(a Actor, cfg *config.Config, fed *filezone.Editor, 
 		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
 		return nil
 	}
-	// A replace whose old record is gone would quietly become an add:
-	// preview first, and write only while it still removes something.
-	if action == ActionReplace || !apply {
+	// A replace whose old record is gone must not become an add: the
+	// Require op refuses it inside the locked write (preview and apply).
+	if !apply {
 		if err := run(false); err != nil {
 			return nil, err
 		}
 		if action == ActionReplace && len(out.Removed) == 0 {
 			return nil, invalid("the record being edited is no longer in %s (changed meanwhile?) — reload the zone", zone)
 		}
-	}
-	if !apply {
 		return out, nil
 	}
 	if err := run(true); err != nil {

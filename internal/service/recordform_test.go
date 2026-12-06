@@ -170,6 +170,16 @@ func TestCheckRecord(t *testing.T) {
 	if w, _ := s.CheckRecord(who, "example.com", "", `x.example.com. 300 IN TXT "v=DMARC1; p=none"`); len(w) != 1 || !strings.Contains(w[0], "_dmarc") {
 		t.Fatalf("dmarc name: %v", w)
 	}
+	// A TTL different from the rest of its RRset: warned (BIND shares one TTL).
+	if w, _ := s.CheckRecord(who, "example.com", "", "www.example.com. 60 IN A 192.0.2.9"); len(w) != 1 || !strings.Contains(w[0], "have TTL 300") {
+		t.Fatalf("TTL in RRset: %v", w)
+	}
+	if w, _ := s.CheckRecord(who, "example.com", "", "www.example.com. 300 IN A 192.0.2.9"); len(w) != 0 {
+		t.Fatalf("same TTL: %v", w)
+	}
+	if w, _ := s.CheckRecord(who, "example.com", "www.example.com. 300 IN A 192.0.2.1", "www.example.com. 60 IN A 192.0.2.1"); len(w) != 0 {
+		t.Fatalf("TTL of a lone record: %v", w)
+	}
 	s.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, errors.New("refused") }
 	if _, err := s.CheckRecord(who, "example.com", "", "x.example.com. 300 IN A 192.0.2.3"); err == nil {
 		t.Fatal("an unreadable zone must not pass the check")
@@ -318,6 +328,37 @@ func TestCAAQuotingAndFormWarnings(t *testing.T) {
 	for _, tgt := range []string{"mail", "mx.other.net.", "@"} {
 		if w := FormWarnings("example.com", form("MX", "@", "target", tgt)); w != nil {
 			t.Errorf("%q: unexpected warning %v", tgt, w)
+		}
+	}
+}
+
+// Line breaks: between quoted strings they separate (a pasted DKIM key),
+// anywhere else they are refused — never a silently shortened record.
+func TestTXTLineBreaks(t *testing.T) {
+	got, err := BuildRecord("example.com", form("TXT", "@", "text", "\"p1\"\r\n\"p2\"\n"))
+	if err != nil || got != `example.com. 300 IN TXT "p1" "p2"` {
+		t.Fatalf("quoted strings on lines: %q %v", got, err)
+	}
+	if got, err := BuildRecord("example.com", form("TXT", "@", "text", "plain value\r\n")); err != nil || got != `example.com. 300 IN TXT "plain value"` {
+		t.Fatalf("trailing newline: %q %v", got, err)
+	}
+	for _, v := range []string{"line1\r\nline2", "\"a\nb\"", "tab\there", "\"a\x00\""} {
+		if _, err := BuildRecord("example.com", form("TXT", "@", "text", v)); !IsInvalid(err) {
+			t.Errorf("%q: want refused, got %v", v, err)
+		}
+	}
+	// and a line with a second record is refused on every path
+	if _, err := ParseRR("example.com. 300 IN TXT \"a\"\nwww 300 IN A 192.0.2.1", "example.com"); err == nil {
+		t.Fatal("two records in one line accepted")
+	}
+}
+
+func TestTXTEdgeSpacesRoundTrip(t *testing.T) {
+	for _, line := range []string{`example.com. 300 IN TXT " token "`, `example.com. 300 IN TXT ""`} {
+		want, _ := dns.NewRR(line)
+		got, err := BuildRecord("example.com", FormFromRR("example.com", want))
+		if err != nil || got != line {
+			t.Errorf("round trip:\n got  %q %v\n want %q", got, err, line)
 		}
 	}
 }
