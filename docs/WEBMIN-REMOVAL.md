@@ -187,6 +187,7 @@ Follow-ups it found:
 - **(c)** the history page shows a restore's own result only after the next poll (up to 5 min);
 - **(d)** SPF helper: import a provider's pasted SPF record into the fields;
 - **(e)** the SPF checkboxes' labels aren't tied to the inputs (accessibility).
+— **(a)–(e) fixed in #89**, which also refuses the SPF import's dangerous cases: it keeps term order for qualified mechanisms and adds no `all` after `redirect=`. Deployed 2026-12-06 (goddns 2026.12.06-1.175947): zones byte-identical, config unchanged.
 
 **3. Stop using Webmin (keep it installed for now).**
 
