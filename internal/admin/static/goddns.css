@@ -24,12 +24,13 @@ a:hover { color: var(--link-hover); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 code, kbd, .mono { font-family: var(--mono); }
 h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 .4rem; }
-h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
-     color: var(--muted); margin: 1.6rem 0 .6rem; }
+h2 { font-size: 18px; font-weight: 600; margin: 1.6rem 0 .7rem; }
+/* a small section label (never for names: no upper-casing of DNS names) */
+.label { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 h3 { font-size: 15px; font-weight: 600; margin: 0 0 .5rem; }
 
 /* header: logo, main nav, user */
-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 28px;
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 12px 28px;
          background: var(--bar); border-bottom: 1px solid var(--line); }
 header .b, header .logo { display: inline-flex; align-items: center; gap: 8px; color: var(--text);
          font-family: var(--mono); font-weight: 500; font-size: 16px; }

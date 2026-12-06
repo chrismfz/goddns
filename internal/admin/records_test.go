@@ -294,6 +294,14 @@ func TestStylesheet(t *testing.T) {
 		rr.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(rr.Body.String(), "--accent") {
 		t.Fatalf("css: %d %v", rr.Code, rr.Header())
 	}
+	req := httptest.NewRequest("GET", "/static/goddns.css", nil)
+	req.RemoteAddr = "127.0.0.1:1"
+	req.Header.Set("If-None-Match", rr.Header().Get("ETag"))
+	again := httptest.NewRecorder()
+	h.ServeHTTP(again, req)
+	if rr.Header().Get("ETag") == "" || again.Code != http.StatusNotModified || again.Body.Len() != 0 {
+		t.Fatalf("revalidation: etag %q → %d", rr.Header().Get("ETag"), again.Code)
+	}
 	page := do(h, "GET", "/login", "127.0.0.1:1", nil, nil)
 	if !strings.Contains(page.Body.String(), `<link rel="stylesheet" href="/static/goddns.css">`) ||
 		!strings.Contains(page.Header().Get("Content-Security-Policy"), "style-src 'self' 'unsafe-inline'") {

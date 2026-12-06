@@ -7,6 +7,7 @@ package admin
 
 import (
 	"bufio"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"log"
@@ -44,6 +45,10 @@ var securityJS []byte
 
 //go:embed static/goddns.css
 var goddnsCSS []byte
+
+// goddnsCSSTag validates the stylesheet's cache (it changes only with a new
+// build): a page view revalidates it instead of downloading it again.
+var goddnsCSSTag = fmt.Sprintf(`"%x"`, sha256.Sum256(goddnsCSS))
 
 // Store is the slice of the token store the admin UI needs.
 type Store = service.Store
@@ -198,6 +203,11 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", goddnsCSSTag)
+		if r.Header.Get("If-None-Match") == goddnsCSSTag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		_, _ = w.Write(goddnsCSS)
 		return
 	case "/static/security.js":
