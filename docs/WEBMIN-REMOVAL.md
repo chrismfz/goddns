@@ -57,6 +57,9 @@ and `_acme-challenge.internal.myip.gr` dynamic zones). Deploy hooks in
       Built: per-type forms + SPF/DKIM/DMARC helpers (no JS), edit = one
       atomic replace (service + zoned `replace`, refuses a stale old record),
       CNAME-conflict refusal and SPF/DMARC warnings against the live zone.
+      Review (#86) fixed: the stale-check is inside the write (`ddns.Require`:
+      RFC 2136 prerequisite / locked file check), exact TXT round trip, the
+      API add runs the same checks. Left: merge + deploy, then `[x]`.
 - [ ] **Reverse zones**: wizard from a prefix (IPv4 /24, IPv6 nibble zones) to
       the zone name; PTR helper (IP + hostname → PTR in the right zone).
       Enable the existing reverse zones for editing.
