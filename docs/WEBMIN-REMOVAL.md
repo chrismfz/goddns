@@ -177,8 +177,9 @@ Check: every step shows a confirm + diff, and the audit log has each one.
     mv /etc/letsencrypt/renewal-hooks/deploy/webmin.sh /root/deploy-snap/$TS-webmin.sh
     systemctl disable --now webmin
 
-Check: `ss -ltnp | grep 10000` is empty, and a `certbot renew --dry-run`
-runs the remaining hooks without error. Webmin's backup keeps running from
+Check: `ss -ltnp | grep 10000` is empty, and the deploy dir has only
+`goddns.sh` and `stage-wildcard.sh`. (`certbot renew --dry-run` doesn't run
+deploy hooks, so it proves nothing here; the next real renewal does.) Webmin's backup keeps running from
 cron. Rollback: move the hook back, `systemctl enable --now webmin`.
 
 **4. After ≥ 7 nightly goddns backups on the vault, each verified**
