@@ -155,7 +155,7 @@ func TestZonePageRecordControls(t *testing.T) {
 		},
 		"Shown": 3, "Hidden": 4, "AllHref": "/zone?all=1&name=example",
 		"Chips": []map[string]any{{"Label": "All", "On": true, "Href": "/zone?name=example"}, {"Label": "Mail", "On": false, "Href": "/zone?name=example&t=mail"}},
-		"Mail": &service.MailSetup{SPF: true, SPFCount: 1, SPFLookups: 1},
+		"Mail":  &service.MailSetup{SPF: true, SPFCount: 1, SPFLookups: 1},
 	})
 	b := rr.Body.String()
 	for _, want := range []string{
