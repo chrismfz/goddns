@@ -35,7 +35,7 @@ const (
 
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
-func init() { template.Must(tmpls.Parse(ddnsPages)) }
+func init() { template.Must(template.Must(tmpls.Parse(ddnsPages)).Parse(proxyPages)) }
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
 
@@ -84,6 +84,7 @@ const pages = `
 {{else}}<a href="/" {{if eq .Active "dash"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
 <a href="/ddns" {{if eq .Active "ddns"}}class="on" aria-current="page"{{end}}>DynDNS</a>
+<a href="/proxy" {{if eq .Active "proxy"}}class="on" aria-current="page"{{end}}>Proxy hosts</a>
 <a href="/logs?which=access" {{if eq .Active "logs"}}class="on" aria-current="page"{{end}}>Logs</a>
 <a href="/traffic" {{if eq .Active "traffic"}}class="on" aria-current="page"{{end}}>Traffic</a>
 <a href="/users" {{if eq .Active "users"}}class="on" aria-current="page"{{end}}>Users</a>
@@ -174,84 +175,38 @@ const pages = `
 {{template "overview" .}}
 <p class="muted" style="font-size:12px;margin:8px 0 0">goddns {{.Version}}</p>
 
-{{if .ProxyOn}}<h2>proxy hosts</h2>
-<table><thead><tr><th>host</th><th>upstream</th><th>allow</th><th>auth</th><th>rate</th>{{if .ProxyEdit}}<th></th>{{end}}</tr></thead><tbody>
-{{range .Proxies}}<tr>
-<td>{{.Host}}</td><td class="muted">{{.Upstream}}</td>
-<td>{{if .Allow}}{{.Allow}}{{else}}<span class="warn">any</span>{{end}}</td>
-<td>{{if .Auth}}<span class="ok">basic</span>{{else}}<span class="muted">—</span>{{end}}</td>
-<td>{{if .Rate}}{{.Rate}}/s{{else}}<span class="muted">—</span>{{end}}</td>
-{{if $.ProxyEdit}}<td style="white-space:nowrap">{{if .Managed}}
-<a href="/proxy/edit?host={{.Host}}">edit</a>
-<form class="inline" method="post" action="/proxy/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="danger" type="submit">del</button></form>
-{{else}}<span class="muted" title="defined in goddns.conf">conf</span>{{end}}</td>{{end}}
-</tr>{{else}}<tr><td colspan="{{if .ProxyEdit}}6{{else}}5{{end}}" class="muted">(no proxy hosts)</td></tr>{{end}}
-</tbody></table>
-{{if .ProxyEdit}}
-<div class="card"><form method="post" action="/proxy/set"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="row">
-<div><label>host</label><input name="host" placeholder="idrac.internal.example.com" size="26"></div>
-<div><label>upstream</label><input name="upstream" placeholder="https://10.23.0.5" size="22"></div>
-<div><label>allow (CIDRs)</label><input name="allow" placeholder="10.0.0.0/8" size="16"></div>
-<div><label>rate/s</label><input name="rate" type="number" value="0" style="width:5rem"></div>
-<div><label>verify</label><input type="checkbox" name="verify" value="1"></div>
-<div><label>preserve host</label><input type="checkbox" name="preserve" value="1"></div>
-<div><label title="iDRAC/iLO: rewrite Origin/Referer + redirects so the BMC console works">bmc compat</label><input type="checkbox" name="bmc" value="1"></div>
-<div><label title="extra TLS ports to proxy to the same upstream (e.g. 5900 for an iDRAC8 KVM)">console ports</label><input name="console_ports" placeholder="5900" size="8"></div>
-<div><button type="submit">add vhost</button></div>
-</div>
-<div class="row" style="margin-top:.4rem">
-<div><label>login user (optional)</label><input name="auth_user" placeholder="chris" size="14" autocomplete="off"></div>
-<div><label>login password</label><input name="auth_pass" type="password" placeholder="bcrypt-hashed for you" size="20" autocomplete="new-password"></div>
-<div class="muted" style="font-size:.7rem;align-self:center">→ stored bcrypt-hashed; leave blank for IP-only</div>
-</div>
-</form></div>
-<div class="muted" style="font-size:.72rem;margin-top:.4rem">goddns manages <code>proxy.d/&lt;host&gt;.conf</code> fragments; vhosts marked <span class="muted">conf</span> live in goddns.conf and stay read-only here.</div>
-{{else}}<div class="muted" style="font-size:.72rem;margin-top:.4rem">proxy hosts are read-only here — edit goddns.conf (hot-reloaded). DDNS records are managed above.</div>{{end}}
-
-{{if .HasStats}}
-<h2>Proxy traffic <span class="muted" style="font-size:.7rem;font-weight:normal">since start · live</span></h2>
-<table><thead><tr><th>host</th><th>active</th><th>requests</th><th>in</th><th>out</th><th>2xx / 3xx / 4xx / 5xx</th><th>last seen</th></tr></thead><tbody>
-{{range .ProxyStats}}<tr>
-<td>{{.Host}}</td>
-<td>{{.Active}}</td>
-<td>{{.Requests}}</td>
-<td>{{.In}}</td>
-<td>{{.Out}}</td>
-<td class="muted">{{.Codes}}</td>
-<td class="muted">{{.LastSeen}}</td>
-</tr>{{else}}<tr><td colspan="7" class="muted">(no traffic yet)</td></tr>{{end}}
-</tbody></table>
-{{end}}
-{{end}}
+{{if .ProxyCount}}<p style="margin:20px 0 0"><a href="/proxy">{{.ProxyCount}} proxy host{{if ne .ProxyCount 1}}s{{end}}, their traffic and the SSH tunnel helper →</a></p>{{end}}
 
 </main></body></html>{{end}}
 
-{{define "proxyform"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a> <span class="muted">{{if .Edit}}edit{{else}}add{{end}} vhost</span></div><div><a href="/">cancel</a></div></header>
-<main><h2>{{if .Edit}}edit {{.Host}}{{else}}add a proxy vhost{{end}}</h2>
-<div class="card"><form method="post" action="/proxy/set"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<div><label>host</label><input name="host" value="{{.Host}}" {{if .Edit}}readonly{{end}} placeholder="idrac.internal.example.com" style="width:100%"></div>
-<div style="margin-top:.6rem"><label>upstream</label><input name="upstream" value="{{.Upstream}}" placeholder="https://10.23.0.5" style="width:100%"></div>
-<div style="margin-top:.6rem"><label>allow (CIDRs, comma/space separated)</label><input name="allow" value="{{.Allow}}" placeholder="10.0.0.0/8" style="width:100%"></div>
-<div style="margin-top:.6rem"><label>basic_auth (user:bcrypt, one per line — existing entries; edit/clear to remove)</label><textarea name="auth" rows="2" style="width:100%;background:#0c0e12;color:#d7dae0;border:1px solid #2a313c;border-radius:4px;padding:.35rem .5rem;font:inherit">{{.Auth}}</textarea></div>
-<div class="row" style="margin-top:.6rem">
-<div><label>+ add login user</label><input name="auth_user" placeholder="chris" autocomplete="off"></div>
-<div><label>+ password</label><input name="auth_pass" type="password" placeholder="bcrypt-hashed for you" autocomplete="new-password"></div>
-<div class="muted" style="font-size:.7rem;align-self:center">appended to basic_auth on save</div>
+{{define "proxyform"}}{{template "head" .}}{{template "topbar" .}}
+<main style="max-width:860px">
+<div class="page-head"><div><h1>{{if .Edit}}Edit <span class="mono">{{.Host}}</span>{{else}}New proxy host{{end}}</h1>
+<div class="muted">Changes are previewed first; goddns writes proxy.d/&lt;name&gt;.conf and reloads.</div></div></div>
+<form method="post" action="/proxy/set" class="card" style="display:flex;flex-direction:column;gap:14px"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<div><label for="pf-host">Public name</label><input id="pf-host" name="host" value="{{.Host}}" {{if .Edit}}readonly{{end}} placeholder="idrac.internal.example.com" class="mono" style="width:100%"></div>
+<div><label for="pf-up">Goes to (inside address)</label><input id="pf-up" name="upstream" value="{{.Upstream}}" placeholder="https://10.0.0.5" class="mono" style="width:100%"></div>
+<div><label for="pf-allow">Who can open it: IP ranges (comma or space separated)</label><input id="pf-allow" name="allow" value="{{.Allow}}" placeholder="198.51.100.0/24" class="mono" style="width:100%"></div>
+<div><label for="pf-auth">Logins (user:bcrypt, one per line; delete a line to remove that login)</label><textarea id="pf-auth" name="auth" rows="2" class="mono" style="width:100%">{{.Auth}}</textarea></div>
+<div class="row">
+<div style="flex:1 1 160px"><label for="pf-au">+ add a login</label><input id="pf-au" name="auth_user" placeholder="user" autocomplete="off" style="width:100%"></div>
+<div style="flex:1 1 200px"><label for="pf-ap">password</label><input id="pf-ap" name="auth_pass" type="password" placeholder="stored as a hash" autocomplete="new-password" style="width:100%"></div>
 </div>
-<div class="row" style="margin-top:.6rem">
-<div><label>rate/s</label><input name="rate" type="number" value="{{.Rate}}" style="width:5rem"></div>
-<div><label>verify upstream TLS</label><input type="checkbox" name="verify" value="1" {{if .Verify}}checked{{end}}></div>
-<div><label>preserve host</label><input type="checkbox" name="preserve" value="1" {{if .Preserve}}checked{{end}}></div>
-<div><label title="iDRAC/iLO: rewrite Origin/Referer + redirects so the BMC console works">bmc compat</label><input type="checkbox" name="bmc" value="1" {{if .BMC}}checked{{end}}></div>
-<div><label title="extra TLS ports to proxy to the same upstream (e.g. 5900 for an iDRAC8 KVM)">console ports</label><input name="console_ports" value="{{.Console}}" placeholder="5900" size="8"></div>
+<div class="row" style="align-items:center">
+<div class="check"><input type="checkbox" id="pf-verify" name="verify" value="1" {{if .Verify}}checked{{end}}><label for="pf-verify">Check the inside certificate</label></div>
+<div class="check"><input type="checkbox" id="pf-pres" name="preserve" value="1" {{if .Preserve}}checked{{end}}><label for="pf-pres">Keep the public name (Host header)</label></div>
+<div class="check"><input type="checkbox" id="pf-bmc" name="bmc" value="1" {{if .BMC}}checked{{end}}><label for="pf-bmc">BMC mode (iDRAC / iLO)</label></div>
 </div>
-<div style="margin-top:.8rem"><button type="submit">preview</button><a href="/" style="margin-left:1rem;color:#9aa4b2">cancel</a></div>
-</form></div></main></body></html>{{end}}
+<div class="row">
+<div style="flex:0 1 160px"><label for="pf-cp">Console ports</label><input id="pf-cp" name="console_ports" value="{{.Console}}" placeholder="5900" class="mono" style="width:100%"></div>
+<div style="flex:0 1 180px"><label for="pf-rate">Limit, req/s per visitor</label><input id="pf-rate" name="rate" type="number" value="{{.Rate}}" style="width:100%"></div>
+</div>
+<div class="note warn">A console port also needs the firewall opened for the people using it (staff: cfm.allow / cfm.dyndns).</div>
+<div><button type="submit">Preview</button> <a class="btn ghost" href="/proxy">Cancel</a></div>
+</form></main></body></html>{{end}}
 
-{{define "proxyconfirm"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a> <span class="muted">confirm</span></div><div><a href="/">cancel</a></div></header>
-<main><h2>{{.Action}} vhost {{.Host}}</h2>
+{{define "proxyconfirm"}}{{template "head" .}}{{template "topbar" .}}
+<main style="max-width:860px"><div class="page-head"><div><h1>{{.Action}} <span class="mono">{{.Host}}</span></h1><div class="muted">This is the file goddns will write. Nothing has changed yet.</div></div></div>
 <div class="card">
 <pre>{{.Fragment}}</pre>
 <form method="post" action="/proxy/set">
@@ -267,7 +222,7 @@ const pages = `
 <input type="hidden" name="console_ports" value="{{.Console}}">
 <input type="hidden" name="confirm" value="1">
 <button type="submit">{{.Action}}</button>
-<a href="/" style="margin-left:1rem;color:#9aa4b2">cancel</a>
+<a class="btn ghost" href="/proxy">Cancel</a>
 </form></div></main></body></html>{{end}}
 
 {{define "result"}}{{template "head" .}}

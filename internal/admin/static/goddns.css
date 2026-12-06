@@ -211,3 +211,17 @@ a.act:hover { background: var(--surface-2); color: var(--text); }
 .kvs { display: flex; flex-direction: column; }
 .kvs .kv { padding: 8px 0; border-top: 1px solid var(--row); }
 .kvs .kv > span:last-child { text-align: right; word-break: break-all; }
+
+/* the proxy page: "what do you want to reach?" and the SSH tunnel helper */
+.reach { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.reach > div { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-s); }
+.reach > div.on { border-color: var(--accent); background: #10283A; }
+.reach b { font-weight: 600; }
+.reach .label { font-size: 11px; }
+.tunnel { display: flex; flex-wrap: wrap; gap: 24px; padding-top: 16px; border-top: 1px solid var(--row); }
+.tunnel-form { flex: 1 1 280px; display: flex; flex-direction: column; gap: 12px; }
+.tunnel-out { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.tunnel-out .label { font-size: 11px; margin-bottom: 6px; }
+.tunnel-out pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+.tunnel-out details > summary { cursor: pointer; color: var(--link); }
+.tunnel-out details pre { margin-top: 8px; }
