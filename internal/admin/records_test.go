@@ -443,7 +443,7 @@ func TestOverviewPage(t *testing.T) {
 	st.SnapshotPut("example.com", 2, "example.com. 60 IN SOA ns. h. 2 1 2 3 4\nwww.example.com. 60 IN A 192.0.2.7\n", 50)
 	page := do(h, "GET", "/", "127.0.0.1:1", nil, login(t, h)).Body.String()
 	for _, want := range []string{`<h1>Overview</h1>`, `href="/zone?name=example.com"`, "1 records", "serial 2", "changed just now", "goddns test",
-		"+ www.example.com.", `id="ddns-add"`, "No DynDNS names yet.", `href="/zone/record/form?type=A&amp;zone=example.com"`} {
+		"+ www.example.com.", `href="/ddns#ddns-add"`, "No DynDNS names yet.", `href="/zone/record/form?type=A&amp;zone=example.com"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("overview lacks %s", want)
 		}
@@ -455,8 +455,9 @@ func TestRecordViewsQuiet(t *testing.T) {
 		{FQDN: "home.example.com", LastSeen: time.Now().Add(-time.Hour)},
 		{FQDN: "cam.example.com", LastSeen: time.Now().Add(-9 * 24 * time.Hour)},
 		{FQDN: "new.example.com"},
+		{FQDN: "stored.example.com", LastSeen: time.Unix(0, 0)}, // how the store reads "never"
 	})
-	if rv[0].Quiet || !rv[1].Quiet || rv[2].Quiet || rv[2].SeenAgo != "" || rv[1].SeenAgo != "9 days ago" {
+	if rv[0].Quiet || !rv[1].Quiet || rv[2].Quiet || rv[2].SeenAgo != "" || rv[1].SeenAgo != "9 days ago" || rv[3].Quiet || rv[3].SeenAgo != "" {
 		t.Fatalf("%+v", rv)
 	}
 }
@@ -467,7 +468,7 @@ func TestOverviewInventoryError(t *testing.T) {
 	h, _ := newHandler(t, mkConfig(t, ""))
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return nil, errors.New("named.conf:3: unknown option") }
 	rr := do(h, "GET", "/", "127.0.0.1:1", nil, login(t, h))
-	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "couldn&#39;t be read") || !strings.Contains(b, `id="ddns-add"`) || !strings.Contains(b, "</html>") {
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "couldn&#39;t be read") || !strings.Contains(b, `href="/ddns#ddns-add"`) || !strings.Contains(b, "</html>") {
 		t.Fatalf("%d\n%s", rr.Code, b)
 	}
 }

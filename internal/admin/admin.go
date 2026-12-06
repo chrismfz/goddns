@@ -153,7 +153,7 @@ var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
 	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true,
-	"/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
+	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +278,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 	switch r.URL.Path {
 	case "/":
 		h.handleDashboard(w, r, a)
+	case "/ddns":
+		h.handleDDNS(w, r, a)
 	case "/ddns/add":
 		h.handleAdd(w, r, a)
 	case "/ddns/del":
@@ -828,8 +830,11 @@ func (l *loginRecorder) Write(b []byte) (int, error) {
 	return l.ResponseWriter.Write(b)
 }
 
+// never: the store keeps "never" as Unix 0 (1970), not Go's zero time.
+func never(t time.Time) bool { return t.IsZero() || t.Unix() <= 0 }
+
 func stampTime(t time.Time) string {
-	if t.IsZero() || t.Unix() <= 0 {
+	if never(t) {
 		return "never"
 	}
 	return t.Format("2006-01-02 15:04")
@@ -847,7 +852,7 @@ func recordViews(recs []store.Record) []recordView {
 			FQDN: rec.FQDN, Zone: rec.Zone, TTL: rec.TTL, LastIP: rec.LastIP,
 			LastChange: stampTime(rec.LastUpdate), LastSeen: stampTime(rec.LastSeen), State: state,
 			ChangeAgo: agoText(rec.LastUpdate), SeenAgo: agoText(rec.LastSeen),
-			Quiet: !rec.LastSeen.IsZero() && time.Since(rec.LastSeen) > quietAfter,
+			Quiet: !never(rec.LastSeen) && time.Since(rec.LastSeen) > quietAfter,
 		})
 	}
 	return rv
@@ -867,7 +872,7 @@ const quietAfter = 7 * 24 * time.Hour
 // agoText is a time as people say it: "just now", "12 min ago", "3 h ago",
 // "2 days ago"; "" for the zero time (never).
 func agoText(t time.Time) string {
-	if t.IsZero() {
+	if never(t) {
 		return ""
 	}
 	d := time.Since(t)
@@ -1250,7 +1255,7 @@ func (h *Handler) handleAdd(w http.ResponseWriter, r *http.Request, a service.Ac
 		h.renderOpErr(w, err)
 		return
 	}
-	h.renderHelp(w, rec, tok, true)
+	h.renderDDNS(w, r, a, &rec, tok, true)
 }
 
 // endpoint returns the host:port clients use to reach the DDNS update
@@ -1270,24 +1275,6 @@ func (h *Handler) endpoint() (host, port string) {
 	return host, port
 }
 
-// renderHelp shows the client setup snippets for a record. token is the
-// real value only right after add/rotate (fresh==true); otherwise it's a
-// "<token>" placeholder, because goddns stores only the hash.
-func (h *Handler) renderHelp(w http.ResponseWriter, rec store.Record, token string, fresh bool) {
-	host, port := h.endpoint()
-	render(w, helpTmpl, map[string]any{
-		"Version":  h.version,
-		"FQDN":     rec.FQDN,
-		"Name":     strings.TrimSuffix(rec.FQDN, "."),
-		"Zone":     rec.Zone,
-		"TTL":      rec.TTL,
-		"Host":     host,
-		"Port":     port,
-		"Token":    token,
-		"NewToken": fresh,
-	})
-}
-
 func (h *Handler) handleHelp(w http.ResponseWriter, r *http.Request, a service.Actor) {
 	rec, err := h.svc.DDNSGet(a, r.URL.Query().Get("fqdn"))
 	if service.IsForbidden(err) {
@@ -1298,7 +1285,7 @@ func (h *Handler) handleHelp(w http.ResponseWriter, r *http.Request, a service.A
 		http.Error(w, "no such record", http.StatusNotFound)
 		return
 	}
-	h.renderHelp(w, rec, "<token>", false)
+	h.renderDDNS(w, r, a, &rec, "", false) // the old help URL: the DynDNS page with this name's set-up
 }
 
 func (h *Handler) handleRotate(w http.ResponseWriter, r *http.Request, a service.Actor) {
@@ -1325,7 +1312,7 @@ func (h *Handler) handleRotate(w http.ResponseWriter, r *http.Request, a service
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	h.renderHelp(w, rec, tok, true)
+	h.renderDDNS(w, r, a, &rec, tok, true)
 }
 
 func (h *Handler) handleDel(w http.ResponseWriter, r *http.Request, a service.Actor) {
@@ -1353,7 +1340,7 @@ func (h *Handler) handleDel(w http.ResponseWriter, r *http.Request, a service.Ac
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/ddns", http.StatusSeeOther)
 }
 
 func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request, a service.Actor) {
