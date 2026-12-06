@@ -266,7 +266,7 @@ func (s *Service) Restore(a Actor, zone string, id int64, apply bool) (*RestoreR
 		return nil, err
 	}
 	if len(ops) == 0 {
-		return nil, invalid("%s already matches snapshot #%d — nothing to restore", zone, id)
+		return nil, noChange("%s already matches snapshot #%d — nothing to restore", zone, id)
 	}
 	out := &RestoreResult{Zone: zone, Snapshot: snap, Added: res.Added, Removed: res.Removed, Key: res.Key}
 	if !apply {
@@ -301,7 +301,7 @@ func (s *Service) restoreStatic(a Actor, cfg *config.Config, fed *filezone.Edito
 		return nil, invalid("%v", err)
 	}
 	if len(ops) == 0 {
-		return nil, invalid("%s already matches snapshot #%d — nothing to restore", zone, snap.ID)
+		return nil, noChange("%s already matches snapshot #%d — nothing to restore", zone, snap.ID)
 	}
 	out := &RestoreResult{Zone: zone, Snapshot: snap, Static: true, Via: "direct"}
 	run := func(apply bool) error {

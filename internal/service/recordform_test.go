@@ -417,7 +417,7 @@ func TestRestoreStatic(t *testing.T) {
 	if !strings.Contains(strings.Join(*lines, "\n"), "record-restore zone=example") {
 		t.Fatalf("audit: %v", *lines)
 	}
-	if _, err := s.Restore(who, "example", id, false); !IsInvalid(err) || !strings.Contains(err.Error(), "already matches") {
+	if _, err := s.Restore(who, "example", id, false); !IsInvalid(err) || !IsNoChange(err) || !strings.Contains(err.Error(), "already matches") {
 		t.Fatalf("restore twice: %v", err)
 	}
 	// computed from a stale view (the zone moved under it): nothing written
@@ -428,7 +428,7 @@ func TestRestoreStatic(t *testing.T) {
 	}
 	nSnaps := func() int { l, _ := s.store.SnapshotList("example", 100); return len(l) }
 	n := nSnaps()
-	if _, err := s.Restore(who, "example", id, true); !IsInvalid(err) || !strings.Contains(err.Error(), "changed since") {
+	if _, err := s.Restore(who, "example", id, true); !IsInvalid(err) || !strings.Contains(err.Error(), "changed since") || IsNoChange(err) {
 		t.Fatalf("stale restore: %v", err)
 	}
 	if after, _ := os.ReadFile(zp); string(after) != string(before) {

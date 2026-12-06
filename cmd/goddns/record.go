@@ -12,6 +12,7 @@ import (
 	"github.com/chrismfz/goddns/internal/ddns"
 	"github.com/chrismfz/goddns/internal/recordmut"
 	"github.com/chrismfz/goddns/internal/service"
+	"github.com/chrismfz/goddns/internal/store"
 )
 
 // cmdRecord edits records in a DYNAMIC zone via signed RFC2136 UPDATEs. It
@@ -210,20 +211,36 @@ func cmdRecordRestore(cfg *config.Config, rest []string, yes bool) {
 	if _, err := fmt.Sscan(rest[1], &id); err != nil || id <= 0 {
 		fatal("invalid snapshot id %q", rest[1])
 	}
-	// Through the service, like every operator action: it picks the way the
-	// zone is written (a signed UPDATE for a dynamic zone, one surgical file
-	// write for an enabled static one) and audits it.
+	// The body returns its error instead of exiting, so the deferred cleanup
+	// (closing the DB, handing its files back to the daemon's user) runs
+	// before the process exits.
+	if err := restoreSnapshot(cfg, st, zone, id, yes); err != nil {
+		st.Close()
+		healDBOwnership(cfg.DBPath)
+		fatal("%v", err)
+	}
+}
+
+// restoreSnapshot previews, confirms and applies one restore through
+// service.Restore, like every operator action: it picks how the zone is
+// written (a signed UPDATE for a dynamic zone, one surgical file write for an
+// enabled static one) and audits it. A restore needs no logins (the CLI is
+// an admin), so goauth's files are never opened.
+func restoreSnapshot(cfg *config.Config, st *store.Store, zone string, id int64, yes bool) error {
 	cfg.ZonedSocket = "" // the console is root: act directly, not through the helper
 	svc := service.New(func() *config.Config { return cfg }, st)
-	defer withAccounts(cfg, st, svc)()
 	logf, closeLog := cliAuditLog(cfg)
 	defer closeLog()
 	svc.Logf = logf
 	a := cliActor()
 
 	res, err := svc.Restore(a, zone, id, false)
+	if service.IsNoChange(err) {
+		fmt.Println(err.Error()) // already as asked: not a failure
+		return nil
+	}
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	fmt.Printf("restore %s to snapshot #%d (serial %d, %s):\n",
 		zone, id, res.Snapshot.Serial, res.Snapshot.TakenAt.Format("2006-01-02 15:04:05"))
@@ -236,11 +253,11 @@ func cmdRecordRestore(cfg *config.Config, rest []string, yes bool) {
 	fmt.Println("(SOA & DNSSEC are left to BIND — the serial moves forward)")
 	if !yes && !confirmPrompt("restore "+zone+"?") {
 		fmt.Println("aborted")
-		return
+		return nil
 	}
 	res, err = svc.Restore(a, zone, id, true)
 	if err != nil {
-		fatal("restore: %v", err)
+		return fmt.Errorf("restore: %w", err)
 	}
 	if res.Static {
 		fmt.Printf("restored %s in its file (serial %d) — backup %s", res.Zone, res.Serial, res.Backup)
@@ -251,6 +268,7 @@ func cmdRecordRestore(cfg *config.Config, rest []string, yes bool) {
 		fmt.Printf(" — pre-restore snapshot #%d taken; this restore is itself undoable", res.PreSnapshot)
 	}
 	fmt.Println()
+	return nil
 }
 
 func printRecordDiff(res *recordmut.Result) {
