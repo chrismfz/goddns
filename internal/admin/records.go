@@ -232,8 +232,10 @@ func (h *Handler) renderRecordPage(w http.ResponseWriter, a service.Actor, zone 
 		}
 		return out
 	}
+	// SPF "everything else": ~all for a new record, none for one that ends
+	// in redirect= (an all would make receivers ignore the redirect).
 	allChoice := f.F["all"]
-	if allChoice == "" {
+	if allChoice == "" && !strings.Contains(strings.ToLower(f.F["other"]), "redirect=") {
 		allChoice = "~all"
 	}
 	var fields []formFieldView
@@ -300,6 +302,7 @@ const recordPages = `
 <label class="choice"><input type="radio" name="f_all" value="-all" {{if eq $.AllChoice "-all"}}checked{{end}}><span><b>Reject</b><span class="muted">-all · strict</span></span></label>
 <label class="choice"><input type="radio" name="f_all" value="~all" {{if eq $.AllChoice "~all"}}checked{{end}}><span><b>Mark as suspicious</b><span class="muted">~all · a good start</span></span></label>
 <label class="choice"><input type="radio" name="f_all" value="?all" {{if eq $.AllChoice "?all"}}checked{{end}}><span><b>No opinion</b><span class="muted">?all · neutral</span></span></label>
+<label class="choice"><input type="radio" name="f_all" value="" {{if eq $.AllChoice ""}}checked{{end}}><span><b>None</b><span class="muted">the record ends in redirect=</span></span></label>
 </fieldset>
 {{else}}<div>
 <label for="rf-{{.Key}}">{{.Label}}</label>
@@ -330,7 +333,7 @@ const recordPages = `
 <input type="hidden" name="confirm" value="1">
 <button type="submit">Apply change</button><a class="btn ghost" href="{{$.Back}}">Cancel</a>
 </form>
-<p class="muted" style="margin:0;font-size:12px">{{if .Static}}A backup of the zone file is kept{{else}}The zone is snapshotted first{{end}} — you can undo it from History.</p>
+<p class="muted" style="margin:0;font-size:12px">Apply writes what is shown above — changed the form since? Review again first. {{if .Static}}A backup of the zone file is kept{{else}}The zone is snapshotted first{{end}}; you can undo it from History.</p>
 {{else}}
 <p class="muted" style="margin:0">Fill in the record and press <b>Review</b>: the change, its checks and the Apply button show here. Nothing is written before Apply.</p>
 {{end}}

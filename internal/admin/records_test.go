@@ -402,3 +402,18 @@ func TestRecordPagePreview(t *testing.T) {
 		t.Fatal("review wrote the zone")
 	}
 }
+
+// A redirect-only SPF imports with no "all" chosen, and reviews as one.
+func TestRecordPageSPFRedirect(t *testing.T) {
+	h, cookie, csrf, _ := formRig(t)
+	rr := do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "SPF",
+		"name": "@", "ttl": "300", "f_import": "v=spf1 redirect=_spf.example.net"}), cookie)
+	if b := rr.Body.String(); !strings.Contains(b, `name="f_all" value="" checked`) || strings.Contains(b, `value="~all" checked`) {
+		t.Fatalf("import: %d", rr.Code)
+	}
+	rr = do(h, "POST", "/zone/record/form", "127.0.0.1:1", enc(map[string]string{"csrf": csrf, "zone": "example", "type": "SPF",
+		"name": "@", "ttl": "300", "f_other": "redirect=_spf.example.net", "f_all": ""}), cookie)
+	if b := rr.Body.String(); rr.Code != 200 || !strings.Contains(b, "&#34;v=spf1 redirect=_spf.example.net&#34;") {
+		t.Fatalf("review: %d\n%s", rr.Code, b)
+	}
+}
