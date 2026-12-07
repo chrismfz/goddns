@@ -483,7 +483,12 @@ plain `admin IN A <goddns-ip>`. Keep it on your LAN/VPN where you can.
 ## Machine API (`/api/v1`)
 
 A JSON API on the DDNS listener (`:8245`, or behind your proxy with
-`tls_mode = "none"`), over the same service layer as the admin UI: the same
+`tls_mode = "none"`) — and, with the admin UI on, also on the HTTPS listener
+(443) for the admin UI's names (`https://<admin host>/api/v1/…`), ahead of the
+UI's own gates. The DDNS update URLs (`/nic/update`, `/update/…`) answer there
+too, so curl, routers and billing systems need no `:8245`. The plain-HTTP
+listener refuses all of these (403, HTTPS only). Over the same service layer
+as the admin UI: the same
 role and zone-grant rules, the same `admin-audit` lines (with `auth=api:<token>`).
 
 **Tokens** belong to a login and act as it — never with more than its role

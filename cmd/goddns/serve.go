@@ -246,7 +246,7 @@ func cmdServe(args []string) {
 					"require_mfa = true, or allow / basic_auth for an internet-facing host")
 			}
 		}
-		go runProxy(cfg, px, src, adminH)
+		go runProxy(cfg, px, src, adminH, srv.Handler())
 		cm = newConsoleManager(cfg, px, src)
 		cm.sync(cfg.ConsolePorts())
 		go runTrafficFlusher(px, st)
@@ -380,27 +380,62 @@ func migrateLegacyUsers(cfg *config.Config, st *store.Store, acct accounts.Store
 	}
 }
 
+// machinePath: what the DDNS listener serves for machines — the JSON API and
+// the DDNS update endpoints (dyndns2 /nic/update, the simple /update/).
+func machinePath(p string) bool {
+	return p == "/api/v1" || strings.HasPrefix(p, "/api/v1/") || p == "/nic/update" || strings.HasPrefix(p, "/update/")
+}
+
+// frontHandler routes the HTTPS listener: the admin UI is a built-in vhost
+// (requests for any of its names go to it, everything else to the reverse
+// proxy), and on those same names the machine paths (machinePath) go to the
+// DDNS listener's own handler, so curl/routers/WHMCS need no :8245. They go
+// ahead of the UI's gates (allowlist, Basic, sessions): each authenticates
+// itself (token, scopes, per-token CIDR, lockout), and a Basic gate would
+// fight them for the Authorization header. A proxied vhost's paths stay its
+// upstream's.
+func frontHandler(admin config.AdminConfig, px, adminH, machineH http.Handler) http.Handler {
+	if adminH == nil {
+		return px
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if admin.Serves(host) {
+			if machineH != nil && machinePath(r.URL.Path) {
+				machineH.ServeHTTP(w, r)
+				return
+			}
+			adminH.ServeHTTP(w, r)
+			return
+		}
+		px.ServeHTTP(w, r)
+	})
+}
+
+// noPlainAPI keeps the plain-HTTP listener from redirecting API and DDNS
+// calls: a token must not travel in clear, and a redirect would only teach
+// a client that it works. It answers 403, telling to use https.
+func noPlainAPI(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if machinePath(r.URL.Path) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"HTTPS only: use https://"}` + "\n"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // runProxy blocks serving the reverse-proxy listener; fatal on exit, same
 // contract as the DDNS listener. The optional plain-HTTP redirect listener
 // is a convenience: failure to bind logs and is otherwise ignored.
-func runProxy(cfg *config.Config, px *proxy.Proxy, src *tlsSource, adminH http.Handler) {
-	// The admin UI is a built-in vhost: requests for any of its names go to
-	// it, everything else to the reverse proxy. Same TLS, same listener.
-	var handler http.Handler = px
-	if adminH != nil {
-		admin := cfg.Admin
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			host := strings.ToLower(r.Host)
-			if h, _, err := net.SplitHostPort(host); err == nil {
-				host = h
-			}
-			if admin.Serves(host) {
-				adminH.ServeHTTP(w, r)
-				return
-			}
-			px.ServeHTTP(w, r)
-		})
-	}
+func runProxy(cfg *config.Config, px *proxy.Proxy, src *tlsSource, adminH, machineH http.Handler) {
+	handler := frontHandler(cfg.Admin, px, adminH, machineH)
 	if cfg.ProxyRedirectListen != "" {
 		httpsPort := "443"
 		if _, p, err := net.SplitHostPort(cfg.ProxyListen); err == nil {
@@ -409,7 +444,7 @@ func runProxy(cfg *config.Config, px *proxy.Proxy, src *tlsSource, adminH http.H
 		go func() {
 			rs := &http.Server{
 				Addr:              cfg.ProxyRedirectListen,
-				Handler:           px.RedirectHandler(httpsPort),
+				Handler:           noPlainAPI(px.RedirectHandler(httpsPort)),
 				ReadHeaderTimeout: 10 * time.Second,
 				IdleTimeout:       2 * time.Minute,
 			}
