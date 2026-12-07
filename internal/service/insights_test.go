@@ -1,0 +1,61 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/miekg/dns"
+
+	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/insights"
+	"github.com/chrismfz/goddns/internal/named"
+)
+
+// offline is a checker with no network: every query fails (so a report
+// says the delegation can't be checked). runs counts the checks made.
+func offline(runs *int) func() *insights.Checker {
+	return func() *insights.Checker {
+		*runs++
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(context.Context, *dns.Msg, string, bool) (*dns.Msg, error) { return nil, errors.New("offline") }}
+	}
+}
+
+func TestInsights(t *testing.T) {
+	s, _, lines, _ := newSvc(t, "")
+	runs := 0
+	s.Checker = offline(&runs)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+
+	if _, err := s.Insights(Actor{User: "x"}, "example.com", false); !IsForbidden(err) {
+		t.Fatalf("no role: %v", err)
+	}
+	if _, err := s.Insights(who, "not a domain", false); !IsInvalid(err) {
+		t.Fatalf("bad name: %v", err)
+	}
+	r, err := s.Insights(who, "EXAMPLE.com.", false)
+	if err != nil || r.Domain != "example.com" || r.Cached || r.ServedHere != "example.com" || r.Errors != 1 || runs != 1 {
+		t.Fatalf("first: %+v %v runs=%d", r, err, runs)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "insights user=chris peer=192.0.2.1 domain=example.com errors=1") {
+		t.Fatalf("log: %v", *lines)
+	}
+	if r, _ := s.Insights(who, "example.com", false); !r.Cached || runs != 1 {
+		t.Fatalf("cached: %+v runs=%d", r, runs)
+	}
+	if r, _ := s.Insights(who, "example.com", true); r.Cached || runs != 2 {
+		t.Fatalf("fresh: %+v runs=%d", r, runs)
+	}
+	// a user may check any domain, but "served here" only for a granted zone
+	s.UserAdd(who, "ann", "annpass1234", RoleUser)
+	if r, err := s.Insights(Actor{User: "ann", Role: RoleUser}, "example.com", false); err != nil || r.ServedHere != "" {
+		t.Fatalf("ungranted user: %+v %v", r, err)
+	}
+	s.Grant(who, "ann", "example.com")
+	if r, _ := s.Insights(Actor{User: "ann", Role: RoleUser}, "example.com", false); r.ServedHere != "example.com" {
+		t.Fatalf("granted user: %+v", r)
+	}
+}
