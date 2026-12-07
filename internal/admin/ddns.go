@@ -48,6 +48,7 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 		recs = nil
 	}
 	all := recordViews(recs)
+	h.markDDNS(a, all)
 	q := r.URL.Query()
 	show, zf := q.Get("show"), strings.TrimSuffix(strings.ToLower(strings.TrimSpace(q.Get("zone"))), ".")
 

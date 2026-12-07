@@ -158,6 +158,11 @@ func (s *Service) ZoneDelete(a Actor, zone string, apply bool) (*ZoneChange, err
 	if err := s.store.GrantsDelZone(p.Zone); err != nil {
 		return out, err
 	}
+	if n, err := s.store.NameGrantsDropDDNSInZone(p.Zone); err != nil {
+		return out, err
+	} else if n > 0 {
+		s.Audit(a, "name-grant-drop kind=ddns zone=%s reason=zone-deleted count=%d", p.Zone, n)
+	}
 	return out, nil
 }
 

@@ -167,6 +167,7 @@ func (s *Store) PurgeUser(name string) error {
 	defer tx.Rollback()
 	for _, q := range []string{
 		`DELETE FROM zone_grants WHERE user = ? COLLATE NOCASE`,
+		`DELETE FROM name_grants WHERE user = ? COLLATE NOCASE`,
 		`DELETE FROM records WHERE owner = ? COLLATE NOCASE`,
 		`DELETE FROM api_tokens WHERE user = ? COLLATE NOCASE`,
 		`DELETE FROM users WHERE name = ? COLLATE NOCASE`,

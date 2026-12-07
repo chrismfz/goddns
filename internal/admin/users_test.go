@@ -43,10 +43,14 @@ func TestUsersPageAndUserRole(t *testing.T) {
 	}
 	// every admin page is 403 for the user role, GET and POST alike
 	for _, p := range []string{"/zone?name=x", "/zone?name=x&history=1", "/logs?which=access", "/traffic", "/users", "/passwd",
-		"/ddns/help?fqdn=x", "/ddns?name=x", "/proxy", "/proxy/edit?host=x"} {
+		"/ddns/help?fqdn=x", "/ddns?name=x", "/proxy/edit?host=x"} {
 		if rr := do(h, "GET", p, "127.0.0.1:1", nil, alice); rr.Code != http.StatusForbidden {
 			t.Errorf("GET %s as user: %d", p, rr.Code)
 		}
+	}
+	// /proxy is a user's own page: the hosts assigned to it (none here)
+	if rr := do(h, "GET", "/proxy", "127.0.0.1:1", nil, alice); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "No proxy host is assigned to you") {
+		t.Errorf("GET /proxy as user: %d", rr.Code)
 	}
 	aliceCSRF := h.csrfFor("alice")
 	for _, p := range []string{"/ddns/add", "/ddns/del", "/zone/record", "/zone/restore", "/proxy/set", "/proxy/del", "/users"} {

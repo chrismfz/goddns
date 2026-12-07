@@ -15,9 +15,10 @@ import (
 const DefaultDDNSTTL = 60
 
 // DDNSList returns every DDNS record (token → hostname binding); a user-role
-// actor gets only the records it created, in zones it still holds. A user
-// never sees or touches an admin's records, even in a granted zone (they may
-// serve the admin's own infrastructure).
+// actor gets the records it created in zones it still holds, plus the names
+// assigned to it by name grant. A user never sees an admin's records just
+// for holding the zone (they may serve the admin's own infrastructure):
+// assigning one is how it's shared.
 func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 	switch a.Role {
 	case RoleAdmin:
@@ -27,13 +28,21 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 		if err != nil {
 			return nil, err
 		}
+		names, err := s.MyNames(a)
+		if err != nil {
+			return nil, err
+		}
+		assigned := map[string]bool{}
+		for _, n := range names.DDNS {
+			assigned[n] = true
+		}
 		all, err := s.store.List()
 		if err != nil {
 			return nil, err
 		}
 		var out []store.Record
 		for _, r := range all {
-			if r.Owner != "" && sameLogin(r.Owner, a.User) && g[NormZone(r.Zone)] {
+			if (r.Owner != "" && sameLogin(r.Owner, a.User) && g[NormZone(r.Zone)]) || assigned[store.NormName(r.FQDN)] {
 				out = append(out, r)
 			}
 		}
@@ -95,33 +104,43 @@ func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
 				return true, nil
 			}
 		}
+		// the name assigned to the owner by name grant counts too
+		return s.store.HasNameGrant(u.Name, NameKindDDNS, rec.FQDN)
 	}
 	return false, nil
 }
 
-// ddnsRecord loads a record the actor may touch. A user gets ErrForbidden
-// for a record outside its zones and for one that doesn't exist alike, so
-// it can't probe which hostnames other people hold.
-func (s *Service) ddnsRecord(a Actor, fqdn string) (store.Record, error) {
+// ddnsRecord loads a record the actor may touch, and how a user reaches it
+// ("zone": it made it and holds the zone; "name": a name grant; "" for an
+// admin). A user gets ErrForbidden for a record it can't reach and for one
+// that doesn't exist alike, so it can't probe which hostnames others hold.
+func (s *Service) ddnsRecord(a Actor, fqdn string) (store.Record, string, error) {
 	rec, err := s.store.Get(strings.TrimSpace(fqdn))
 	if err != nil {
 		if a.Role != RoleAdmin {
-			return store.Record{}, ErrForbidden
+			return store.Record{}, "", ErrForbidden
 		}
-		return store.Record{}, err
+		return store.Record{}, "", err
 	}
-	if err := s.authZone(a, rec.Zone); err != nil {
-		return store.Record{}, err
+	switch a.Role {
+	case RoleAdmin:
+		return rec, "", nil
+	case RoleUser:
+		via, err := s.ddnsVia(a, rec)
+		if err != nil {
+			return store.Record{}, "", err
+		}
+		if via != "" {
+			return rec, via, nil
+		}
 	}
-	if a.Role != RoleAdmin && (rec.Owner == "" || !sameLogin(rec.Owner, a.User)) {
-		return store.Record{}, ErrForbidden
-	}
-	return rec, nil
+	return store.Record{}, "", ErrForbidden
 }
 
 // DDNSGet returns one DDNS record by hostname.
 func (s *Service) DDNSGet(a Actor, fqdn string) (store.Record, error) {
-	return s.ddnsRecord(a, fqdn)
+	rec, _, err := s.ddnsRecord(a, fqdn)
+	return rec, err
 }
 
 // DDNSAdd creates a DDNS record and returns it with its bearer token — the
@@ -188,27 +207,39 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 
 // DDNSRotate replaces a record's token; the old one stops working at once.
 func (s *Service) DDNSRotate(a Actor, fqdn string) (store.Record, string, error) {
-	if _, err := s.ddnsRecord(a, fqdn); err != nil {
+	_, via, err := s.ddnsRecord(a, fqdn)
+	if err != nil {
 		return store.Record{}, "", err
 	}
 	rec, tok, err := s.store.Rotate(strings.TrimSpace(fqdn))
 	if err != nil {
 		return store.Record{}, "", err
 	}
-	s.Audit(a, "ddns-rotate fqdn=%s", rec.FQDN)
+	if via == "name" {
+		s.Audit(a, "ddns-rotate fqdn=%s via=name-grant", rec.FQDN)
+	} else {
+		s.Audit(a, "ddns-rotate fqdn=%s", rec.FQDN)
+	}
 	return rec, tok, nil
 }
 
-// DDNSDel removes a record (its token stops working at once).
+// DDNSDel removes a record (its token stops working at once) and every name
+// grant on it. A name a user holds only by name grant is lent, not its own:
+// it can't delete it.
 func (s *Service) DDNSDel(a Actor, fqdn string) error {
-	if _, err := s.ddnsRecord(a, fqdn); err != nil {
+	_, via, err := s.ddnsRecord(a, fqdn)
+	if err != nil {
 		return err
+	}
+	if via == "name" {
+		return ErrForbidden
 	}
 	fqdn = strings.TrimSpace(fqdn)
 	if err := s.store.Del(fqdn); err != nil {
 		return err
 	}
 	s.Audit(a, "ddns-del fqdn=%s", store.FQDN(fqdn))
+	s.dropNameGrants(a, NameKindDDNS, fqdn, "record-deleted")
 	return nil
 }
 
