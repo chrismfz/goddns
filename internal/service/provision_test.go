@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/zonemgr"
@@ -278,4 +279,23 @@ func TestSSO(t *testing.T) {
 	if _, err := s.SSOTake(""); !IsInvalid(err) {
 		t.Fatal("empty token")
 	}
+	// a login with two-factor on: no link (it would skip the code)
+	s.Accounts = mfaAccounts{s.Accounts, "kim"}
+	if _, err := s.SSOIssue(who, "kim", "whmcs:842"); err == nil || !strings.Contains(err.Error(), "two-factor") {
+		t.Fatalf("mfa: %v", err)
+	}
+}
+
+// mfaAccounts reports one login as having two-factor on.
+type mfaAccounts struct {
+	Accounts
+	login string
+}
+
+func (m mfaAccounts) Get(name string) (accounts.Account, error) {
+	a, err := m.Accounts.Get(name)
+	if err == nil && name == m.login {
+		a.MFA = true
+	}
+	return a, err
 }

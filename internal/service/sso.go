@@ -20,7 +20,8 @@ func ssoHash(tok string) string {
 // SSOIssue makes a one-time sign-on token for a customer's login (admin;
 // the API's provision scope — a billing system that has authenticated its
 // customer). Only a user-role, enabled login that provisioning made or
-// staff linked for this same client: never an admin, never someone else's.
+// staff linked for this same client: never an admin, never someone else's,
+// and not one that turned on two-factor here (the link would skip it).
 // The token works once, within SSOTTL; only its hash is kept.
 func (s *Service) SSOIssue(a Actor, login, client string) (string, error) {
 	if err := s.requireAdmin(a); err != nil {
@@ -43,6 +44,9 @@ func (s *Service) SSOIssue(a Actor, login, client string) (string, error) {
 	}
 	if u.Role != RoleUser || !u.Active {
 		return "", invalid("%s can't be signed on to (only an enabled user-role login)", u.Name)
+	}
+	if u.MFA { // they chose a second factor here: a link mustn't skip it
+		return "", invalid("%s uses two-factor sign-in: sign in on the panel with your code", u.Name)
 	}
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {

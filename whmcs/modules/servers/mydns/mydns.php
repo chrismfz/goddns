@@ -327,6 +327,9 @@ function mydns_ServiceSingleSignOn(array $params)
             return array('success' => true, 'redirectTo' => $panel . $data['path']);
         }
         mydns_log($params, 'ServiceSingleSignOn', array('login' => $login), array('status' => $status, 'data' => $data));
+        if ($status === 400 && isset($data['error']) && stripos((string) $data['error'], 'two-factor') !== false) {
+            return array('success' => false, 'errorMsg' => 'Your DNS panel login uses two-factor sign-in: please sign in on the panel with your code.');
+        }
         return array('success' => false, 'errorMsg' => 'The DNS panel sign-on is not available right now. Please sign in with your username and password.');
     } catch (\Throwable $e) {
         mydns_log($params, 'ServiceSingleSignOn', '', $e->getMessage(), $e->getTraceAsString());

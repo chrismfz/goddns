@@ -45,7 +45,12 @@ Keep the printed token: it goes into WHMCS.
 - Single sign-on: the client area's *Log in to the DNS panel* button asks
   goddns (`POST /api/v1/sso`, same token) for a one-time link — a minute,
   once — for that customer's own login (made by the module or linked by
-  staff; never an admin's), and WHMCS sends the browser there.
+  staff; never an admin's), and WHMCS sends the browser there. Not for a
+  login that turned on two-factor on goddns (the link would skip it): those
+  sign in on the panel. Whoever opens a link is signed in as that login
+  (replacing their session), so it is for the customer's own browser only.
+  The admin UI's outer gates (`[admin] allow`, `basic_auth`) apply to
+  `/sso` too: turning one on blocks customers' links.
 - A customer who already has a goddns login (made by hand, before WHMCS):
   staff link it once — Users page, *customer* column (`whmcs:<client id>`),
   or `goddns user link <login> whmcs:<id>` — and set that login as the
