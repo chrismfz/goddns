@@ -53,7 +53,9 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 // It returns (true, nil) to allow, (false, nil) to refuse — the caller
 // answers as for a wrong token, so nobody learns why — and an error when the
 // account store can't answer. Without an account store (it failed to open)
-// every owned token is refused: fail closed; admin tokens keep working.
+// every owned token fails with an error — still closed, but answered as a
+// server error (911), not badauth: routers back off or give up on badauth,
+// and would stay stale after the store is fixed. Admin tokens keep working.
 func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
 	if rec.Owner == "" {
 		return true, nil
@@ -67,7 +69,7 @@ func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
 			}
 			logf("WARNING: DDNS tokens of names made by user logins are refused: the account store (goauth) is not open (%v)", err)
 		})
-		return false, nil
+		return false, err
 	}
 	u, err := acc.Get(rec.Owner)
 	if errors.Is(err, accounts.ErrNotFound) {

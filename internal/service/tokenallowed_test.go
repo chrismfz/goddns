@@ -63,11 +63,17 @@ func TestDDNSTokenAllowed(t *testing.T) {
 		t.Fatal("a login missing from goauth must be refused")
 	}
 
-	// No account store (it failed to open): owned tokens fail closed, and
-	// the log says why, once.
+	// No account store (it failed to open): owned tokens fail closed with
+	// an error (a 911, so routers keep retrying), the log says why once,
+	// and unowned tokens still work.
 	s.Accounts = nil
-	if allowed("alice") || allowed("bob") || !allowed("") {
-		t.Fatal("no account store: owned refused, unowned allowed")
+	for _, o := range []string{"alice", "bob"} {
+		if ok, err := s.DDNSTokenAllowed(store.Record{Zone: "example.com.", Owner: o}); ok || err == nil {
+			t.Fatalf("no account store, owner %s: ok=%v err=%v", o, ok, err)
+		}
+	}
+	if !allowed("") {
+		t.Fatal("no account store: unowned must still work")
 	}
 	n := 0
 	for _, l := range *lines {
