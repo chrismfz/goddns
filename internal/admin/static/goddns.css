@@ -260,3 +260,11 @@ ul.checklist li.ok .ic { color: var(--ok); }
 ul.checklist li.warn .ic { color: var(--warn); }
 ul.checklist li.err .ic { color: var(--del); }
 ul.checklist li.info .ic { color: var(--link); }
+
+/* the zone timeline */
+ol.timeline { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+ol.timeline > li { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.tl-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
+.tl-head .muted { font-size: 13px; }
+pre.tl-diff { margin: 0; white-space: pre-wrap; word-break: break-all; }
+.tl-acts { display: flex; flex-wrap: wrap; gap: 8px; }

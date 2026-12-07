@@ -345,42 +345,13 @@ func (s *Service) restoreStatic(a Actor, cfg *config.Config, fed *filezone.Edito
 	if len(ops) == 0 {
 		return nil, noChange("%s already matches snapshot #%d — nothing to restore", zone, snap.ID)
 	}
-	out := &RestoreResult{Zone: zone, Snapshot: snap, Static: true, Via: "direct"}
+	out := &RestoreResult{Zone: zone, Snapshot: snap, Static: true}
 	run := func(apply bool) error {
-		if cfg.ZonedSocket != "" {
-			out.Via = "zoned"
-			batch := make([]zoned.BatchOp, len(ops))
-			for i, op := range ops {
-				act := "add"
-				if op.Action == ddns.DelRR {
-					act = "del"
-				}
-				batch[i] = zoned.BatchOp{Action: act, RR: op.RR.String()}
-			}
-			resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: "batch", Ops: batch, Apply: apply})
-			if err != nil {
-				if resp != nil && resp.Refused {
-					return invalid("%s", resp.Error)
-				}
-				return err
-			}
-			out.Added, out.Removed, out.Serial, out.Backup = resp.Added, resp.Removed, resp.Serial, resp.Backup
-			return nil
-		}
-		var res *filezone.Result
-		var err error
-		if apply {
-			res, err = fed.Apply(zone, filezone.Guarded(ops))
-		} else {
-			res, err = fed.Preview(zone, filezone.Guarded(ops))
-		}
-		if errors.Is(err, ddns.ErrChanged) {
-			return invalid("%s changed since this was computed — nothing was written; reload and try again", zone)
-		}
+		b, err := s.staticBatch(cfg, fed, zone, ops, apply)
 		if err != nil {
-			return refusedErr(err)
+			return err
 		}
-		out.Added, out.Removed, out.Serial, out.Backup = res.Added, res.Removed, res.Serial, res.Backup
+		out.Added, out.Removed, out.Serial, out.Backup, out.Via = b.Added, b.Removed, b.Serial, b.Backup, b.Via
 		return nil
 	}
 	// The preview runs every check the write will (the guards, the surgical
@@ -403,4 +374,52 @@ func (s *Service) restoreStatic(a Actor, cfg *config.Config, fed *filezone.Edito
 	}
 	s.Audit(a, "record-restore zone=%s snapshot=%d serial=%d backup=%s via=%s pre-snapshot=%d", zone, snap.ID, out.Serial, out.Backup, out.Via, pre)
 	return out, nil
+}
+
+// batchResult is what one guarded batch of record ops did to a static zone.
+type batchResult struct {
+	Added, Removed []string
+	Serial         uint32
+	Backup         string
+	Via            string // "zoned" or "direct"
+}
+
+// staticBatch previews or applies ops on an enabled static zone as ONE guarded
+// write (each deleted record must still be there, each added one not yet:
+// filezone.Guarded, checked under the file lock), through goddns-zoned when a
+// socket is configured (the helper adds the same guards) or filezone directly.
+// Shared by restore and undo.
+func (s *Service) staticBatch(cfg *config.Config, fed *filezone.Editor, zone string, ops []ddns.Op, apply bool) (*batchResult, error) {
+	if cfg.ZonedSocket != "" {
+		batch := make([]zoned.BatchOp, len(ops))
+		for i, op := range ops {
+			act := "add"
+			if op.Action == ddns.DelRR {
+				act = "del"
+			}
+			batch[i] = zoned.BatchOp{Action: act, RR: op.RR.String()}
+		}
+		resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: "batch", Ops: batch, Apply: apply})
+		if err != nil {
+			if resp != nil && resp.Refused {
+				return nil, invalid("%s", resp.Error)
+			}
+			return nil, err
+		}
+		return &batchResult{resp.Added, resp.Removed, resp.Serial, resp.Backup, "zoned"}, nil
+	}
+	var res *filezone.Result
+	var err error
+	if apply {
+		res, err = fed.Apply(zone, filezone.Guarded(ops))
+	} else {
+		res, err = fed.Preview(zone, filezone.Guarded(ops))
+	}
+	if errors.Is(err, ddns.ErrChanged) {
+		return nil, invalid("%s changed since this was computed — nothing was written; reload and try again", zone)
+	}
+	if err != nil {
+		return nil, refusedErr(err)
+	}
+	return &batchResult{res.Added, res.Removed, res.Serial, res.Backup, "direct"}, nil
 }

@@ -152,7 +152,7 @@ func (h *Handler) renderOpErr(w http.ResponseWriter, err error) {
 var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
-	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true,
+	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true,
 	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 }
 
@@ -304,6 +304,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handlePTR(w, r, a)
 	case "/zone/restore":
 		h.handleRestore(w, r, a)
+	case "/zone/undo":
+		h.handleUndo(w, r, a)
 	case "/passwd":
 		h.handlePasswd(w, r, a)
 	case "/proxy":
@@ -461,13 +463,15 @@ func (h *Handler) handleZoneHistory(w http.ResponseWriter, a service.Actor, name
 	if hist.Pending {
 		data["Pending"], data["LiveSerial"], data["PollSeconds"] = true, hist.LiveSerial, hist.PollSeconds
 	}
-	if hist.HasDiff {
-		data["Added"] = hist.Added
-		data["Removed"] = hist.Removed
-		data["FromSerial"] = hist.FromSerial
-		data["ToSerial"] = hist.ToSerial
-		data["HasDiff"] = true
+	changes, err := h.svc.Changes(a, name)
+	if err != nil {
+		data["ChangesErr"] = err.Error()
 	}
+	cv := make([]changeView, len(changes))
+	for i, c := range changes {
+		cv[i] = changeView{Change: c, Ago: agoText(c.At), When: c.At.Local().Format("2006-01-02 15:04")}
+	}
+	data["Changes"] = cv
 	render(w, zoneHistTmpl, data)
 }
 

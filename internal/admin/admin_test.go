@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -278,7 +279,7 @@ func TestZoneHistoryDiffAndEscaping(t *testing.T) {
 	if !strings.Contains(body, "+ x.evil.example. 60 IN TXT") {
 		t.Errorf("added record missing from diff:\n%s", body)
 	}
-	if !strings.Contains(body, "- x.evil.example. 60 IN A 1.1.1.1") {
+	if !strings.Contains(body, "− x.evil.example. 60 IN A 1.1.1.1") {
 		t.Errorf("removed record missing from diff")
 	}
 	if strings.Contains(body, "IN SOA") {
@@ -620,5 +621,72 @@ func TestLoginOnExtraAdminHost(t *testing.T) {
 	}
 	if c := post("https://evil.example"); c != http.StatusForbidden {
 		t.Fatalf("foreign origin: %d", c)
+	}
+}
+
+// The zone timeline and undoing one change through the UI: the card's Undo
+// previews, Confirm writes, and the page shows both buttons only where
+// goddns can write.
+func TestZoneTimelineUndo(t *testing.T) {
+	c := mkConfig(t, "")
+	c.EditableZones = []string{"example"}
+	h, st := newHandler(t, c)
+	dir := t.TempDir()
+	zonePath := filepath.Join(dir, "example.db")
+	os.WriteFile(zonePath, []byte("$ORIGIN example.\n$TTL 60\n@ IN SOA ns.example. host.example. 2 3 4 5 6\n@ IN NS ns.example.\nwww IN A 1.1.1.1\nnew IN A 7.7.7.7\n"), 0o640)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example", Type: "master", Path: zonePath}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	h.svc.FileEd = func(*config.Config) *filezone.Editor {
+		return &filezone.Editor{
+			Editable: []string{"example"}, LockDir: filepath.Join(dir, "l"), BackupDir: filepath.Join(dir, "b"),
+			Inv:       func() (*named.Inventory, error) { return inv, nil },
+			CheckZone: func(string, []byte) error { return nil },
+			Reload:    func(string) error { return nil },
+			Verify:    func(string, uint32) error { return nil },
+		}
+	}
+	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) {
+		b, _ := os.ReadFile(zonePath)
+		var out []dns.RR
+		p := dns.NewZoneParser(strings.NewReader(string(b)), "example.", "")
+		for rr, ok := p.Next(); ok; rr, ok = p.Next() {
+			out = append(out, rr)
+		}
+		return out, p.Err()
+	}
+	head := "example. 60 IN SOA ns.example. host.example. %s 3 4 5 6\nexample. 60 IN NS ns.example.\nwww.example. 60 IN A 1.1.1.1\n"
+	st.SnapshotPut("example", 1, strings.Replace(head, "%s", "1", 1)+"old.example. 60 IN A 9.9.9.9\n", 50)
+	id, _ := st.SnapshotPut("example", 2, strings.Replace(head, "%s", "2", 1)+"new.example. 60 IN A 7.7.7.7\n", 50)
+	cookie := login(t, h)
+	csrf := h.csrfFor("admin")
+
+	page := do(h, "GET", "/zone?name=example&history=1", "127.0.0.1:1", nil, cookie).Body.String()
+	for _, want := range []string{"<h1>History of", "serial 1 → 2", "+ new.example.", "− old.example.", ">Undo this change</button>", "Restore the zone to before this", "All snapshots (2)"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("timeline lacks %s", want)
+		}
+	}
+	ids := fmt.Sprint(id)
+	if rr := do(h, "POST", "/zone/undo", "127.0.0.1:1", map[string]string{"zone": "example", "id": ids}, cookie); rr.Code != http.StatusBadRequest {
+		t.Fatalf("undo without csrf: %d", rr.Code)
+	}
+	pre := do(h, "POST", "/zone/undo", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "example", "id": ids}, cookie)
+	if b := pre.Body.String(); pre.Code != 200 || !strings.Contains(b, "Undo a change in") || !strings.Contains(b, "− new.example.") || !strings.Contains(b, "+ old.example.") {
+		t.Fatalf("preview: %d\n%s", pre.Code, b)
+	}
+	if b, _ := os.ReadFile(zonePath); strings.Contains(string(b), "9.9.9.9") {
+		t.Fatal("the preview wrote")
+	}
+	rr := do(h, "POST", "/zone/undo", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "example", "id": ids, "confirm": "1"}, cookie)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/zone?name=example&history=1" {
+		t.Fatalf("apply: %d %q", rr.Code, rr.Header().Get("Location"))
+	}
+	if b, _ := os.ReadFile(zonePath); strings.Contains(string(b), "7.7.7.7") || !strings.Contains(string(b), "9.9.9.9") {
+		t.Fatalf("zone after undo:\n%s", b)
+	}
+	// again: refused, explained, back to the zone
+	again := do(h, "POST", "/zone/undo", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "example", "id": ids, "confirm": "1"}, cookie)
+	if again.Code != http.StatusBadRequest || !strings.Contains(again.Body.String(), "is no longer there") {
+		t.Fatalf("undo twice: %d %s", again.Code, again.Body.String())
 	}
 }
