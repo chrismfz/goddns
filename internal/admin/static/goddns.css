@@ -330,7 +330,8 @@ table.users td.acts { text-align: right; white-space: nowrap; }
 table.users details.menu { display: inline-block; text-align: left; }
 .chips-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 form.chip { display: inline-flex; align-items: center; gap: 2px; margin: 0; padding: 2px 3px 2px 9px; border-radius: 999px;
-            background: var(--raised); font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+            background: var(--raised); font-family: var(--mono); font-size: 12.5px; max-width: 100%; }
+form.chip > span { overflow-wrap: anywhere; min-width: 0; }
 form.chip.ddns { background: #10283A; }
 form.chip.proxy { background: var(--warn-bg); }
 form.chip button.x { width: 20px; height: 20px; padding: 0; justify-content: center; border: 0; border-radius: 50%;

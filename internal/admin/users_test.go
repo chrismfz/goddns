@@ -315,7 +315,7 @@ func TestUsersPageActionsMenu(t *testing.T) {
 	if strings.Count(page, `name="op" value="link"`) != 1 {
 		t.Error("the link form is for a user login only")
 	}
-	if strings.Contains(page, "<script") && !strings.Contains(page, `<script src="/static/`) {
+	if strings.Count(page, "<script") != strings.Count(page, `<script src="/static/`) {
 		t.Error("inline script on the users page")
 	}
 }
