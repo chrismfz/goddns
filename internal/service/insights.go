@@ -22,7 +22,11 @@ type InsightsResult struct {
 // it gets the same report (no new burst of queries and handshakes).
 const insightsTTL = 10 * time.Minute
 
-type insightsCache struct {
+// InsightsState is what Insights keeps between checks: the report cache,
+// the checks running now, and the quotas. One per process: serve hands the
+// same one to the admin UI's and the API's services (ShareInsights), so the
+// page and the JSON share one cache and one set of limits.
+type InsightsState struct {
 	mu       sync.Mutex
 	m        map[string]*insights.Report
 	inflight map[string]*insightsCall // a check running now, per domain
@@ -106,9 +110,20 @@ func (s *Service) publicQuota(key string, perHour, total int) error {
 	return nil
 }
 
-func (s *Service) initInsights() {
-	s.insights = &insightsCache{m: map[string]*insights.Report{}, inflight: map[string]*insightsCall{},
+// NewInsightsState is an empty Insights state.
+func NewInsightsState() *InsightsState {
+	return &InsightsState{m: map[string]*insights.Report{}, inflight: map[string]*insightsCall{},
 		fresh: map[string]time.Time{}, byAddr: map[string][]time.Time{}}
+}
+
+// ShareInsights makes s use st (shared with other services of this process)
+// instead of a state of its own. Call it before serving.
+func (s *Service) ShareInsights(st *InsightsState) { s.insights = st }
+
+func (s *Service) initInsights() {
+	if s.insights == nil {
+		s.insights = NewInsightsState()
+	}
 }
 
 // insightsCheck is the shared part: the cache, one check per domain at a

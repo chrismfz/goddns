@@ -94,6 +94,10 @@ func (h *Handler) Service() *service.Service { return h.svc }
 // dashboard's "Proxy traffic" panel.
 func (h *Handler) SetProxyStats(fn func() []proxy.HostStat) { h.proxyStats = fn }
 
+// ShareInsights makes the UI's Insights use st, shared with the API (one
+// cache, one set of public quotas per process).
+func (h *Handler) ShareInsights(st *service.InsightsState) { h.svc.ShareInsights(st) }
+
 // EnableVhostEditing turns on proxy-vhost CRUD in the UI: confPath locates
 // proxy.d/, and reload (optional) is called after a successful write so the
 // change applies immediately instead of waiting for the poll.

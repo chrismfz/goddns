@@ -118,7 +118,7 @@ type Service struct {
 	Checker func() *insights.Checker
 
 	insightsOnce sync.Once
-	insights     *insightsCache
+	insights     *InsightsState
 	// Logf is where audit lines go; nil ⇒ log.Printf.
 	Logf func(format string, a ...any)
 }
