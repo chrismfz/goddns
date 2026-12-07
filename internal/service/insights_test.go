@@ -202,10 +202,24 @@ func TestInsightsShared(t *testing.T) {
 // One automatic round: every master zone served here is checked once, its
 // problems stored; a zone no longer served is forgotten; ZoneProblems
 // returns only fresh results.
+// nxdomain: a checker whose root answers NXDOMAIN to everything: a real
+// result (the domain doesn't exist), not a network failure.
+func nxdomain(runs *int) func() *insights.Checker {
+	return func() *insights.Checker {
+		*runs++
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(_ context.Context, m *dns.Msg, _ string, _ bool) (*dns.Msg, error) {
+				r := new(dns.Msg)
+				r.SetRcode(m, dns.RcodeNameError)
+				return r, nil
+			}}
+	}
+}
+
 func TestZoneInsightsRound(t *testing.T) {
 	s, st, lines, _ := newSvc(t, "")
 	runs := 0
-	s.Checker = offline(&runs)
+	s.Checker = nxdomain(&runs)
 	inv := &named.Inventory{Zones: []named.Zone{
 		{Name: "example.com", Type: "master", Path: "/x/a"},
 		{Name: "dyn.example.com", Type: "master", Path: "/x/b", Dynamic: true},
@@ -218,7 +232,7 @@ func TestZoneInsightsRound(t *testing.T) {
 		t.Fatalf("checked %d, runs %d", n, runs)
 	}
 	all, _ := st.ZoneInsights()
-	if len(all) != 2 || all["example.com"].Errors != 1 || !strings.Contains(all["example.com"].Problems, "Delegation") {
+	if len(all) != 2 || all["example.com"].Errors != 1 || !strings.Contains(all["example.com"].Problems, "NXDOMAIN") {
 		t.Fatalf("stored: %+v", all)
 	}
 	if !strings.Contains(strings.Join(*lines, "\n"), "insights auto: 2 zones checked, 2 with errors") {
@@ -237,5 +251,30 @@ func TestZoneInsightsRound(t *testing.T) {
 	}
 	if s.ProblemsMaxAge() != 18*time.Hour {
 		t.Fatalf("max age: %v", s.ProblemsMaxAge())
+	}
+}
+
+// A round that can't reach the DNS servers keeps each zone's last result;
+// an empty zone list prunes nothing.
+func TestZoneInsightsRoundUnreachable(t *testing.T) {
+	s, st, lines, _ := newSvc(t, "")
+	runs := 0
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	at := time.Now().Add(-time.Hour)
+	st.ZoneInsightPut(store.ZoneInsight{Zone: "example.com", CheckedAt: at, Warnings: 1, Problems: `[{"state":"warn","title":"DMARC"}]`})
+	s.Checker = offline(&runs)
+	s.ZoneInsightsRound(context.Background(), 0)
+	all, _ := st.ZoneInsights()
+	if z := all["example.com"]; !z.CheckedAt.Equal(time.Unix(at.Unix(), 0)) || z.Warnings != 1 {
+		t.Fatalf("the last result was replaced: %+v", z)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "example.com not checked (the DNS servers didn't answer)") {
+		t.Fatalf("log: %v", *lines)
+	}
+	inv.Zones = nil
+	s.ZoneInsightsRound(context.Background(), 0)
+	if all, _ := st.ZoneInsights(); len(all) != 1 {
+		t.Fatal("an empty zone list pruned the results")
 	}
 }

@@ -81,6 +81,10 @@ func (s *Service) ZoneInsightsRound(ctx context.Context, pause time.Duration) in
 		if ctx.Err() != nil {
 			return i
 		}
+		if r.Unreachable { // this host's network, not the zone: keep the last result
+			logf("insights auto: %s not checked (the DNS servers didn't answer); its last result stays", z)
+			continue
+		}
 		c := s.insights
 		c.mu.Lock()
 		c.m[z] = r // the page shows the same report
@@ -95,8 +99,10 @@ func (s *Service) ZoneInsightsRound(ctx context.Context, pause time.Duration) in
 			withWarn++
 		}
 	}
-	if err := s.store.ZoneInsightsPrune(served); err != nil {
-		logf("insights auto: prune: %v", err)
+	if len(zones) > 0 { // an empty list is more likely a hiccup than "nothing served"
+		if err := s.store.ZoneInsightsPrune(served); err != nil {
+			logf("insights auto: prune: %v", err)
+		}
 	}
 	logf("insights auto: %d zones checked, %d with errors, %d with warnings only", len(zones), withErr, withWarn)
 	return len(zones)

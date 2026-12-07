@@ -109,7 +109,14 @@ type Delegation struct {
 
 // delegation walks down from the root to the domain's parent zone and asks
 // it for the domain's NS (a referral).
-func (c *Checker) delegation(ctx context.Context, domain string) (*Delegation, []Check) {
+// unreachable says the walk failed for want of answers (the network), not
+// because of something about the domain.
+func (c *Checker) delegation(ctx context.Context, domain string) (d *Delegation, checks []Check, unreachable bool) {
+	d, checks, unreachable = c.walk(ctx, domain)
+	return
+}
+
+func (c *Checker) walk(ctx context.Context, domain string) (*Delegation, []Check, bool) {
 	fq := dns.Fqdn(domain)
 	zone, servers := ".", append([]string(nil), c.Roots...)
 	names := map[string]string{} // address → server name, for the report
@@ -129,15 +136,15 @@ func (c *Checker) delegation(ctx context.Context, domain string) (*Delegation, [
 		}
 		if r == nil && private == len(servers) {
 			return nil, []Check{{Group: GParent, State: Err, Title: "Delegation",
-				Detail: fmt.Sprintf("the %s servers are at private or reserved addresses: not asked from here", zone)}}
+				Detail: fmt.Sprintf("the %s servers are at private or reserved addresses: not asked from here", zone)}}, false
 		}
 		if r == nil {
 			return nil, []Check{{Group: GParent, State: Err, Title: "Delegation",
-				Detail: fmt.Sprintf("none of the %s servers answered", zone)}}
+				Detail: fmt.Sprintf("none of the %s servers answered", zone)}}, true
 		}
 		if r.Rcode == dns.RcodeNameError {
 			return nil, []Check{{Group: GParent, State: Err, Title: "Delegation",
-				Detail: fmt.Sprintf("%s doesn't exist: the %s servers answer NXDOMAIN (not registered, or expired?)", domain, zone)}}
+				Detail: fmt.Sprintf("%s doesn't exist: the %s servers answer NXDOMAIN (not registered, or expired?)", domain, zone)}}, false
 		}
 		// the server is authoritative for the domain itself (parent and
 		// child on the same servers): its answer is the delegation
@@ -197,7 +204,7 @@ func (c *Checker) delegation(ctx context.Context, domain string) (*Delegation, [
 				lines = append(lines, strings.TrimSuffix(n, ".")+g)
 			}
 			return d, []Check{{Group: GParent, State: Info, Title: "Delegation",
-				Detail: fmt.Sprintf("%s (asked %s) lists %s · TTL %d", strings.TrimSuffix(d.Parent, ".")+".", d.ParentServer, strings.Join(lines, " · "), d.TTL)}}
+				Detail: fmt.Sprintf("%s (asked %s) lists %s · TTL %d", strings.TrimSuffix(d.Parent, ".")+".", d.ParentServer, strings.Join(lines, " · "), d.TTL)}}, false
 		case owner != "" && dns.IsSubDomain(owner, fq) && owner != zone && dns.IsSubDomain(zone, owner):
 			zone, servers = owner, nil
 			for _, ns := range auth {
@@ -215,14 +222,14 @@ func (c *Checker) delegation(ctx context.Context, domain string) (*Delegation, [
 				}
 			}
 			if len(servers) == 0 {
-				return nil, []Check{{Group: GParent, State: Err, Title: "Delegation", Detail: "the " + zone + " servers can't be reached"}}
+				return nil, []Check{{Group: GParent, State: Err, Title: "Delegation", Detail: "the " + zone + " servers can't be reached"}}, true
 			}
 		default:
 			return nil, []Check{{Group: GParent, State: Err, Title: "Delegation",
-				Detail: fmt.Sprintf("the %s servers don't delegate %s: it isn't a zone of its own (a name inside %s?)", zone, domain, zone)}}
+				Detail: fmt.Sprintf("the %s servers don't delegate %s: it isn't a zone of its own (a name inside %s?)", zone, domain, zone)}}, false
 		}
 	}
-	return nil, []Check{{Group: GParent, State: Err, Title: "Delegation", Detail: "too many referrals"}}
+	return nil, []Check{{Group: GParent, State: Err, Title: "Delegation", Detail: "too many referrals"}}, true
 }
 
 // nsProbe is what one nameserver address answered.

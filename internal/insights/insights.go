@@ -76,6 +76,9 @@ type Report struct {
 	Warnings int       `json:"warnings"`
 	Passed   int       `json:"passed"`
 	Total    int       `json:"total"`
+	// Unreachable: the DNS servers on the way down didn't answer, so the
+	// domain wasn't checked at all (this host's network, not the domain).
+	Unreachable bool `json:"unreachable,omitempty"`
 }
 
 // Checker runs the checks. The zero value isn't usable: New sets the real
@@ -172,7 +175,8 @@ func (c *Checker) Run(ctx context.Context, domain string) *Report {
 	var checks []Check
 	add := func(cs ...Check) { checks = append(checks, cs...) }
 
-	del, dcs := c.delegation(ctx, domain)
+	del, dcs, unreachable := c.delegation(ctx, domain)
+	r.Unreachable = unreachable
 	add(dcs...)
 	var mxHost string
 	if del != nil {
