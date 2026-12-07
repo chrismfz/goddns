@@ -365,7 +365,7 @@ This page never edits BIND — it only reads.</div>
 </div>
 </div>
 
-{{if .Imported}}<div class="note" style="margin-bottom:16px">✓ Imported: {{.Imported}} record change{{if ne .Imported 1}}s{{end}} written. It's in the zone's history (Undo takes it back).{{if .Checked}} The nameservers on the right should show the new serial{{if not .Agree}} — not all of them do yet: they transfer it within a minute or two; <a href="/zone?name={{.Name}}&amp;check=1&amp;imported={{.Imported}}">check again</a>{{end}}.{{end}}</div>{{end}}
+{{if .Imported}}<div class="note" style="margin-bottom:16px">✓ Imported: {{.Imported}} record change{{if ne .Imported 1}}s{{end}} written. It's in the zone's history (Undo takes it back).{{if .Checked}} The nameservers on the right should show the new serial{{if not .Agree}} — not all of them do yet: a new zone takes a minute or two, and a domain still on cPanel hosting keeps the cPanel copy until that account is terminated; <a href="/zone?name={{.Name}}&amp;check=1&amp;imported={{.Imported}}">check again</a>{{end}}.{{end}}</div>{{end}}
 <div class="layout">
 <section class="main-col" aria-label="Records">
 <form method="get" action="/zone" class="toolbar">
