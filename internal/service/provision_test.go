@@ -74,6 +74,15 @@ func TestProvision(t *testing.T) {
 	if _, err := s.account("lee"); err == nil {
 		t.Fatal("a refused order made the login")
 	}
+	// inside or above a zone served here: refused, nothing made
+	for _, d := range []string{"www.example.com", "x.kim-shop.gr", "com"} {
+		if _, err := s.Provision(who, "zed", provPass, "whmcs:7", d, false); err == nil || (d != "com" && !IsConflict(err)) {
+			t.Errorf("%s: %v", d, err)
+		}
+	}
+	if _, err := s.account("zed"); err == nil {
+		t.Fatal("a refused overlap made the login")
+	}
 	// an existing zone not made for anyone (example.com, operator's)
 	if _, err := s.Provision(who, "lee", provPass, "whmcs:900", "example.com", false); !IsConflict(err) {
 		t.Fatalf("operator zone: %v", err)
@@ -125,3 +134,26 @@ func TestProvisionRefusals(t *testing.T) {
 		t.Fatal("tag survived the login")
 	}
 }
+
+// A zone its own checks refuse leaves no login behind.
+func TestProvisionZoneRefusedNoLogin(t *testing.T) {
+	s, _ := provRig(t)
+	mk := s.ZoneMgr
+	s.ZoneMgr = func(c *config.Config) *zonemgr.Manager {
+		m := mk(c)
+		m.CheckZone = func(string, []byte) error { return errBadZone }
+		return m
+	}
+	if _, err := s.Provision(who, "ola", provPass, "whmcs:3", "ola.gr", false); err == nil {
+		t.Fatal("a refused zone was provisioned")
+	}
+	if _, err := s.account("ola"); err == nil {
+		t.Fatal("login left behind")
+	}
+}
+
+var errBadZone = errorString("checkzone: bad")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }

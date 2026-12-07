@@ -299,11 +299,11 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 // --- endpoints ---
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request, c ctxActor) {
-	zones, _ := h.svc.MyZones(c.a)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user": c.a.User, "role": c.a.Role, "token": strings.TrimPrefix(c.a.Via, "api:"),
-		"scopes": c.scopes, "zones": zones,
-	})
+	out := map[string]any{"user": c.a.User, "role": c.a.Role, "token": strings.TrimPrefix(c.a.Via, "api:"), "scopes": c.scopes}
+	if service.HasScope(c.scopes, service.ScopeZonesRead) { // a provision-only token reads nothing
+		out["zones"], _ = h.svc.MyZones(c.a)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type zoneJSON struct {

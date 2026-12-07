@@ -41,8 +41,13 @@ Keep the printed token: it goes into WHMCS.
   service's login. The client is sent as `whmcs:<client id>`; goddns only
   reuses a login it made for that same client.
 - Password: the service password, for a new login only.
-- A zone that already exists on goddns and isn't that login's: refused, and
-  nothing changes. (A domain still in the cPanel DNS cluster is created here
+- A zone that already exists on goddns and isn't that login's, or a domain
+  inside or above a zone served there (`www.myip.gr`, `com.gr`): refused, and
+  nothing changes. The zone is checked before the login is made, so a refused
+  order leaves no login behind.
+- The service password must meet goddns' password policy; if not, Create
+  says so — set another on the service and run Create again. (A domain still in the cPanel DNS cluster is created here
   anyway; the cluster treats it as a duplicate until the cPanel account goes.)
-- Client area: the zone, the login, links to the zone page and Insights. No
-  API call is made from it.
+- Client area: the zone, the login, the nameservers (the product's
+  *Nameservers* option — keep it equal to goddns' `zone_ns`), links to the zone
+  page and Insights. No API call is made from it.

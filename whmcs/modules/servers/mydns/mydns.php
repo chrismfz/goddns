@@ -41,10 +41,20 @@ function mydns_MetaData()
     );
 }
 
-/** No product options: a zone is a zone. */
+/**
+ * One product option: the nameservers the customer is told to use (what
+ * goddns puts in new zones, zone_ns). Display only.
+ */
 function mydns_ConfigOptions(array $params = array())
 {
-    return array();
+    return array(
+        'Nameservers' => array(
+            'Type' => 'text',
+            'Size' => '60',
+            'Default' => 'ns1.myip.gr ns2.myip.gr ns3.myip.gr',
+            'Description' => 'shown to the customer (space-separated); must match goddns zone_ns',
+        ),
+    );
 }
 
 function mydns_host(array $params)
@@ -218,6 +228,9 @@ function mydns_CreateAccount(array $params)
         if ($status === 409) {
             return mydns_error($data, 'conflict (HTTP 409)') . ' — nothing was changed on goddns.';
         }
+        if ($status === 400 && isset($data['error']) && stripos((string) $data['error'], 'password') !== false) {
+            return mydns_error($data, 'bad password') . ' — set a password that meets the goddns policy on the service, then run Create again.';
+        }
         return mydns_error($data, 'create failed (HTTP ' . $status . ')');
     } catch (ApiError $e) {
         return $e->getMessage();
@@ -244,6 +257,7 @@ function mydns_ClientArea(array $params)
         'templateVariables' => array(
             'mydnsZone' => $domain,
             'mydnsLogin' => mydns_param($params, 'username'),
+            'mydnsNS' => preg_split('/[\s,]+/', mydns_param($params, 'configoption1') !== '' ? mydns_param($params, 'configoption1') : 'ns1.myip.gr ns2.myip.gr ns3.myip.gr', -1, PREG_SPLIT_NO_EMPTY),
             'mydnsPanel' => $panel,
             'mydnsZoneUrl' => $panel . '/zone?name=' . rawurlencode($domain),
             'mydnsInsightsUrl' => $panel . '/insights?d=' . rawurlencode($domain),

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/miekg/dns"
+
 	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/auth"
 )
@@ -89,8 +91,15 @@ func (s *Service) Provision(a Actor, login, pass, client, domain string, dry boo
 	}
 	exists := false
 	for _, z := range inv.UserZones() {
-		if NormZone(z.Name) == zone {
+		zn := NormZone(z.Name)
+		switch {
+		case zn == zone:
 			exists = true
+		case dns.IsSubDomain(dns.Fqdn(zn), dns.Fqdn(zone)):
+			// a zone inside one served here would shadow its records
+			return nil, conflict("%s is inside the zone %s served here — not creating it", zone, zn)
+		case dns.IsSubDomain(dns.Fqdn(zone), dns.Fqdn(zn)):
+			return nil, conflict("%s contains the zone %s served here — not creating it", zone, zn)
 		}
 	}
 	if exists {
@@ -110,14 +119,16 @@ func (s *Service) Provision(a Actor, login, pass, client, domain string, dry boo
 	} else {
 		out.ZoneCreated = true
 	}
+	// the zone's own checks first: a zone refused changes nothing, so no
+	// login is left behind without it
+	if out.ZoneCreated {
+		if _, err := s.zoneOp(cfg, "zone-create", zone, cfg.ZoneNS, false); err != nil {
+			return nil, err
+		}
+	}
 	if dry {
 		if out.LoginCreated {
 			if err := s.checkNewLogin(login, pass); err != nil {
-				return nil, err
-			}
-		}
-		if out.ZoneCreated {
-			if _, err := s.zoneOp(cfg, "zone-create", zone, cfg.ZoneNS, false); err != nil {
 				return nil, err
 			}
 		}
