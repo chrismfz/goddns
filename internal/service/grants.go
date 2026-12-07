@@ -184,7 +184,37 @@ func (s *Service) Revoke(a Actor, user, zone string) error {
 		return err
 	}
 	s.Audit(a, "grant-del user=%s zone=%s", user, zone)
+	// its DynDNS zone (made by the wizard below it) goes with it
+	if inv, err := s.inventory(s.cfg()); err == nil {
+		if c := dynChildOf(inv, zone); c != "" {
+			if z := inv.ZoneByName(c); z != nil && z.Dynamic {
+				if err := s.store.GrantDel(user, c); err == nil {
+					s.Audit(a, "grant-del user=%s zone=%s (with its parent %s)", user, c, zone)
+				}
+			}
+		}
+	}
 	return nil
+}
+
+// DDNSZones is the zones the actor can make DynDNS names in: the dynamic
+// zones among its grants (an admin: nil, any zone).
+func (s *Service) DDNSZones(a Actor) ([]string, error) {
+	zs, err := s.MyZones(a)
+	if err != nil || len(zs) == 0 {
+		return zs, err
+	}
+	inv, err := s.inventory(s.cfg())
+	if err != nil {
+		return zs, nil // can't tell: offer them all, DDNSAdd still refuses a static one
+	}
+	var out []string
+	for _, z := range zs {
+		if iz := inv.ZoneByName(z); iz == nil || iz.Dynamic {
+			out = append(out, z)
+		}
+	}
+	return out, nil
 }
 
 // MyZones returns the zones the actor can manage by grant (an admin gets an

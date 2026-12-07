@@ -544,3 +544,22 @@ func (c *Checker) dnssecCheck(ctx context.Context, domain string, d *Delegation,
 	ch.State, ch.Detail, ch.Fix = Err, "the parent's DS matches none of the zone's DNSKEYs: validating resolvers can't resolve "+domain, "put the current key's DS at the registrar"
 	return ch
 }
+
+// PublicNS is the nameservers the domain's parent lists for it, walking
+// down from the root servers: who answers for it on the internet (not what
+// this host's own BIND says). Lower case, no trailing dot.
+func (c *Checker) PublicNS(ctx context.Context, domain string) ([]string, error) {
+	d, _, unreachable := c.walk(ctx, domain)
+	if d == nil {
+		if unreachable {
+			return nil, fmt.Errorf("the DNS servers on the way down didn't answer")
+		}
+		return nil, fmt.Errorf("%s isn't delegated", domain)
+	}
+	out := make([]string, 0, len(d.NS))
+	for _, n := range d.NS {
+		out = append(out, strings.TrimSuffix(strings.ToLower(n), "."))
+	}
+	sort.Strings(out)
+	return out, nil
+}

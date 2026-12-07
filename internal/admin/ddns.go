@@ -104,7 +104,7 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 	if a.Role == service.RoleAdmin {
 		data["CanDDNS"] = true
 	} else {
-		zones, err := h.svc.MyZones(a)
+		zones, err := h.svc.DDNSZones(a)
 		if err != nil && !fresh {
 			h.renderOpErr(w, err)
 			return

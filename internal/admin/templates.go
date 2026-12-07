@@ -37,7 +37,7 @@ const (
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs, "ignoreKey": service.IgnoreKey}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
-	for _, p := range []string{ddnsPages, proxyPages, myProxyPage, statsPages, historyPages, insightsPages, zoneImportPages} {
+	for _, p := range []string{ddnsPages, proxyPages, myProxyPage, statsPages, historyPages, insightsPages, zoneImportPages, dynSetupPages} {
 		template.Must(tmpls.Parse(p))
 	}
 }
@@ -357,6 +357,7 @@ This page never edits BIND — it only reads.</div>
 <div class="actions">
 <a class="btn ghost" href="/zone?name={{.Name}}&amp;history=1">History</a>
 <a class="btn ghost" href="/zone/export?name={{.Name}}">Export</a>
+{{if .DynOffer}}{{if .DynChild}}<a class="btn ghost" href="/zone/dyndns?name={{.Name}}" title="the DynDNS zone below this one">DynDNS: {{.DynChild}}</a>{{else}}<a class="btn ghost" href="/zone/dyndns?name={{.Name}}">DynDNS on this domain…</a>{{end}}{{end}}
 {{if .Editable}}<a class="btn ghost" href="/zone/import?name={{.Name}}">Import…</a>{{end}}
 {{if .Editable}}<details class="menu"><summary class="btn">+ Add record</summary>
 <div class="menu-body">

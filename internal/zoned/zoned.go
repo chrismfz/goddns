@@ -40,7 +40,10 @@ type Request struct {
 	Old    string    `json:"old,omitempty"` // replace: the record removed in the same write
 	Ops    []BatchOp `json:"ops,omitempty"` // batch: add/del records in ONE write (a restore)
 	NS     []string  `json:"ns,omitempty"`  // apex nameservers (zone-create)
-	Apply  bool      `json:"apply"`         // false = preview (diff only), true = write
+	// Dynamic (zone-create): a dynamic CHILD zone, updatable with the
+	// helper's own DDNS key (its config's tsig_name, never the client's).
+	Dynamic bool `json:"dynamic,omitempty"`
+	Apply   bool `json:"apply"` // false = preview (diff only), true = write
 }
 
 // BatchOp is one record of a batch: Action "add" or "del", RR a zone-file
@@ -311,9 +314,9 @@ func (s *Server) processZone(req Request) Response {
 	var p *zonemgr.Plan
 	switch {
 	case req.Action == "zone-create" && req.Apply:
-		p, err = m.Create(zonemgr.CreateRequest{Zone: req.Zone, NS: req.NS})
+		p, err = m.Create(zonemgr.CreateRequest{Zone: req.Zone, NS: req.NS, Dynamic: req.Dynamic})
 	case req.Action == "zone-create":
-		p, err = m.PlanCreate(zonemgr.CreateRequest{Zone: req.Zone, NS: req.NS})
+		p, err = m.PlanCreate(zonemgr.CreateRequest{Zone: req.Zone, NS: req.NS, Dynamic: req.Dynamic})
 	case req.Apply:
 		p, err = m.Delete(req.Zone)
 	default:
@@ -323,7 +326,7 @@ func (s *Server) processZone(req Request) Response {
 		return Response{Error: err.Error(), Refused: zonemgr.IsRefused(err)}
 	}
 	if req.Apply {
-		log.Printf("zoned-audit: %s zone=%s file=%s moved_to=%s", req.Action, p.Zone, p.File, p.MovedTo)
+		log.Printf("zoned-audit: %s zone=%s file=%s moved_to=%s dynamic=%t", req.Action, p.Zone, p.File, p.MovedTo, p.Dynamic)
 	}
 	return Response{OK: true, File: p.File, Stanza: p.Stanza, Content: p.Content, Parent: p.Parent, MovedTo: p.MovedTo}
 }

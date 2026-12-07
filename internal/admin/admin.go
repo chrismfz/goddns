@@ -156,7 +156,7 @@ func (h *Handler) renderOpErr(w http.ResponseWriter, err error) {
 var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
-	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true, "/zone/import": true, "/zone/export": true,
+	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true, "/zone/import": true, "/zone/export": true, "/zone/dyndns": true,
 	"/insights": true, "/insights/ignore": true,
 	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 	// proxy hosts assigned by name grant: a user's own page and its off/on switch
@@ -326,6 +326,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleUndo(w, r, a)
 	case "/zone/import":
 		h.handleZoneImport(w, r, a)
+	case "/zone/dyndns":
+		h.handleDynSetup(w, r, a)
 	case "/zone/export":
 		h.handleZoneExport(w, r, a)
 	case "/zones/import":
@@ -591,6 +593,11 @@ func (h *Handler) handleZone(w http.ResponseWriter, r *http.Request, a service.A
 			data["Editable"] = true
 			data["CSRF"] = h.csrfFor(user)
 			data["FileEdit"] = v.FileEdit // static, edited in place
+			if v.FileEdit {               // the DynDNS wizard: a dynamic zone below this one
+				if c, err := h.svc.DynChild(a, name); err == nil {
+					data["DynChild"], data["DynOffer"] = c, true
+				}
+			}
 		}
 	}
 	if soa := named.SOAOf(v.Records); soa != nil {
