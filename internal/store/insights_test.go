@@ -27,3 +27,22 @@ func TestZoneInsights(t *testing.T) {
 		t.Fatalf("pruned: %+v", m)
 	}
 }
+
+func TestInsightsIgnore(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.InsightsIgnore("Example.com.", "Number of nameservers", "chris")
+	s.InsightsIgnore("example.com", "Number of nameservers", "ilias") // again: one row
+	s.InsightsIgnore("example.com", "SOA timers", "chris")
+	m, err := s.InsightsIgnored()
+	if err != nil || len(m) != 1 || len(m["example.com"]) != 2 || !m["example.com"]["SOA timers"] {
+		t.Fatalf("%v %v", m, err)
+	}
+	s.InsightsUnignore("example.com.", "SOA timers")
+	if m, _ := s.InsightsIgnored(); len(m["example.com"]) != 1 {
+		t.Fatalf("unignore: %v", m)
+	}
+}

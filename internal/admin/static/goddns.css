@@ -290,3 +290,4 @@ pre.tl-diff { margin: 0; white-space: pre-wrap; word-break: break-all; }
 .ins-group { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .ins-group .fix { font-size: 13px; color: var(--text); }
 .ins-group .fix .mono { overflow-wrap: anywhere; }
+form.ign { display: block; margin-top: 6px; }

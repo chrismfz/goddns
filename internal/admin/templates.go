@@ -33,7 +33,7 @@ const (
 	ptrTmpl            = "ptr"
 )
 
-var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
+var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs, "ignoreKey": service.IgnoreKey}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
 	for _, p := range []string{ddnsPages, proxyPages, statsPages, historyPages, insightsPages} {
@@ -521,3 +521,14 @@ This page never edits BIND — it only reads.</div>
 <div class="muted" style="font-size:.72rem">Same as <code>goddns passwd -user …</code> on the console — bcrypt, computed here so you don't need shell access. The password is never stored or logged.</div>
 </main></body></html>{{end}}
 `
+
+// ignoreArgs is what the Insights page's "ignore" button needs: the page's
+// data ($) and the finding's title.
+func ignoreArgs(page map[string]any, title string) map[string]any {
+	ign, _ := page["Ignored"].(map[string]bool)
+	zone := ""
+	if r, ok := page["R"].(*service.InsightsResult); ok && r != nil {
+		zone = r.ServedHere
+	}
+	return map[string]any{"CSRF": page["CSRF"], "Zone": zone, "Title": title, "On": ign[title]}
+}

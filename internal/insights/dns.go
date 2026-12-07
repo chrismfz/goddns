@@ -327,7 +327,7 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 		add(Err, "Glue", "the parent sends no address for "+strings.Join(noGlue, ", ")+", which is inside "+domain+": nobody can find it", "register glue (the nameserver's IP) at the registrar")
 	}
 
-	var lame, down, noTCP, recursive, private []string
+	var lame, down, noTCP, recursive, recursiveOurs, private []string
 	serials := map[uint32][]string{}
 	atZone := map[string]bool{}
 	answered := 0
@@ -353,7 +353,11 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 			noTCP = append(noTCP, label)
 		}
 		if p.RA {
-			recursive = append(recursive, label)
+			if c.isLocal(p.Addr) {
+				recursiveOurs = append(recursiveOurs, label)
+			} else {
+				recursive = append(recursive, label)
+			}
 		}
 		for _, n := range p.NS {
 			atZone[n] = true
@@ -378,9 +382,14 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 		} else {
 			add(OK, "DNS over TCP", "every nameserver answers over TCP too", "")
 		}
-		if len(recursive) > 0 {
-			add(Warn, "Recursion", strings.Join(recursive, ", ")+" offer recursion: an open resolver can be abused for amplification", "allow recursion only for your own networks")
-		} else {
+		switch {
+		case len(recursive) > 0:
+			add(Warn, "Recursion", strings.Join(recursive, ", ")+" offer recursion even to this checker: an open resolver can be abused for amplification", "allow recursion only for your own networks")
+		case len(recursiveOurs) > 0:
+			// asked from inside the same network: its ACL may well let us
+			// in and keep strangers out, which can't be told from here
+			add(Info, "Recursion", strings.Join(recursiveOurs, ", ")+" offer recursion to this checker, which runs on that server: fine if it's limited to your own networks (it can't be tested from inside)", "")
+		default:
 			add(OK, "Recursion", "the nameservers don't offer recursion to strangers", "")
 		}
 	}
