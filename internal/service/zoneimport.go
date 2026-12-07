@@ -77,6 +77,18 @@ func (s *Service) ZoneImportNew(a Actor, zone string, ns []string, assignTo stri
 	if err != nil {
 		return nil, err
 	}
+	// a record of a zone already served below the new one is that zone's
+	// (one owned by the new zone's parent becomes the new zone's)
+	inv, err := s.inventory(s.cfg())
+	if err != nil {
+		return nil, err
+	}
+	f.MarkOther(func(name string) string {
+		if o := ownerZone(inv, name); o != "" && dns.IsSubDomain(dns.Fqdn(f.Zone), dns.Fqdn(o)) && o != f.Zone {
+			return o
+		}
+		return f.Zone
+	})
 	if keep == nil {
 		keep = f.Defaults()
 	}
@@ -199,6 +211,14 @@ func (s *Service) importInto(a Actor, f *zoneimport.File, keep map[int]bool, mod
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
+	if moved := liveClashes(ops, live); len(moved) > 0 {
+		err := invalid("the zone already has records these clash with: %s — untick them, or change the zone first", strings.Join(moved, "; "))
+		if !apply {
+			out.CheckErr = err.Error()
+			return out, nil
+		}
+		return nil, err
+	}
 	if len(ops) == 0 {
 		return nil, noChange("%s already has every ticked record — nothing to import", zone)
 	}
@@ -262,6 +282,45 @@ func (s *Service) importInto(a Actor, f *zoneimport.File, keep map[int]bool, mod
 	s.Audit(a, "zone-import zone=%s mode=%s added=%d removed=%d key=%s pre-snapshot=%d",
 		zone, mode, len(out.Added), len(out.Removed), res.Key, res.Snapshot)
 	return out, nil
+}
+
+// liveClashes: an added record that can't sit next to what the zone will
+// still have at its name — a CNAME where there is other data, or data where
+// there is a CNAME (BIND refuses it in a file, and silently ignores it in
+// an UPDATE).
+func liveClashes(ops []ddns.Op, live []dns.RR) []string {
+	gone := map[string]bool{}
+	for _, op := range ops {
+		if op.Action == ddns.DelRR {
+			gone[undoKey(op.RR)] = true
+		}
+	}
+	cname, other := map[string]bool{}, map[string]bool{}
+	for _, rr := range live {
+		h := rr.Header()
+		if gone[undoKey(rr)] || dnssecTypes[h.Rrtype] {
+			continue
+		}
+		n := strings.ToLower(h.Name)
+		if h.Rrtype == dns.TypeCNAME {
+			cname[n] = true
+		} else {
+			other[n] = true
+		}
+	}
+	var out []string
+	for _, op := range ops {
+		if op.Action != ddns.AddRR {
+			continue
+		}
+		n := strings.ToLower(op.RR.Header().Name)
+		if op.RR.Header().Rrtype == dns.TypeCNAME && other[n] {
+			out = append(out, strings.TrimSuffix(n, ".")+" CNAME: the zone has other records there")
+		} else if op.RR.Header().Rrtype != dns.TypeCNAME && cname[n] {
+			out = append(out, PrettyRR(op.RR.String())+": the zone has a CNAME there")
+		}
+	}
+	return out
 }
 
 // importOps is the delta from live to the zone after the import: add keeps

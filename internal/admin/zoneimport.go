@@ -118,14 +118,16 @@ func (h *Handler) handleZoneImportNew(w http.ResponseWriter, r *http.Request, a 
 // handleZoneImport imports a zone file into an existing zone (any login that
 // may edit it: add; admins: replace). Same three steps as a new zone.
 func (h *Handler) handleZoneImport(w http.ResponseWriter, r *http.Request, a service.Actor) {
-	zone := strings.TrimSpace(r.FormValue("name"))
+	if r.Method == http.MethodPost { // before anything reads the form
+		r.Body = http.MaxBytesReader(w, r.Body, importBody)
+	}
+	zone := strings.TrimSpace(r.URL.Query().Get("name"))
 	base := map[string]any{"Version": h.version, "User": a.User, "Active": "zones", "Restricted": a.Role != service.RoleAdmin,
 		"CSRF": h.csrfFor(a.User), "Zone": zone, "Mode": service.ImportAdd}
 	if r.Method != http.MethodPost {
 		render(w, zoneImportTmpl, base)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, importBody)
 	data, err := importFile(r)
 	if err != nil || !h.csrfOK(a.User, r.FormValue("csrf")) {
 		http.Error(w, importBodyErr(err), http.StatusBadRequest)

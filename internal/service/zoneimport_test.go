@@ -225,6 +225,31 @@ func TestZoneImportNewProblems(t *testing.T) {
 	}
 }
 
+func TestZoneImportLiveClash(t *testing.T) {
+	s, _, _, _, _ := undoZone(t)
+	// www has an A: a CNAME there can't be added
+	res, err := s.ZoneImport(who, "example", []byte("www.example. IN CNAME other.example.org.\n"), nil, ImportAdd, false)
+	if err != nil || !strings.Contains(res.CheckErr, "already has records") {
+		t.Fatalf("preview: %+v %v", res, err)
+	}
+	if _, err := s.ZoneImport(who, "example", []byte("www.example. IN CNAME other.example.org.\n"), nil, ImportAdd, true); !IsInvalid(err) {
+		t.Fatalf("apply: %v", err)
+	}
+	// replace: www's A goes, so the CNAME is fine
+	if res, err := s.ZoneImport(who, "example", []byte("www.example. IN CNAME other.example.org.\n"), nil, ImportReplace, false); err != nil || res.CheckErr != "" {
+		t.Fatalf("replace: %+v %v", res, err)
+	}
+}
+
+func TestZoneImportNewChildZone(t *testing.T) {
+	s, inv, _ := zoneRig(t)
+	inv.Zones = append(inv.Zones, named.Zone{Name: "dyn.shop.example.org", Type: "master", Path: "/y"})
+	res, err := s.ZoneImportNew(who, "shop.example.org", nil, "", []byte("www.shop.example.org. IN A 192.0.2.1\nh.dyn.shop.example.org. IN A 192.0.2.2\n"), nil, false)
+	if err != nil || len(res.Added) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
 func TestZoneImportOtherZone(t *testing.T) {
 	s, zp, _, _, _ := undoZone(t)
 	inv, _ := s.Inv(nil)
