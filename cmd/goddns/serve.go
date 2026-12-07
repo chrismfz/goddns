@@ -415,6 +415,10 @@ func frontHandler(admin config.AdminConfig, px, adminH, machineH http.Handler) h
 				_ = rc.SetReadDeadline(time.Now().Add(machineTimeout))
 				_ = rc.SetWriteDeadline(time.Now().Add(machineTimeout))
 				machineH.ServeHTTP(w, r)
+				// a kept-alive HTTP/1 connection keeps a deadline into its next
+				// request (this server sets no WriteTimeout to reset it): clear
+				_ = rc.SetReadDeadline(time.Time{})
+				_ = rc.SetWriteDeadline(time.Time{})
 				return
 			}
 			adminH.ServeHTTP(w, r)
