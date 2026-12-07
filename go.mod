@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/caddyserver/certmagic v0.25.3
-	github.com/chrismfz/goauth v0.0.0-20261207143605-5c56ab0ba5a7
+	github.com/chrismfz/goauth v0.0.0-20261207150431-60148a3dac25
 	github.com/libdns/rfc2136 v1.0.1
 	github.com/miekg/dns v1.1.72
 	github.com/pquerna/otp v1.5.0
