@@ -69,6 +69,9 @@ func (s *Service) NameGrant(a Actor, user, kind, name string) error {
 			return err
 		}
 	case NameKindProxy:
+		if !s.VhostEditing() {
+			return errVhostOff
+		}
 		if !s.proxyHostExists(name) {
 			return invalid("no proxy host %q is configured here", name)
 		}
@@ -94,6 +97,11 @@ func (s *Service) NameRevoke(a Actor, user, kind, name string, rotate bool) (str
 	}
 	if !validKind(kind) {
 		return "", invalid("kind must be %q or %q", NameKindDDNS, NameKindProxy)
+	}
+	// the login's own spelling when it still exists (a grant is stored under
+	// it); the name as given for cleaning up after a deleted login
+	if u, err := s.account(user); err == nil {
+		user = u.Name
 	}
 	if err := s.store.NameGrantDel(user, kind, name); err != nil {
 		if errors.Is(err, store.ErrNoGrant) {
@@ -188,25 +196,16 @@ func splitNames(gs []store.NameGrant) UserNames {
 }
 
 // proxyHostExists reports whether host is a configured proxy host, served
-// or disabled, from goddns.conf or proxy.d (read from disk where vhost
-// editing is on, so a host added a moment ago counts before the reload).
+// or disabled, from goddns.conf or proxy.d (read from disk, so a host added
+// a moment ago counts before the reload). Proxy hosts can only be assigned
+// where vhost editing is on: a user's proxy page needs it.
 func (s *Service) proxyHostExists(host string) bool {
-	if entries, err := s.allVhosts(); err == nil {
-		for _, e := range entries {
-			if normHost(e.Host) == host {
-				return true
-			}
-		}
+	entries, err := s.allVhosts()
+	if err != nil {
 		return false
 	}
-	cfg := s.cfg()
-	for h := range cfg.Proxy {
-		if normHost(h) == host {
-			return true
-		}
-	}
-	for h := range cfg.ProxyDisabled {
-		if normHost(h) == host {
+	for _, e := range entries {
+		if normHost(e.Host) == host {
 			return true
 		}
 	}

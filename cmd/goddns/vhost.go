@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/vhostmut"
 )
 
@@ -91,8 +92,18 @@ func cmdVhost(args []string) {
 				}
 			}
 		}
+		if svc, done := vhostService(*cfgPath, cfg); svc != nil {
+			defer done()
+			vhostSetSvc(svc, host, rule, *yes)
+			return
+		}
 		vhostSet(ed, host, rule, *yes)
 	case "del", "rm", "remove":
+		if svc, done := vhostService(*cfgPath, cfg); svc != nil {
+			defer done()
+			vhostDelSvc(svc, host, *yes)
+			return
+		}
 		vhostDel(ed, host, *yes)
 	default:
 		vhostUsage()
@@ -148,6 +159,61 @@ func vhostShow(ed *vhostmut.Editor, host string) {
 		return
 	}
 	fatal("no vhost %q", host)
+}
+
+// vhostService is the service layer for set/del when the config loads, so
+// the CLI writes like the UI: same checks, the audit line, and name grants
+// cleared on a new or removed host. nil when the config doesn't load (the
+// editor-only fallback then can't reach the DB to clear grants: it says so).
+func vhostService(cfgPath string, cfg *config.Config) (*service.Service, func()) {
+	if cfg == nil {
+		fmt.Fprintln(os.Stderr, "warning: the config doesn't load: writing the fragment directly (no audit line, name grants on this host not cleared)")
+		return nil, func() {}
+	}
+	st := openStore(cfg)
+	svc := service.New(func() *config.Config { return cfg }, st)
+	svc.ConfPath = cfgPath
+	logf, closeLog := cliAuditLog(cfg)
+	svc.Logf = logf
+	return svc, func() {
+		closeLog()
+		st.Close()
+		healDBOwnership(cfg.DBPath)
+	}
+}
+
+func vhostSetSvc(svc *service.Service, host string, rule config.ProxyRule, yes bool) {
+	a := cliActor()
+	res, err := svc.VhostSet(a, host, rule, false)
+	if err != nil {
+		fatal("%v", err)
+	}
+	fmt.Printf("%s vhost %s -> %s\n\n%s\n", res.Action, res.Host, res.File, res.Fragment)
+	if !yes && !confirmPrompt(res.Action+" "+res.Host+"?") {
+		fmt.Println("aborted")
+		return
+	}
+	if _, err := svc.VhostSet(a, host, rule, true); err != nil {
+		fatal("write: %v", err)
+	}
+	fmt.Printf("wrote %s — applies within reload_interval, or now with: systemctl reload goddns\n", res.File)
+}
+
+func vhostDelSvc(svc *service.Service, host string, yes bool) {
+	a := cliActor()
+	res, err := svc.VhostRemove(a, host, false)
+	if err != nil {
+		fatal("%v", err)
+	}
+	fmt.Printf("remove vhost %s (%s)\n", res.Host, res.File)
+	if !yes && !confirmPrompt("remove "+res.Host+"?") {
+		fmt.Println("aborted")
+		return
+	}
+	if _, err := svc.VhostRemove(a, host, true); err != nil {
+		fatal("remove: %v", err)
+	}
+	fmt.Printf("removed %s — applies within reload_interval, or now with: systemctl reload goddns\n", res.File)
 }
 
 func vhostSet(ed *vhostmut.Editor, host string, rule config.ProxyRule, yes bool) {

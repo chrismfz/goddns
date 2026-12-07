@@ -237,3 +237,72 @@ func TestNameGrantProxy(t *testing.T) {
 		}
 	}
 }
+
+// A grant left behind by a delete that bypassed the service (or a login's
+// purge) never comes back to life on a name made again later.
+func TestNameGrantNoRevival(t *testing.T) {
+	s, st, lines, conf := newSvc(t, "")
+	s.ConfPath = conf
+	s.Reload = func() {}
+	s.Accounts.Create("alice", "correct-horse-battery-9", RoleUser)
+	s.Accounts.Create("bob", "correct-horse-battery-9", RoleUser)
+
+	// alice's own record, assigned to bob too; deleting alice drops bob's grant
+	st.AddFor("alice", "cam.ddns.example", "ddns.example", 60)
+	if err := s.NameGrant(who, "bob", NameKindDDNS, "cam.ddns.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PurgeUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := st.NameGrantsFor("bob"); len(g) != 0 {
+		t.Fatalf("bob kept a grant on the purged login's record: %+v", g)
+	}
+
+	// a stale grant (record deleted behind the service's back) is cleared
+	// when the name is made again
+	st.Add("gw.ddns.example", "ddns.example", 60)
+	s.NameGrant(who, "bob", NameKindDDNS, "gw.ddns.example")
+	st.Del("gw.ddns.example") // e.g. an old CLI
+	if _, _, err := s.DDNSAdd(who, "gw.ddns.example", "ddns.example", 0); err != nil {
+		t.Fatal(err)
+	}
+	if recs, _ := s.DDNSList(Actor{User: "bob", Role: RoleUser}); len(recs) != 0 {
+		t.Fatalf("revived grant: %+v", recs)
+	}
+	if !hasLine(*lines, "name-grant-drop kind=ddns name=gw.ddns.example reason=name-created count=1") {
+		t.Fatalf("audit: %q", *lines)
+	}
+
+	// same for a proxy host whose fragment was removed by hand
+	if _, err := s.VhostSet(who, "nas.example", config.ProxyRule{Upstream: "http://10.0.0.5:80"}, true); err != nil {
+		t.Fatal(err)
+	}
+	s.NameGrant(who, "bob", NameKindProxy, "nas.example")
+	st.NameGrantAdd("bob", NameKindProxy, "nas.example", "x")        // still there
+	if _, err := s.vhostEditor().Remove("nas.example"); err != nil { // behind the service
+		t.Fatal(err)
+	}
+	if _, err := s.VhostSet(who, "nas.example", config.ProxyRule{Upstream: "http://10.0.0.6:80"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := st.NameGrantsFor("bob"); len(g) != 0 {
+		t.Fatalf("revived proxy grant: %+v", g)
+	}
+
+	// revoke spelled differently finds the grant
+	s.NameGrant(who, "bob", NameKindProxy, "nas.example")
+	if _, err := s.NameRevoke(who, "BOB", NameKindProxy, "NAS.example.", false); err != nil {
+		t.Fatalf("mixed-case revoke: %v", err)
+	}
+}
+
+// Proxy hosts can only be assigned where vhost editing is on (a user's
+// proxy page needs it).
+func TestNameGrantProxyNeedsEditing(t *testing.T) {
+	s, _, _, _ := newSvc(t, "[proxy.\"base.example\"]\nupstream = \"http://10.0.0.9:80\"\n")
+	s.Accounts.Create("bob", "correct-horse-battery-9", RoleUser)
+	if err := s.NameGrant(who, "bob", NameKindProxy, "base.example"); err == nil {
+		t.Fatal("assigning a proxy host with editing off must fail")
+	}
+}

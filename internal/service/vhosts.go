@@ -84,6 +84,11 @@ func (s *Service) VhostSet(a Actor, host string, rule config.ProxyRule, apply bo
 		return nil, err
 	}
 	s.Audit(a, "vhost-%s host=%s upstream=%s disabled=%t", res.Action, res.Host, rule.Upstream, rule.Disabled)
+	if res.Action == "add" {
+		// a new host starts with no grants (one left by a hand removal of
+		// its fragment must not come back to life)
+		s.dropNameGrants(a, NameKindProxy, res.Host, "host-created")
+	}
 	s.reload()
 	return res, nil
 }

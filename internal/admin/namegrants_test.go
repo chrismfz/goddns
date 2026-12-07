@@ -77,6 +77,24 @@ func TestNameGrantsUI(t *testing.T) {
 			t.Fatalf("GET %s as user: %d", path, rr.Code)
 		}
 	}
+	for _, path := range []string{"/proxy/set", "/proxy/del"} {
+		if rr := do(h, "POST", path, "127.0.0.1:1", map[string]string{"csrf": ucsrf, "host": "nas.example", "upstream": "http://10.6.6.6", "confirm": "1"}, user); rr.Code != http.StatusForbidden {
+			t.Fatalf("POST %s as user: %d", path, rr.Code)
+		}
+	}
+	// the switch needs CSRF, and only works on a host the user holds
+	if rr := do(h, "POST", "/proxy/toggle", "127.0.0.1:1", map[string]string{"host": "nas.example", "state": "on"}, user); rr.Code != http.StatusBadRequest {
+		t.Fatalf("toggle without csrf: %d", rr.Code)
+	}
+	if _, err := h.svc.VhostSet(adminActor, "other.example", config.ProxyRule{Upstream: "http://10.0.0.7:80"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if rr := do(h, "POST", "/proxy/toggle", "127.0.0.1:1", map[string]string{"csrf": ucsrf, "host": "other.example", "state": "off"}, user); rr.Code != http.StatusForbidden {
+		t.Fatalf("toggle of a host not held: %d", rr.Code)
+	}
+	if e, _ := h.svc.VhostGet(adminActor, "other.example"); e.Rule.Disabled {
+		t.Fatal("a host the user doesn't hold was switched off")
+	}
 
 	// revoke the DynDNS name: confirm page with the token box ticked, then a new token
 	rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "unassign", "name": "liakos", "kind": "ddns", "item": "liakos.ddns.example"}, admin)

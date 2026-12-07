@@ -202,6 +202,9 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 		return store.Record{}, "", err
 	}
 	s.Audit(a, "ddns-add fqdn=%s zone=%s ttl=%d", rec.FQDN, rec.Zone, rec.TTL)
+	// A new name starts with no grants: one left behind by a delete that
+	// bypassed the service must not come back to life on it.
+	s.dropNameGrants(a, NameKindDDNS, rec.FQDN, "name-created")
 	return rec, tok, nil
 }
 
