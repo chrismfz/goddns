@@ -130,7 +130,7 @@ func (s *Service) ZoneProblems(zones []string, maxAge time.Duration) map[string]
 		}
 		kept := []insights.Check{}
 		for _, p := range probs {
-			if !ignored[NormZone(z)][p.Title] {
+			if !ignored[NormZone(z)][IgnoreKey(p.State, p.Title)] {
 				kept = append(kept, p)
 			}
 		}
@@ -149,14 +149,24 @@ func (s *Service) ProblemsMaxAge() time.Duration {
 	return time.Duration(3*h) * time.Hour
 }
 
+// IgnoreKey names an ignorable finding: its state and title, so ignoring a
+// warning doesn't also hide it when it becomes an error.
+func IgnoreKey(state insights.State, title string) string { return string(state) + "|" + title }
+
 // IgnoreFinding marks (ignore) or unmarks one finding of a zone as known and
 // accepted ("by design"): it stays in the Insights report but leaves "needs
-// a look". For whoever may open the zone; audited.
-func (s *Service) IgnoreFinding(a Actor, zone, title string, ignore bool) error {
-	zone, title = NormZone(zone), strings.TrimSpace(title)
-	if zone == "" || title == "" || len(title) > 200 {
+// a look". key is IgnoreKey(state, title). For whoever may open the zone;
+// audited.
+func (s *Service) IgnoreFinding(a Actor, zone, key string, ignore bool) error {
+	zone, key = NormZone(zone), strings.TrimSpace(key)
+	state, title, _ := strings.Cut(key, "|")
+	if zone == "" || title == "" || len(key) > 200 {
 		return missing("zone and finding are needed")
 	}
+	if state != string(insights.Err) && state != string(insights.Warn) {
+		return invalid("only an error or a warning can be ignored")
+	}
+	title = key // stored and audited as state|title
 	if err := s.authZone(a, zone); err != nil {
 		return err
 	}

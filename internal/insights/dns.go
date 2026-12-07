@@ -388,7 +388,7 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 		case len(recursiveOurs) > 0:
 			// asked from inside the same network: its ACL may well let us
 			// in and keep strangers out, which can't be told from here
-			add(Info, "Recursion", strings.Join(recursiveOurs, ", ")+" offer recursion to this checker, which is in the same network: fine if it's limited to your own networks (it can't be tested from inside)", "")
+			add(Info, "Recursion", strings.Join(recursiveOurs, ", ")+" offer recursion to this checker, which runs on that server: fine if it's limited to your own networks (it can't be tested from inside)", "")
 		default:
 			add(OK, "Recursion", "the nameservers don't offer recursion to strangers", "")
 		}

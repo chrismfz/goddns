@@ -97,9 +97,9 @@ type Checker struct {
 	CertRoots CertPool
 	Now       func() time.Time
 	Timeout   time.Duration // per query / handshake
-	// LocalNets are the networks this checker runs in (New: the /24 or /64
-	// of each of this host's addresses). A nameserver there that offers
-	// recursion may just be letting its own network in: info, not a warning.
+	// LocalNets are this checker's own addresses (New: each global address
+	// of this host, as a /32 or /128). Asking itself, a nameserver's ACL may
+	// let it recurse where strangers can't: info, not a warning.
 	LocalNets []*net.IPNet
 }
 
@@ -114,7 +114,8 @@ func (c *Checker) isLocal(addr string) bool {
 	return false
 }
 
-// localNets is the /24 (IPv4) or /64 (IPv6) of each global address of this host.
+// localNets is each global address of this host, as a single-address
+// network (only this host: a neighbour in the same /24 is a stranger).
 func localNets() []*net.IPNet {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -126,17 +127,11 @@ func localNets() []*net.IPNet {
 		if !ok || !ipn.IP.IsGlobalUnicast() {
 			continue
 		}
-		bits := 64
-		if ipn.IP.To4() != nil {
-			bits = 24
+		if v4 := ipn.IP.To4(); v4 != nil {
+			out = append(out, &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)})
+		} else {
+			out = append(out, &net.IPNet{IP: ipn.IP, Mask: net.CIDRMask(128, 128)})
 		}
-		mask := net.CIDRMask(bits, len(ipn.IP)*8)
-		if ipn.IP.To4() != nil {
-			mask = net.CIDRMask(24, 32)
-			out = append(out, &net.IPNet{IP: ipn.IP.To4().Mask(mask), Mask: mask})
-			continue
-		}
-		out = append(out, &net.IPNet{IP: ipn.IP.Mask(mask), Mask: mask})
 	}
 	return out
 }

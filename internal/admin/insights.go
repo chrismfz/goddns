@@ -16,7 +16,7 @@ const insightsTmpl = "insights"
 // shared mail server's certificate can name dozens of domains).
 type certView struct {
 	insights.Cert
-	Key              string // the finding's title, as Problems() names it (ignore)
+	Key              string // the finding's ignore key: state|title, as Problems() names it
 	Shown, More      []string
 	Valid, NotBefore string
 }
@@ -88,7 +88,7 @@ func (h *Handler) fillInsights(data map[string]any, res *service.InsightsResult,
 		data["Ago"] = agoText(res.At)
 		var cv []certView
 		for _, c := range res.Certs {
-			v := certView{Cert: c, Key: fmt.Sprintf("%s certificate (:%d)", c.Label, c.Port)}
+			v := certView{Cert: c, Key: service.IgnoreKey(c.State, fmt.Sprintf("%s certificate (:%d)", c.Label, c.Port))}
 			if !c.NotAfter.IsZero() {
 				v.Valid, v.NotBefore = c.NotAfter.Local().Format("2 Jan 2006"), c.NotBefore.Local().Format("2 Jan 2006")
 			}
@@ -151,7 +151,7 @@ const insightsPages = `
 
 <div class="ins-groups">
 {{range .Groups}}<section class="card ins-group"><div class="ins-sec-head"><h2 class="label">{{.Name}}</h2><span class="muted">{{if .Errors}}{{.Errors}} error{{if ne .Errors 1}}s{{end}}{{if .Warnings}}, {{end}}{{end}}{{if .Warnings}}{{.Warnings}} warning{{if ne .Warnings 1}}s{{end}}{{end}}{{if not (or .Errors .Warnings)}}ok{{end}}</span></div>
-<ul class="checklist">{{range .Checks}}<li class="{{.State}}"><span class="ic" aria-hidden="true">{{if eq .State "ok"}}✓{{else if eq .State "err"}}✗{{else if eq .State "warn"}}▲{{else}}i{{end}}</span><span><b>{{.Title}}</b><span class="sr"> ({{.State}})</span>{{if and $.Ignored (index $.Ignored .Title)}} <span class="badge">ignored here</span>{{end}}<br><span class="muted">{{.Detail}}</span>{{if .Fix}}<br><span class="fix">Fix: <span class="mono">{{.Fix}}</span></span>{{end}}{{if and $.CSRF (or (eq .State "err") (eq .State "warn"))}}{{template "ignorebtn" (ignoreArgs $ .Title)}}{{end}}</span></li>{{end}}</ul>
+<ul class="checklist">{{range .Checks}}<li class="{{.State}}"><span class="ic" aria-hidden="true">{{if eq .State "ok"}}✓{{else if eq .State "err"}}✗{{else if eq .State "warn"}}▲{{else}}i{{end}}</span><span><b>{{.Title}}</b><span class="sr"> ({{.State}})</span>{{if and $.Ignored (index $.Ignored (ignoreKey .State .Title))}} <span class="badge">ignored here</span>{{end}}<br><span class="muted">{{.Detail}}</span>{{if .Fix}}<br><span class="fix">Fix: <span class="mono">{{.Fix}}</span></span>{{end}}{{if and $.CSRF (or (eq .State "err") (eq .State "warn"))}}{{template "ignorebtn" (ignoreArgs $ (ignoreKey .State .Title))}}{{end}}</span></li>{{end}}</ul>
 </section>{{end}}
 </div>
 {{end}}

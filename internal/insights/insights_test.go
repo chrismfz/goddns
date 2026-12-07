@@ -369,10 +369,10 @@ func TestDMARCInherited(t *testing.T) {
 	t.Fatal("no DMARC line")
 }
 
-// Recursion offered by a nameserver in our own network is info (its ACL may
-// just let us in); by anyone else, a warning.
+// Recursion offered by this host itself is info (its ACL may just let it
+// in); by anyone else, even a neighbour, a warning.
 func TestRecursionLocal(t *testing.T) {
-	_, local, _ := net.ParseCIDR("84.54.49.0/24")
+	_, local, _ := net.ParseCIDR("84.54.49.3/32") // this host
 	c := &Checker{LocalNets: []*net.IPNet{local}}
 	d := &Delegation{NS: []string{"ns.example.com."}}
 	probe := func(addr string) []nsProbe {
@@ -388,6 +388,9 @@ func TestRecursionLocal(t *testing.T) {
 	}
 	if s := state(c.nsChecks("example.com", d, probe("84.54.49.3"))); s != Info {
 		t.Errorf("ours: %s", s)
+	}
+	if s := state(c.nsChecks("example.com", d, probe("84.54.49.77"))); s != Warn {
+		t.Errorf("a neighbour in the same /24: %s", s)
 	}
 	if s := state(c.nsChecks("example.com", d, probe("198.51.100.9"))); s != Warn {
 		t.Errorf("elsewhere: %s", s)

@@ -287,26 +287,36 @@ func TestIgnoreFinding(t *testing.T) {
 	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
 	st.ZoneInsightPut(store.ZoneInsight{Zone: "example.com", CheckedAt: time.Now(), Errors: 1, Warnings: 1,
 		Problems: `[{"state":"err","title":"Number of nameservers"},{"state":"warn","title":"SOA timers"}]`})
-	if err := s.IgnoreFinding(Actor{User: "ann", Role: RoleUser}, "example.com", "SOA timers", true); !IsForbidden(err) {
+	if err := s.IgnoreFinding(Actor{User: "ann", Role: RoleUser}, "example.com", "warn|SOA timers", true); !IsForbidden(err) {
 		t.Fatalf("ungranted: %v", err)
 	}
 	if err := s.IgnoreFinding(who, "example.com", "", true); !IsMissing(err) {
 		t.Fatalf("no title: %v", err)
 	}
-	if err := s.IgnoreFinding(who, "example.com.", "Number of nameservers", true); err != nil {
+	if err := s.IgnoreFinding(who, "example.com", "ok|SOA timers", true); !IsInvalid(err) {
+		t.Fatalf("an ok line: %v", err)
+	}
+	if err := s.IgnoreFinding(who, "example.com.", "err|Number of nameservers", true); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(*lines, "\n"), `insights-ignore zone=example.com finding="Number of nameservers"`) {
+	if !strings.Contains(strings.Join(*lines, "\n"), `insights-ignore zone=example.com finding="err|Number of nameservers"`) {
 		t.Fatalf("audit: %v", *lines)
 	}
 	p := s.ZoneProblems([]string{"example.com"}, time.Hour)
 	if len(p["example.com"]) != 1 || p["example.com"][0].Title != "SOA timers" {
 		t.Fatalf("problems: %+v", p)
 	}
-	if ign, _ := s.IgnoredFindings(who, "example.com"); !ign["Number of nameservers"] {
+	if ign, _ := s.IgnoredFindings(who, "example.com"); !ign["err|Number of nameservers"] {
 		t.Fatalf("ignored: %v", ign)
 	}
-	s.IgnoreFinding(who, "example.com", "Number of nameservers", false)
+	// ignored as a warning, it shows again once it's an error
+	s.IgnoreFinding(who, "example.com", "warn|SOA timers", true)
+	st.ZoneInsightPut(store.ZoneInsight{Zone: "example.com", CheckedAt: time.Now(), Errors: 2,
+		Problems: `[{"state":"err","title":"Number of nameservers"},{"state":"err","title":"SOA timers"}]`})
+	if p := s.ZoneProblems([]string{"example.com"}, time.Hour); len(p["example.com"]) != 1 || p["example.com"][0].Title != "SOA timers" {
+		t.Fatalf("escalated: %+v", p)
+	}
+	s.IgnoreFinding(who, "example.com", "err|Number of nameservers", false)
 	if p := s.ZoneProblems([]string{"example.com"}, time.Hour); len(p["example.com"]) != 2 {
 		t.Fatalf("unignored: %+v", p)
 	}

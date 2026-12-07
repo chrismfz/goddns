@@ -606,13 +606,13 @@ func TestInsightsIgnoreButtons(t *testing.T) {
 	cookie := login(t, h)
 	csrf := h.csrfFor("admin")
 	b := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, cookie).Body.String()
-	if !strings.Contains(b, `action="/insights/ignore"`) || !strings.Contains(b, `name="title" value="Delegation"`) || !strings.Contains(b, ">Ignore for this zone</button>") {
+	if !strings.Contains(b, `action="/insights/ignore"`) || !strings.Contains(b, `name="title" value="err|Delegation"`) || !strings.Contains(b, ">Ignore for this zone</button>") {
 		t.Fatalf("no ignore button:\n%s", b)
 	}
-	if rr := do(h, "POST", "/insights/ignore", "127.0.0.1:1", map[string]string{"zone": "example.com", "title": "Delegation"}, cookie); rr.Code != http.StatusBadRequest {
+	if rr := do(h, "POST", "/insights/ignore", "127.0.0.1:1", map[string]string{"zone": "example.com", "title": "err|Delegation"}, cookie); rr.Code != http.StatusBadRequest {
 		t.Fatalf("no csrf: %d", rr.Code)
 	}
-	rr := do(h, "POST", "/insights/ignore", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "example.com", "title": "Delegation"}, cookie)
+	rr := do(h, "POST", "/insights/ignore", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "example.com", "title": "err|Delegation"}, cookie)
 	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/insights?d=example.com" {
 		t.Fatalf("ignore: %d %q", rr.Code, rr.Header().Get("Location"))
 	}

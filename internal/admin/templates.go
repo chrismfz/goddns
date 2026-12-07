@@ -33,7 +33,7 @@ const (
 	ptrTmpl            = "ptr"
 )
 
-var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
+var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs, "ignoreKey": service.IgnoreKey}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
 	for _, p := range []string{ddnsPages, proxyPages, statsPages, historyPages, insightsPages} {
