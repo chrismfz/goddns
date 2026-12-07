@@ -129,6 +129,9 @@ type Service struct {
 
 	insightsOnce sync.Once
 	insights     *InsightsState
+	// noAcctWarn says once that login-owned DDNS tokens are refused because
+	// the account store isn't open (DDNSTokenAllowed).
+	noAcctWarn sync.Once
 	// Logf is where audit lines go; nil ⇒ log.Printf.
 	Logf func(format string, a ...any)
 }

@@ -1,17 +1,19 @@
 package service
 
 import (
+	"errors"
+	"log"
 	"strings"
 
 	"github.com/miekg/dns"
 
+	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/store"
 )
 
 // DefaultDDNSTTL is the TTL a new DDNS record gets when none is given.
 const DefaultDDNSTTL = 60
 
-// DDNSList returns every DDNS record (token → hostname binding).
 // DDNSList returns every DDNS record (token → hostname binding); a user-role
 // actor gets only the records it created, in zones it still holds. A user
 // never sees or touches an admin's records, even in a granted zone (they may
@@ -38,6 +40,63 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 		return out, nil
 	}
 	return nil, ErrForbidden
+}
+
+// DDNSTokenAllowed decides, when a DDNS token is used, whether its record
+// may still be updated. A record made by an admin or the CLI (no owner)
+// always may. A record a user-role login made may only while that login
+// exists in the account store, is active, and is an admin or still holds the
+// record's zone: revoking the grant, disabling or deleting the login stops
+// the token at once, and re-granting restores it (decided at use, never
+// copied onto the token).
+//
+// It returns (true, nil) to allow, (false, nil) to refuse — the caller
+// answers as for a wrong token, so nobody learns why — and an error when the
+// account store can't answer. Without an account store (it failed to open)
+// every owned token fails with an error — still closed, but answered as a
+// server error (911), not badauth: routers back off or give up on badauth,
+// and would stay stale after the store is fixed. Admin tokens keep working.
+func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
+	if rec.Owner == "" {
+		return true, nil
+	}
+	acc, err := s.accounts()
+	if err != nil {
+		s.noAcctWarn.Do(func() {
+			logf := s.Logf
+			if logf == nil {
+				logf = log.Printf
+			}
+			logf("WARNING: DDNS tokens of names made by user logins are refused: the account store (goauth) is not open (%v)", err)
+		})
+		return false, err
+	}
+	u, err := acc.Get(rec.Owner)
+	if errors.Is(err, accounts.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !u.Active {
+		return false, nil
+	}
+	switch u.Role {
+	case RoleAdmin:
+		return true, nil
+	case RoleUser:
+		zs, err := s.store.GrantsFor(u.Name)
+		if err != nil {
+			return false, err
+		}
+		zone := NormZone(rec.Zone)
+		for _, z := range zs {
+			if NormZone(z) == zone {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // ddnsRecord loads a record the actor may touch. A user gets ErrForbidden

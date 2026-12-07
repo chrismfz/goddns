@@ -183,6 +183,9 @@ func cmdServe(args []string) {
 		apiSvc.Reload = func() { _ = syscall.Kill(os.Getpid(), syscall.SIGHUP) }
 	}
 	srv.API = api.New(apiSvc, srv.ClientIP).Mux()
+	// A login-owned DDNS token works only while its owner (in goauth) is
+	// active and holds the zone: the service decides at each use.
+	srv.TokenAllowed = apiSvc.DDNSTokenAllowed
 
 	var px *proxy.Proxy
 	var cm *consoleManager

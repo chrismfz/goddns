@@ -194,3 +194,62 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("healthz: %d %q", code, body)
 	}
 }
+
+// A login-owned record's token goes through TokenAllowed: refused reads as
+// a wrong token, an undecidable one as a server error, and with no
+// TokenAllowed only unowned records work (fail closed).
+func TestTokenAllowedHook(t *testing.T) {
+	s, st, fb := newTestServer(t, baseConf)
+	_, owned, _ := st.AddFor("alice", "cam.example.com", "example.com", 60)
+	_, admin, _ := st.Add("gw.example.com", "example.com", 60)
+	h := s.Handler()
+	peer := "198.51.100.9:4000"
+
+	// nil hook: owned refused on both endpoints, unowned fine
+	if code, body := get(t, h, "/update/"+owned, nil, peer); code != http.StatusForbidden || body != "badauth" {
+		t.Fatalf("nil hook, simple: %d %q", code, body)
+	}
+	if _, body := get(t, h, "/nic/update?token="+owned, nil, peer); body != "badauth" {
+		t.Fatalf("nil hook, dyndns2: %q", body)
+	}
+	if code, body := get(t, h, "/update/"+admin, nil, peer); code != 200 || !strings.HasPrefix(body, "good") {
+		t.Fatalf("nil hook, unowned: %d %q", code, body)
+	}
+
+	var seen []string
+	allow, fail := false, false
+	s.TokenAllowed = func(r store.Record) (bool, error) {
+		seen = append(seen, r.Owner)
+		if fail {
+			return false, fmt.Errorf("auth store down")
+		}
+		return allow, nil
+	}
+	if code, body := get(t, h, "/update/"+owned, nil, peer); code != http.StatusForbidden || body != "badauth" {
+		t.Fatalf("refused, simple: %d %q", code, body)
+	}
+	if _, body := get(t, h, "/nic/update?token="+owned, nil, peer); body != "badauth" {
+		t.Fatalf("refused, dyndns2: %q", body)
+	}
+	allow = true
+	if code, body := get(t, h, "/update/"+owned, nil, peer); code != 200 || !strings.HasPrefix(body, "good") {
+		t.Fatalf("allowed, simple: %d %q", code, body)
+	}
+	if _, body := get(t, h, "/nic/update?token="+owned+"&myip=198.51.100.10", nil, peer); !strings.HasPrefix(body, "good") {
+		t.Fatalf("allowed, dyndns2: %q", body)
+	}
+	fail = true
+	if code, _ := get(t, h, "/update/"+owned, nil, peer); code != http.StatusInternalServerError {
+		t.Fatalf("undecidable, simple: %d", code)
+	}
+	if _, body := get(t, h, "/nic/update?token="+owned, nil, peer); body != "911" {
+		t.Fatalf("undecidable, dyndns2: %q", body)
+	}
+	if len(seen) == 0 || seen[0] != "alice" {
+		t.Fatalf("hook not consulted with the record: %v", seen)
+	}
+	// backend only ever saw the allowed updates (+1 for the unowned one)
+	if len(fb.calls) != 3 {
+		t.Fatalf("backend calls: %v", fb.calls)
+	}
+}
