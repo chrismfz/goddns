@@ -173,6 +173,8 @@ func cmdServe(args []string) {
 	// layer as the admin UI: same role/grant rules, same audit lines.
 	apiSvc := service.New(func() *config.Config { return cur.Load().cfg }, st)
 	apiSvc.Accounts = acct
+	insightsState := service.NewInsightsState() // the page and the API share it
+	apiSvc.ShareInsights(insightsState)
 	if cfg.ProxyEnabled { // vhost endpoints only where the proxy (and so proxy.d/) is in use
 		apiSvc.ConfPath = *cfgPath
 		apiSvc.Reload = func() { _ = syscall.Kill(os.Getpid(), syscall.SIGHUP) }
@@ -198,6 +200,7 @@ func cmdServe(args []string) {
 			ah := admin.New(func() *config.Config { return cur.Load().cfg }, st, am, secret, Version)
 			// Live per-host proxy traffic counters for the dashboard panel.
 			ah.SetProxyStats(px.Stats)
+			ah.ShareInsights(insightsState)
 			// Let the admin UI manage proxy.d/ vhost fragments, and reload
 			// immediately after a write (SIGHUP, same path the poll uses).
 			ah.EnableVhostEditing(*cfgPath, func() {

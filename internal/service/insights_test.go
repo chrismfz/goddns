@@ -160,3 +160,40 @@ func TestPublicInsights(t *testing.T) {
 		t.Fatalf("runs: %d", runs)
 	}
 }
+
+// Two services (the UI's and the API's) sharing one state: one cache, one
+// set of public quotas.
+func TestInsightsShared(t *testing.T) {
+	s1, _, _, _ := newSvc(t, "")
+	s2, _, _, _ := newSvc(t, "")
+	st := NewInsightsState()
+	s1.ShareInsights(st)
+	s2.ShareInsights(st)
+	runs := 0
+	for _, s := range []*Service{s1, s2} {
+		s.Checker = offline(&runs)
+		s.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil }
+		c := s.cfg()
+		c.Insights.Public, c.Insights.PerHour, c.Insights.TotalPerHour = true, 2, 100
+	}
+	ip := net.ParseIP("203.0.113.7")
+	if _, err := s1.PublicInsights(ip, "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s2.PublicInsights(ip, "example.com"); err != nil || !r.Cached || runs != 1 {
+		t.Fatalf("the other service's report: %+v %v runs=%d", r, err, runs)
+	}
+	if _, err := s2.PublicInsights(ip, "example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.PublicInsights(ip, "example.net"); !IsRateLimited(err) {
+		t.Fatalf("2 checks between both services: %v", err)
+	}
+	// an unshared service still has its own
+	s3, _, _, _ := newSvc(t, "")
+	s3.Checker = offline(&runs)
+	s3.Inv = s1.Inv
+	if r, _ := s3.Insights(who, "example.com", false); r.Cached {
+		t.Fatal("s3 has a state of its own")
+	}
+}
