@@ -153,7 +153,8 @@ var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
 	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true,
-	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
+	"/insights": true,
+	"/ddns":     true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -308,6 +309,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleUndo(w, r, a)
 	case "/passwd":
 		h.handlePasswd(w, r, a)
+	case "/insights":
+		h.handleInsights(w, r, a)
 	case "/proxy":
 		h.handleProxyPage(w, r, a)
 	case "/proxy/edit":

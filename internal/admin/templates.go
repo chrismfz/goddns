@@ -36,7 +36,9 @@ const (
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
-	template.Must(template.Must(template.Must(template.Must(tmpls.Parse(ddnsPages)).Parse(proxyPages)).Parse(statsPages)).Parse(historyPages))
+	for _, p := range []string{ddnsPages, proxyPages, statsPages, historyPages, insightsPages} {
+		template.Must(tmpls.Parse(p))
+	}
 }
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
@@ -83,10 +85,12 @@ const pages = `
 {{if .Restricted}}<a href="/" {{if eq .Active "home"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
 <a href="/ddns" {{if eq .Active "ddns"}}class="on" aria-current="page"{{end}}>DynDNS</a>
+<a href="/insights" {{if eq .Active "insights"}}class="on" aria-current="page"{{end}}>Insights</a>
 {{else}}<a href="/" {{if eq .Active "dash"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
 <a href="/ddns" {{if eq .Active "ddns"}}class="on" aria-current="page"{{end}}>DynDNS</a>
 <a href="/proxy" {{if eq .Active "proxy"}}class="on" aria-current="page"{{end}}>Proxy hosts</a>
+<a href="/insights" {{if eq .Active "insights"}}class="on" aria-current="page"{{end}}>Insights</a>
 <a href="/logs?which=access" {{if eq .Active "logs"}}class="on" aria-current="page"{{end}}>Logs</a>
 <a href="/traffic" {{if eq .Active "traffic"}}class="on" aria-current="page"{{end}}>Traffic</a>
 <a href="/users" {{if eq .Active "users"}}class="on" aria-current="page"{{end}}>Users</a>

@@ -268,3 +268,25 @@ ol.timeline > li { margin: 0; display: flex; flex-direction: column; gap: 10px; 
 .tl-head .muted { font-size: 13px; }
 pre.tl-diff { margin: 0; white-space: pre-wrap; word-break: break-all; }
 .tl-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Insights */
+.ins-form { display: flex; gap: 10px; }
+.ins-form input { flex: 1; padding: 12px 16px; font-size: 16px; border-radius: 12px; }
+.ins-meta { margin-top: 10px; font-size: 13px; }
+.tile .t-v.err { color: var(--del); } .tile .t-v.warn { color: var(--warn); } .tile .t-v.ok { color: var(--ok); }
+.ins-sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+.ins-sec-head .muted { font-size: 13px; }
+.ins-certs { display: flex; flex-direction: column; gap: 14px; margin: 0 0 20px; }
+.ins-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.ins-cert { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-s); min-width: 0; }
+.ins-cert.err { border-color: var(--danger-line); } .ins-cert.warn { border-color: #4A3D1E; }
+.ins-cert-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.ins-cert-head .muted { font-weight: 400; font-size: 12px; }
+.st.ok { color: var(--ok); } .st.warn { color: var(--warn); } .st.err { color: var(--del); } .st.info { color: var(--link); }
+.ins-cert .kv > span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.chip-s { display: inline-block; padding: 1px 7px; margin: 0 0 3px; border-radius: 6px; background: var(--raised); font-size: 12px; }
+.ins-names details > summary { cursor: pointer; color: var(--link); font-size: 12px; }
+.ins-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; align-items: start; }
+.ins-group { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.ins-group .fix { font-size: 13px; color: var(--text); }
+.ins-group .fix .mono { overflow-wrap: anywhere; }

@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"context"
 	"errors"
+	"github.com/chrismfz/goddns/internal/insights"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -511,5 +513,27 @@ func TestBarChart(t *testing.T) {
 	}
 	if barChart(service.DaySeries{}, "x") != "" {
 		t.Fatal("empty series")
+	}
+}
+
+// The Insights page: the form, then a report; any signed-in login may use it.
+func TestInsightsPage(t *testing.T) {
+	h, _ := newHandler(t, mkConfig(t, ""))
+	h.svc.Checker = func() *insights.Checker {
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(context.Context, *dns.Msg, string, bool) (*dns.Msg, error) { return nil, errors.New("offline") }}
+	}
+	cookie := login(t, h)
+	if b := do(h, "GET", "/insights", "127.0.0.1:1", nil, cookie).Body.String(); !strings.Contains(b, "<h1>Insights</h1>") || !strings.Contains(b, `name="d"`) || strings.Contains(b, "Errors</span>") {
+		t.Fatalf("empty page:\n%s", b)
+	}
+	b := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, cookie).Body.String()
+	for _, want := range []string{"checked just now", "/insights?d=example.com", "Parent &amp; nameservers", "Delegation", "none of the . servers answered", "elsewhere"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("report lacks %s", want)
+		}
+	}
+	if b := do(h, "GET", "/insights?d=a+b", "127.0.0.1:1", nil, cookie).Body.String(); !strings.Contains(b, "is not a domain name") {
+		t.Error("bad name")
 	}
 }

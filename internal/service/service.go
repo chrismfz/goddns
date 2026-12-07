@@ -13,8 +13,11 @@
 package service
 
 import (
+	"sync"
+
 	"errors"
 	"fmt"
+	"github.com/chrismfz/goddns/internal/insights"
 	"log"
 	"strings"
 	"time"
@@ -111,6 +114,11 @@ type Service struct {
 	// DynEd overrides the RFC 2136 editor an undo writes a dynamic zone
 	// with (tests); nil ⇒ the real one.
 	DynEd func(cfg *config.Config) DynamicEditor
+	// Checker overrides the Insights checker (tests: a fake network).
+	Checker func() *insights.Checker
+
+	insightsOnce sync.Once
+	insights     *insightsCache
 	// Logf is where audit lines go; nil ⇒ log.Printf.
 	Logf func(format string, a ...any)
 }
