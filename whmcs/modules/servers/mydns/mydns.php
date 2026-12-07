@@ -66,10 +66,19 @@ function mydns_host(array $params)
     return $h;
 }
 
-/** The goddns admin UI, where the customer manages the zone. */
+/**
+ * The goddns admin UI, where the customer manages the zone: the server's
+ * host on https's own port. The Server hostname carries the API's port
+ * (sdns.example.com:8245), which serves the API and DDNS, not the UI.
+ */
 function mydns_panel_url(array $params)
 {
-    return Api::origin(mydns_host($params));
+    $p = parse_url(Api::origin(mydns_host($params)));
+    if ($p === false || empty($p['host'])) {
+        return '';
+    }
+    $host = strpos($p['host'], ':') !== false && $p['host'][0] !== '[' ? '[' . $p['host'] . ']' : $p['host'];
+    return 'https://' . $host;
 }
 
 function mydns_client(array $params, $timeout = 30)
