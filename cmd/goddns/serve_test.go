@@ -121,22 +121,26 @@ func TestFrontHandlerMachinePaths(t *testing.T) {
 		}
 	}
 	// no admin UI: everything is the proxy's
-	if h := frontHandler(admin, tag("proxy"), nil, tag("machine")); true {
-		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, httptest.NewRequest("GET", "https://sdns.example.com/api/v1/me", nil))
-		if rr.Body.String() != "proxy" {
-			t.Errorf("no admin: %q", rr.Body.String())
-		}
+	noUI := frontHandler(admin, tag("proxy"), nil, tag("machine"))
+	rr := httptest.NewRecorder()
+	noUI.ServeHTTP(rr, httptest.NewRequest("GET", "https://sdns.example.com/api/v1/me", nil))
+	if rr.Body.String() != "proxy" {
+		t.Errorf("no admin: %q", rr.Body.String())
 	}
 }
 
 func TestNoPlainAPI(t *testing.T) {
-	h := noPlainAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(307) }))
-	for path, want := range map[string]int{"/api/v1/me": 403, "/nic/update": 403, "/update/x": 403, "/": 307, "/login": 307} {
+	admin := config.AdminConfig{Enabled: true, Hosts: []string{"sdns.example.com"}}
+	h := noPlainAPI(admin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(307) }))
+	for url, want := range map[string]int{
+		"http://sdns.example.com/api/v1/me": 403, "http://sdns.example.com/nic/update": 403, "http://sdns.example.com/update/x": 403,
+		"http://sdns.example.com/": 307, "http://sdns.example.com/login": 307,
+		"http://app.example.com/api/v1/x": 307, "http://app.example.com/update/": 307, // a proxied vhost keeps its redirect
+	} {
 		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, httptest.NewRequest("GET", "http://sdns.example.com"+path, nil))
+		h.ServeHTTP(rr, httptest.NewRequest("GET", url, nil))
 		if rr.Code != want {
-			t.Errorf("%s: %d, want %d", path, rr.Code, want)
+			t.Errorf("%s: %d, want %d", url, rr.Code, want)
 		}
 	}
 }

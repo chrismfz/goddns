@@ -380,6 +380,10 @@ func migrateLegacyUsers(cfg *config.Config, st *store.Store, acct accounts.Store
 	}
 }
 
+// machineTimeout bounds a machine request on the HTTPS listener, as the DDNS
+// listener's ReadTimeout/WriteTimeout do there.
+const machineTimeout = 30 * time.Second
+
 // machinePath: what the DDNS listener serves for machines — the JSON API and
 // the DDNS update endpoints (dyndns2 /nic/update, the simple /update/).
 func machinePath(p string) bool {
@@ -405,6 +409,11 @@ func frontHandler(admin config.AdminConfig, px, adminH, machineH http.Handler) h
 		}
 		if admin.Serves(host) {
 			if machineH != nil && machinePath(r.URL.Path) {
+				// the DDNS listener's 30 s limits (this listener has none:
+				// consoles stream), so a slow client can't hold a request open
+				rc := http.NewResponseController(w)
+				_ = rc.SetReadDeadline(time.Now().Add(machineTimeout))
+				_ = rc.SetWriteDeadline(time.Now().Add(machineTimeout))
 				machineH.ServeHTTP(w, r)
 				return
 			}
@@ -415,12 +424,17 @@ func frontHandler(admin config.AdminConfig, px, adminH, machineH http.Handler) h
 	})
 }
 
-// noPlainAPI keeps the plain-HTTP listener from redirecting API and DDNS
-// calls: a token must not travel in clear, and a redirect would only teach
-// a client that it works. It answers 403, telling to use https.
-func noPlainAPI(next http.Handler) http.Handler {
+// noPlainAPI keeps the plain-HTTP listener from redirecting goddns' own API
+// and DDNS calls (the admin UI's names): a token must not travel in clear,
+// and a redirect would only teach a client that it works. It answers 403,
+// telling to use https. A proxied vhost's paths keep their redirect.
+func noPlainAPI(admin config.AdminConfig, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if machinePath(r.URL.Path) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if admin.Enabled && admin.Serves(host) && machinePath(r.URL.Path) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusForbidden)
@@ -444,7 +458,7 @@ func runProxy(cfg *config.Config, px *proxy.Proxy, src *tlsSource, adminH, machi
 		go func() {
 			rs := &http.Server{
 				Addr:              cfg.ProxyRedirectListen,
-				Handler:           noPlainAPI(px.RedirectHandler(httpsPort)),
+				Handler:           noPlainAPI(cfg.Admin, px.RedirectHandler(httpsPort)),
 				ReadHeaderTimeout: 10 * time.Second,
 				IdleTimeout:       2 * time.Minute,
 			}
