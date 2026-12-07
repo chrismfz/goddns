@@ -54,6 +54,12 @@ type Manager struct {
 	DNSServer  string                                  // for the default Verify (default 127.0.0.1:53)
 	Hostmaster string                                  // default SOA contact when a request gives none (zone_hostmaster)
 	Now        func() time.Time
+
+	// DynamicKey is the TSIG key a dynamic child zone grants updates to
+	// (goddns' DDNS key, tsig_name); DynamicDir where its file goes (named
+	// writes it and its journal: default ZoneDir/dynamic).
+	DynamicKey string
+	DynamicDir string
 }
 
 // CreateRequest is a new zone. NS are the apex nameservers (at least one);
@@ -63,6 +69,11 @@ type CreateRequest struct {
 	NS         []string
 	Hostmaster string
 	TTL        uint32 // default 3600
+	// Dynamic makes the zone updatable by RFC 2136 with DynamicKey, A and
+	// AAAA only, inside the zone only. Only for a CHILD of a zone served
+	// here (the DynDNS wizard's zone): goddns never makes a top-level
+	// zone dynamic, and never converts an existing zone.
+	Dynamic bool
 }
 
 // Plan is what a create or delete does (or did).
@@ -73,6 +84,7 @@ type Plan struct {
 	Content string // the new zone file (create)
 	Parent  string // the zone served here that contains this one ("" if none)
 	MovedTo string // where a deleted zone's file was moved (delete, applied)
+	Dynamic bool   // a dynamic child zone (create)
 }
 
 // zoneNameRe: lowercase labels of letters, digits, '-' and '_' (for
@@ -213,6 +225,23 @@ func stanzaFor(z, file string) string {
 	return fmt.Sprintf("zone %q { type master; file %q; };", z, file)
 }
 
+// keyNameRe: a TSIG key name as named.conf writes it unquoted in a grant.
+var keyNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// dynamicStanzaFor is a dynamic child zone: updates by key, A/AAAA only, and
+// only for names in the zone itself.
+func dynamicStanzaFor(z, file, key string) string {
+	return fmt.Sprintf("zone %q { type master; file %q; update-policy { grant %s subdomain %s. A AAAA; }; };", z, file, key, z)
+}
+
+func (m *Manager) dynamicFile(z string) string {
+	dir := m.DynamicDir
+	if dir == "" {
+		dir = filepath.Join(m.ZoneDir, "dynamic")
+	}
+	return filepath.Join(dir, z+".hosts")
+}
+
 // PlanCreate validates a new zone and returns what Create would write.
 func (m *Manager) PlanCreate(req CreateRequest) (*Plan, error) {
 	z := NormName(req.Zone)
@@ -238,7 +267,26 @@ func (m *Manager) PlanCreate(req CreateRequest) (*Plan, error) {
 			return nil, refused("zone %s already exists in the BIND configuration", z)
 		}
 	}
-	file := m.zoneFile(z)
+	file, stanza := m.zoneFile(z), ""
+	parent := parentOf(inv, z)
+	if req.Dynamic {
+		key := strings.TrimSpace(m.DynamicKey)
+		switch {
+		case parent == "":
+			return nil, refused("%s isn't inside a zone served here: only a child zone can be made dynamic", z)
+		case key == "" || !keyNameRe.MatchString(key):
+			return nil, refused("no usable DDNS key (tsig_name) for a dynamic zone")
+		}
+		file = m.dynamicFile(z)
+		stanza = dynamicStanzaFor(z, file, key)
+		for _, sfx := range []string{"", ".jnl"} {
+			if _, err := os.Lstat(file + sfx); err == nil {
+				return nil, refused("%s already exists — refusing to overwrite it (move it aside or reuse it by hand)", file+sfx)
+			}
+		}
+	} else {
+		stanza = stanzaFor(z, file)
+	}
 	if _, err := os.Lstat(file); err == nil {
 		return nil, refused("%s already exists — refusing to overwrite it (move it aside or reuse it by hand)", file)
 	}
@@ -256,7 +304,7 @@ func (m *Manager) PlanCreate(req CreateRequest) (*Plan, error) {
 	if err := m.checkZone(z, []byte(content)); err != nil {
 		return nil, err
 	}
-	return &Plan{Zone: z, File: file, Stanza: stanzaFor(z, file), Content: content, Parent: parentOf(inv, z)}, nil
+	return &Plan{Zone: z, File: file, Stanza: stanza, Content: content, Parent: parent, Dynamic: req.Dynamic}, nil
 }
 
 // Create writes the zone file and its stanza, checks the whole config and
@@ -271,10 +319,17 @@ func (m *Manager) Create(req CreateRequest) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(m.ZoneDir, 0o750); err != nil {
+	dir, mode := m.ZoneDir, os.FileMode(0o640)
+	if p.Dynamic { // named rewrites a dynamic zone's file and keeps its journal next to it
+		dir, mode = filepath.Dir(p.File), 0o660
+		if _, err := os.Stat(dir); err != nil {
+			return nil, refused("%s doesn't exist: named's directory for dynamic zones is needed (writable by named)", dir)
+		}
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(p.File, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	f, err := os.OpenFile(p.File, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +339,12 @@ func (m *Manager) Create(req CreateRequest) (*Plan, error) {
 		return nil, err
 	}
 	f.Close()
-	matchGroup(p.File, m.ZoneDir) // named reads it through the directory's group
+	if p.Dynamic {
+		_ = os.Chmod(p.File, mode) // the umask would have taken group write
+		matchOwner(p.File, dir)    // named writes it: the directory's owner and group
+	} else {
+		matchGroup(p.File, m.ZoneDir) // named reads it through the directory's group
+	}
 
 	old, existed, err := readMaybe(m.Include)
 	if err != nil {
@@ -439,7 +499,7 @@ func (m *Manager) Delete(zone string) (*Plan, error) {
 		_ = m.reconfig()
 		return nil, fmt.Errorf("rolled back: %w", err)
 	}
-	if p.File != "" && !m.inZoneDir(p.File) {
+	if p.File != "" && !m.inZoneDir(p.File) && !m.inDir(p.File, m.dynamicDirPath()) {
 		// a hand-edited stanza can name any path: goddns moves aside only
 		// files in its own zone directory
 		p.MovedTo = ""
@@ -450,6 +510,11 @@ func (m *Manager) Delete(zone string) (*Plan, error) {
 			if err := os.Rename(p.File, to); err == nil {
 				p.MovedTo = to
 			}
+			// a dynamic zone's journal goes with it (a stale one would break
+			// a zone of the same name created later)
+			if _, err := os.Lstat(p.File + ".jnl"); err == nil {
+				_ = os.Rename(p.File+".jnl", to+".jnl")
+			}
 		}
 	}
 	return p, nil
@@ -457,10 +522,15 @@ func (m *Manager) Delete(zone string) (*Plan, error) {
 
 // inZoneDir reports whether path resolves to a file directly inside
 // ZoneDir (symlinks resolved on the directory side).
-func (m *Manager) inZoneDir(path string) bool {
-	dir, err := filepath.EvalSymlinks(m.ZoneDir)
+func (m *Manager) inZoneDir(path string) bool { return m.inDir(path, m.ZoneDir) }
+
+func (m *Manager) dynamicDirPath() string { return filepath.Dir(m.dynamicFile("x")) }
+
+// inDir reports whether path resolves to a file directly inside d.
+func (m *Manager) inDir(path, d string) bool {
+	dir, err := filepath.EvalSymlinks(d)
 	if err != nil {
-		dir = filepath.Clean(m.ZoneDir)
+		dir = filepath.Clean(d)
 	}
 	pdir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
@@ -516,6 +586,16 @@ func atomicWrite(path, data string) error {
 
 // matchGroup gives path the group of dir (best effort; needs root): named
 // reads zone files and the include through that group.
+// matchOwner gives path the owner and group of dir (a dynamic zone's file:
+// named must be able to rewrite it).
+func matchOwner(path, dir string) {
+	if fi, err := os.Stat(dir); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			_ = os.Chown(path, int(st.Uid), int(st.Gid))
+		}
+	}
+}
+
 func matchGroup(path, dir string) {
 	if fi, err := os.Stat(dir); err == nil {
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
@@ -572,7 +652,7 @@ func ExplainCheckConf(err error, namedConf, include string) error {
 // ForConfig builds the production Manager from goddns's config.
 func ForConfig(cfg *config.Config) *Manager {
 	return &Manager{NamedConf: cfg.NamedConf, Include: cfg.ManagedInclude, ZoneDir: cfg.ManagedZoneDir,
-		DNSServer: cfg.DNSServer, Hostmaster: cfg.ZoneHostmaster,
+		DNSServer: cfg.DNSServer, Hostmaster: cfg.ZoneHostmaster, DynamicKey: cfg.TSIGName,
 		EditableFile: cfg.EditableZonesFile, ConfigEditable: cfg.EditableZones}
 }
 

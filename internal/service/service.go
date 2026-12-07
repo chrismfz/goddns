@@ -127,6 +127,9 @@ type Service struct {
 	// Inv overrides how the BIND inventory is read (tests inject one); nil ⇒
 	// `named-checkconf -p` on cfg.NamedConf.
 	Inv func(*config.Config) (*named.Inventory, error)
+	// PublicNS is who answers for a domain on the internet (the DynDNS
+	// wizard); nil = a walk from the root servers. Tests stand one in.
+	PublicNS func(domain string) ([]string, error)
 	// ZoneRecords overrides how a zone's live records are read for
 	// CheckRecord (tests inject them); nil ⇒ AXFR from dns_server.
 	ZoneRecords func(cfg *config.Config, zone string) ([]dns.RR, error)

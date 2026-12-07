@@ -45,8 +45,14 @@ func (s *Service) zoneManager(cfg *config.Config) *zonemgr.Manager {
 // configured (the daemon can't write named's files or run rndc), else
 // directly (the CLI as root, or a daemon given the rights).
 func (s *Service) zoneOp(cfg *config.Config, action, zone string, ns []string, apply bool) (*zonemgr.Plan, error) {
+	return s.zoneOpDyn(cfg, action, zone, ns, false, apply)
+}
+
+// zoneOpDyn is zoneOp that can create a dynamic child zone (the DynDNS
+// wizard's): the helper picks the key itself.
+func (s *Service) zoneOpDyn(cfg *config.Config, action, zone string, ns []string, dynamic, apply bool) (*zonemgr.Plan, error) {
 	if cfg.ZonedSocket != "" && s.ZoneMgr == nil {
-		resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: action, NS: ns, Apply: apply})
+		resp, err := zoned.Call(cfg.ZonedSocket, zoned.Request{Zone: zone, Action: action, NS: ns, Dynamic: dynamic, Apply: apply})
 		if err != nil {
 			if resp != nil && resp.Refused {
 				return nil, invalid("%s", resp.Error)
@@ -54,16 +60,16 @@ func (s *Service) zoneOp(cfg *config.Config, action, zone string, ns []string, a
 			return nil, err
 		}
 		return &zonemgr.Plan{Zone: zonemgr.NormName(zone), File: resp.File, Stanza: resp.Stanza,
-			Content: resp.Content, Parent: resp.Parent, MovedTo: resp.MovedTo}, nil
+			Content: resp.Content, Parent: resp.Parent, MovedTo: resp.MovedTo, Dynamic: dynamic}, nil
 	}
 	m := s.zoneManager(cfg)
 	var p *zonemgr.Plan
 	var err error
 	switch {
 	case action == "zone-create" && apply:
-		p, err = m.Create(zonemgr.CreateRequest{Zone: zone, NS: ns})
+		p, err = m.Create(zonemgr.CreateRequest{Zone: zone, NS: ns, Dynamic: dynamic})
 	case action == "zone-create":
-		p, err = m.PlanCreate(zonemgr.CreateRequest{Zone: zone, NS: ns})
+		p, err = m.PlanCreate(zonemgr.CreateRequest{Zone: zone, NS: ns, Dynamic: dynamic})
 	case apply:
 		p, err = m.Delete(zone)
 	default:

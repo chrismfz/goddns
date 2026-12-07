@@ -648,6 +648,26 @@ zone page's nameserver check shows when the secondaries serve its serial.
 optionally without SOA and NS for another provider. DNSSEC signatures are left
 out. On the console, `goddns zone <name> -export` does the same.
 
+## DynDNS under a customer's own domain
+
+On the page of a static zone edited here, **DynDNS on this domain…** makes a
+dynamic child zone, e.g. `dyn.example.com` — the same shape as a
+`ddns.example.net` under `example.net`. The parent stays static.
+
+- The child gets `update-policy { grant <tsig_name> subdomain dyn.example.com. A AAAA; }`:
+  only goddns' DDNS key, only A/AAAA, only inside it.
+- Its file lives in `<managed_zone_dir>/dynamic/` (named writes it and its
+  journal there).
+- The parent gets the NS delegation in one checked write, snapshotted and
+  undoable.
+- If the parent is answered on the internet by someone else (Cloudflare…),
+  the wizard shows the NS records to add there.
+- The child goes to the parent's holders. Names are then made on the DynDNS
+  page as usual.
+- One per parent. **Remove…** undoes it: the delegation goes, the zone is
+  deleted (file and journal moved aside), and its names and tokens go too.
+  Audited `dyndns-setup` / `dyndns-remove`.
+
 ## Zones (read-only BIND introspection)
 
 A read-only view of the BIND config — what zones exist, which are dynamic,

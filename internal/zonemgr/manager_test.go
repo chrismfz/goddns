@@ -244,3 +244,55 @@ func TestInitRefusesMissingDirectory(t *testing.T) {
 		t.Fatal("Init created the directory")
 	}
 }
+
+func TestCreateDynamicChild(t *testing.T) {
+	r := newRig(t)
+	r.m.DynamicKey = "ddns-update."
+	os.MkdirAll(filepath.Join(r.m.ZoneDir, "dynamic"), 0o770)
+	req := CreateRequest{Zone: "dyn.example.com", NS: []string{"ns1.example.com"}, Dynamic: true}
+	p, err := r.m.Create(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Dynamic || p.Parent != "example.com" || filepath.Dir(p.File) != filepath.Join(r.m.ZoneDir, "dynamic") {
+		t.Fatalf("plan: %+v", p)
+	}
+	want := `update-policy { grant ddns-update. subdomain dyn.example.com. A AAAA; };`
+	inc, _ := os.ReadFile(r.m.Include)
+	if !strings.Contains(string(inc), want) || !strings.Contains(p.Stanza, want) {
+		t.Fatalf("stanza:\n%s", inc)
+	}
+	if fi, _ := os.Stat(p.File); fi.Mode().Perm() != 0o660 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+	// it parses back (nested braces) and deletes, journal included
+	os.WriteFile(p.File+".jnl", []byte("j"), 0o644)
+	d, err := r.m.Delete("dyn.example.com")
+	if err != nil || d.MovedTo == "" {
+		t.Fatalf("delete: %+v %v", d, err)
+	}
+	if _, err := os.Stat(d.MovedTo + ".jnl"); err != nil {
+		t.Fatal("journal not moved aside")
+	}
+	if inc, _ := os.ReadFile(r.m.Include); strings.Contains(string(inc), "dyn.example.com") {
+		t.Fatalf("stanza left:\n%s", inc)
+	}
+
+	// refusals: no parent served here, no key, no dynamic dir
+	if _, err := r.m.PlanCreate(CreateRequest{Zone: "dyn.other.org", NS: []string{"ns1.example.com"}, Dynamic: true}); !IsRefused(err) {
+		t.Fatalf("top-level dynamic: %v", err)
+	}
+	r.m.DynamicKey = ""
+	if _, err := r.m.PlanCreate(req); !IsRefused(err) {
+		t.Fatalf("no key: %v", err)
+	}
+	r.m.DynamicKey = "bad key;"
+	if _, err := r.m.PlanCreate(req); !IsRefused(err) {
+		t.Fatalf("bad key: %v", err)
+	}
+	r.m.DynamicKey = "ddns-update."
+	os.RemoveAll(filepath.Join(r.m.ZoneDir, "dynamic"))
+	if _, err := r.m.Create(req); !IsRefused(err) {
+		t.Fatalf("no dynamic dir: %v", err)
+	}
+}
