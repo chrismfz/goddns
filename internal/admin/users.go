@@ -275,35 +275,51 @@ const userPages = `
 {{define "users"}}{{template "head" .}}{{template "topbar" .}}
 <div class="subnav"><span class="here">users</span><span class="sp"></span><span class="muted">goddns {{.Version}}</span></div>
 <main>
-{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
-<div class="card"><table>
-<tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>zones</th><th>names</th><th title="the billing customer (WHMCS) this login belongs to: their later orders add zones here">customer</th><th></th></tr>
-{{range .Users}}<tr>
-<td><b>{{.Name}}</b></td><td>{{.Role}}</td>
-<td>{{if .Disabled}}<span class="warn">disabled</span>{{else}}enabled{{end}}</td>
+<div class="page-head"><div><h1>Users</h1><div class="muted">Who can sign in, and what each login reaches. Changes are in each row's <b>Actions</b> menu.</div></div>
+<div class="actions"><a class="btn" href="#add">+ Add user</a></div></div>
+{{if .Error}}<div class="note err">{{.Error}}</div>{{end}}
+<div class="card users-card"><table class="users">
+<thead><tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>access</th><th title="the billing customer (WHMCS) this login belongs to: their later orders add zones here">customer</th><th><span class="sr">actions</span></th></tr></thead>
+<tbody>
+{{range .Users}}{{$u := .Name}}<tr>
+<td><b>{{.Name}}</b></td>
+<td><span class="badge">{{.Role}}</span></td>
+<td>{{if .Disabled}}<span class="badge warn">disabled</span>{{else}}<span class="muted">enabled</span>{{end}}</td>
 <td>{{if .MFA}}<span class="ok">on</span>{{else}}<span class="muted">off</span>{{end}}</td>
-<td class="muted">{{.Created}}</td>
-<td>{{$u := .Name}}{{range .Zones}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="zone" value="{{.}}"><span>{{.}}</span><button type="submit" title="revoke">×</button></form> {{end}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="grant"><input name="zone" placeholder="zone" size="14"><button type="submit">grant</button></form>{{if and .Zones (eq .Role "admin")}} <span class="muted" title="an admin reaches every zone">(unused while admin)</span>{{end}}</td>
-<td>{{$u := .Name}}{{range .Names.DDNS}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="ddns"><input type="hidden" name="item" value="{{.}}"><span class="mono" title="DynDNS name">{{.}}</span><button type="submit" title="revoke" aria-label="Revoke DynDNS name {{.}} from {{$u}}">×</button></form> {{end}}{{range .Names.Proxy}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="proxy"><input type="hidden" name="item" value="{{.}}"><span class="mono" title="proxy host">⇄ {{.}}</span><button type="submit" title="revoke" aria-label="Revoke proxy host {{.}} from {{$u}}">×</button></form> {{end}}
-{{if eq .Role "user"}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="assign"><input type="hidden" name="kind" value="ddns"><select name="item" aria-label="DynDNS name to assign to {{.Name}}"><option value="">DynDNS name…</option>{{range $.DDNSNames}}<option>{{.}}</option>{{end}}</select><button type="submit">assign</button></form>
-<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="assign"><input type="hidden" name="kind" value="proxy"><select name="item" aria-label="Proxy host to assign to {{.Name}}"><option value="">proxy host…</option>{{range $.ProxyHosts}}<option>{{.}}</option>{{end}}</select><button type="submit">assign</button></form>{{else if or .Names.DDNS .Names.Proxy}} <span class="muted" title="an admin reaches everything">(unused while admin)</span>{{end}}</td>
-<td>{{if .Client}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="unlink"><span class="mono">{{.Client}}</span><button type="submit" title="unlink: later orders of this customer no longer reach this login">×</button></form>{{else if eq .Role "user"}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="link"><input name="client" placeholder="whmcs:842" size="11" class="mono"><button type="submit" title="this login is that customer's: their next orders (mydns) add zones to it">link</button></form>{{else}}<span class="muted">—</span>{{end}}</td>
-<td>
-<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="role">
-<select name="role"><option value="admin" {{if eq .Role "admin"}}selected{{end}}>admin</option><option value="user" {{if eq .Role "user"}}selected{{end}}>user</option></select><button type="submit">set role</button></form>
-<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
-{{if .Disabled}}<input type="hidden" name="op" value="enable"><button type="submit">enable</button>{{else}}<input type="hidden" name="op" value="disable"><button type="submit">disable</button>{{end}}</form>
-<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="passwd">
-<input name="pass" type="password" placeholder="new password" autocomplete="new-password"><button type="submit">reset</button></form>
-{{if .MFA}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="mfareset"><button class="danger" type="submit" title="remove their authenticator, recovery codes and passkeys (lost phone)">reset MFA</button></form>{{end}}
-<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="del"><button class="danger" type="submit">delete</button></form>
-</td></tr>{{end}}
-</table></div>
-<div class="card"><form method="post" action="/users">
+<td class="muted nowrap">{{.Created}}</td>
+<td><div class="chips-row">
+{{range .Zones}}<form class="chip" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="zone" value="{{.}}"><span title="zone">{{.}}</span><button class="x" type="submit" title="revoke" aria-label="Revoke zone {{.}} from {{$u}}">×</button></form>
+{{end}}{{range .Names.DDNS}}<form class="chip ddns" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="ddns"><input type="hidden" name="item" value="{{.}}"><span title="DynDNS name">{{.}}</span><button class="x" type="submit" title="revoke" aria-label="Revoke DynDNS name {{.}} from {{$u}}">×</button></form>
+{{end}}{{range .Names.Proxy}}<form class="chip proxy" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="proxy"><input type="hidden" name="item" value="{{.}}"><span title="proxy host">⇄ {{.}}</span><button class="x" type="submit" title="revoke" aria-label="Revoke proxy host {{.}} from {{$u}}">×</button></form>
+{{end}}{{if eq .Role "admin"}}<span class="muted" title="an admin reaches every zone, name and proxy host">{{if or .Zones .Names.DDNS .Names.Proxy}}(unused while admin){{else}}everything (admin){{end}}</span>{{else if not (or .Zones .Names.DDNS .Names.Proxy)}}<span class="muted">nothing yet</span>{{end}}
+</div></td>
+<td>{{if .Client}}<form class="chip" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="unlink"><span>{{.Client}}</span><button class="x" type="submit" title="unlink: later orders of this customer no longer reach this login" aria-label="Unlink customer {{.Client}} from {{.Name}}">×</button></form>{{else}}<span class="muted">—</span>{{end}}</td>
+<td class="acts"><details class="menu" name="user-actions"><summary class="btn ghost sm">Actions<span class="sr"> for {{.Name}}</span> ▾</summary>
+<div class="menu-body umenu">
+<div class="label">Access</div>
+<form class="mrow" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="grant"><input name="zone" placeholder="zone" aria-label="Zone to grant to {{.Name}}"><button class="ghost sm" type="submit">Grant</button></form>
+{{if eq .Role "user"}}<form class="mrow" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="assign"><input type="hidden" name="kind" value="ddns"><select name="item" aria-label="DynDNS name to assign to {{.Name}}"><option value="">DynDNS name…</option>{{range $.DDNSNames}}<option>{{.}}</option>{{end}}</select><button class="ghost sm" type="submit">Assign</button></form>
+<form class="mrow" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="assign"><input type="hidden" name="kind" value="proxy"><select name="item" aria-label="Proxy host to assign to {{.Name}}"><option value="">proxy host…</option>{{range $.ProxyHosts}}<option>{{.}}</option>{{end}}</select><button class="ghost sm" type="submit">Assign</button></form>
+{{if not .Client}}<form class="mrow" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="link"><input name="client" placeholder="customer, e.g. whmcs:842" class="mono" aria-label="Billing customer to link to {{.Name}}"><button class="ghost sm" type="submit" title="this login is that customer's: their next orders (mydns) add zones to it">Link</button></form>{{end}}
+{{else}}<div class="muted hint">An admin reaches every zone and name; DynDNS names, proxy hosts and a customer are for user logins.</div>{{end}}
+<hr>
+<div class="label">Account</div>
+<form class="mrow" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="role"><select name="role" aria-label="Role of {{.Name}}"><option value="admin" {{if eq .Role "admin"}}selected{{end}}>admin</option><option value="user" {{if eq .Role "user"}}selected{{end}}>user</option></select><button class="ghost sm" type="submit">Set role</button></form>
+<form class="mrow" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="passwd"><input name="pass" type="password" placeholder="new password" autocomplete="new-password" aria-label="New password for {{.Name}}"><button class="ghost sm" type="submit">Reset</button></form>
+<div class="mrow">
+<form method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">{{if .Disabled}}<input type="hidden" name="op" value="enable"><button class="ghost sm" type="submit">Enable login</button>{{else}}<input type="hidden" name="op" value="disable"><button class="ghost sm" type="submit">Disable login</button>{{end}}</form>
+{{if .MFA}}<form method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="mfareset"><button class="danger sm" type="submit" title="remove their authenticator, recovery codes and passkeys (lost phone)">Reset MFA</button></form>{{end}}
+</div>
+<hr>
+<form class="mrow spread" method="post" action="/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="del"><span class="muted hint">Asks again before it deletes.</span><button class="danger sm" type="submit">Delete user…</button></form>
+</div></details></td>
+</tr>{{end}}
+</tbody></table></div>
+<div class="card" id="add"><h3>Add a user</h3><form method="post" action="/users" class="row">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="op" value="add">
-<label>user</label> <input name="name" autocomplete="off">
-<label>password</label> <input name="pass" type="password" autocomplete="new-password">
-<label>role</label> <select name="role"><option value="user">user</option><option value="admin">admin</option></select>
+<div><label for="add-name">user</label><input id="add-name" name="name" autocomplete="off"></div>
+<div><label for="add-pass">password</label><input id="add-pass" name="pass" type="password" autocomplete="new-password"></div>
+<div><label for="add-role">role</label><select id="add-role" name="role"><option value="user">user</option><option value="admin">admin</option></select></div>
 <button type="submit">add user</button>
 </form>
 <div class="muted" style="font-size:.72rem;margin-top:.6rem">An <b>admin</b> can do everything. A <b>user</b> manages only the zones granted to it — view, history, record edits, restore, and the DDNS tokens in those zones — plus their own password; nothing server-wide. A grant is one zone, not its subzones. Changing a role, password or state ends that user's sessions.</div>
@@ -372,7 +388,7 @@ const userPages = `
 {{range .Tokens}}<tr><td><b>{{.Name}}</b></td><td class="muted">{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{$s}}{{end}}</td>
 <td class="muted">{{if .AllowNets}}{{range $i, $n := .AllowNets}}{{if $i}}, {{end}}{{$n}}{{end}}{{else}}anywhere{{end}}</td>
 <td>{{if .Expired}}<span class="warn">{{.Expires}} (expired)</span>{{else}}{{.Expires}}{{end}}</td><td class="muted">{{.LastUsed}}</td>
-<td><form method="post" action="/account/apitoken" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="id" value="{{.ID}}"><button class="danger" type="submit">revoke</button></form></td></tr>
+<td><form method="post" action="/account/apitoken" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="id" value="{{.ID}}"><button class="danger sm" type="submit">revoke</button></form></td></tr>
 {{else}}<tr><td colspan="6" class="muted">(no API tokens)</td></tr>{{end}}
 </table></div>
 <div class="card"><form method="post" action="/account/apitoken">
