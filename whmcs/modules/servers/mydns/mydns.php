@@ -317,7 +317,8 @@ function mydns_ClientArea(array $params)
             'mydnsLogin' => mydns_param($params, 'username'),
             'mydnsLoginUrl' => $panel . '/login',
             // the service password is the login's only on the service that made it
-            'mydnsPassword' => mydns_login_reused($params) ? '' : (string) (isset($params['password']) ? $params['password'] : ''),
+            'mydnsReused' => ($reused = mydns_login_reused($params)),
+            'mydnsPassword' => $reused ? '' : (string) (isset($params['password']) ? $params['password'] : ''),
             'mydnsNS' => preg_split('/[\s,]+/', mydns_param($params, 'configoption1') !== '' ? mydns_param($params, 'configoption1') : 'ns1.myip.gr ns2.myip.gr ns3.myip.gr', -1, PREG_SPLIT_NO_EMPTY),
             'mydnsPanel' => $panel,
             'mydnsZoneUrl' => $panel . '/zone?name=' . rawurlencode($domain),
