@@ -30,8 +30,13 @@ func TestUserDelPurgesBeforeDeletingTheLogin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not deleted") {
 		t.Fatalf("UserDel with a failing purge: %v", err)
 	}
-	if _, err := s.Accounts.Get("dee"); err != nil {
+	if u, err := s.Accounts.Get("dee"); err != nil {
 		t.Fatalf("login gone although its data wasn't purged: %v", err)
+	} else if u.Active {
+		t.Fatal("login left active: it could add rows the purge never sees")
+	}
+	if _, _, ok := s.Lookup("dee"); ok {
+		t.Fatal("a half-deleted login still resolves")
 	}
 	if z, _ := st.GrantsFor("dee"); len(z) != 1 {
 		t.Fatalf("grants: %v", z)
@@ -76,10 +81,17 @@ func TestUserDelPurgesEverySpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	found := false
 	for _, u := range us {
-		if u.Name == "Bob" && len(u.Zones) != 2 {
-			t.Fatalf("users page zones for Bob: %v", u.Zones)
+		if u.Name == "Bob" {
+			found = true
+			if len(u.Zones) != 2 {
+				t.Fatalf("users page zones for Bob: %v", u.Zones)
+			}
 		}
+	}
+	if !found {
+		t.Fatalf("Bob not on the users page: %+v", us)
 	}
 	// the login sees its records whatever the spelling of its session name
 	bob := Actor{User: "bob", Role: RoleUser}

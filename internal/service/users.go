@@ -349,8 +349,9 @@ func (s *Service) UserResetMFA(a Actor, name string) error {
 // left the grants, records and tokens of a login that no longer existed,
 // out of sight of the users page — and a later login of the same name (in
 // any letter case: goauth matches names case-insensitively) would inherit
-// them. Now a failure leaves the login in place, still listed, and running
-// UserDel again finishes the job (the purge is idempotent).
+// them. The login is disabled before the purge so it can't add rows in
+// between. A failure leaves it in place, disabled and still listed, and
+// running UserDel again finishes the job (the purge is idempotent).
 func (s *Service) UserDel(a Actor, name string) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
@@ -364,13 +365,22 @@ func (s *Service) UserDel(a Actor, name string) error {
 	if err := s.guardAdminLoss(a, u, "delete"); err != nil {
 		return err
 	}
+	// Disabled first: goauth ends its sessions and Lookup refuses it, so the
+	// login can't add a DDNS record or an API token between the purge and
+	// the delete (rows the purge would never see).
+	if u.Active {
+		if err := s.Accounts.SetActive(u.Name, false); err != nil {
+			return fmt.Errorf("user %q not deleted: disabling it failed: %w", u.Name, err)
+		}
+	}
 	if err := s.store.PurgeUser(u.Name); err != nil {
-		return fmt.Errorf("user %q not deleted: removing its grants, DDNS records and API tokens failed: %w", u.Name, err)
+		s.Audit(a, "user-del-incomplete name=%s step=purge err=%q", u.Name, err.Error())
+		return fmt.Errorf("user %q not deleted (left disabled): removing its grants, DDNS records and API tokens failed: %w", u.Name, err)
 	}
 	if err := s.Accounts.Delete(u.Name); err != nil {
-		// its goddns data is gone already: the login is left with nothing,
-		// and deleting it again finishes the job
-		s.Audit(a, "user-del-incomplete name=%s err=%q", u.Name, err.Error())
+		// its goddns data is gone already: the login is left disabled with
+		// nothing, and deleting it again finishes the job
+		s.Audit(a, "user-del-incomplete name=%s step=login err=%q", u.Name, err.Error())
 		return fmt.Errorf("user %q: its grants, DDNS records and API tokens were removed, but deleting the login failed (run the delete again): %w", u.Name, err)
 	}
 	s.Audit(a, "user-del name=%s", u.Name)
