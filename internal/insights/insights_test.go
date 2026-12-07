@@ -106,10 +106,13 @@ func world(records map[string][]string) fakeNet {
 	}
 }
 
+// checker runs on the fake network. Its servers sit in documentation ranges,
+// which the guard refuses; the tests open it for them (not for 10/8).
 func checker(n fakeNet) *Checker {
 	return &Checker{Resolver: "res:53", Roots: []string{"198.41.0.4:53"}, Exchange: n.exchange,
-		Dial: func(ctx context.Context, addr string) (net.Conn, error) { return nil, fmt.Errorf("no TLS here") },
-		Now:  time.Now, Timeout: time.Second}
+		Allowed: func(ip net.IP) bool { return !ip.IsPrivate() && !ip.IsLoopback() },
+		Dial:    func(ctx context.Context, addr string) (net.Conn, error) { return nil, fmt.Errorf("no TLS here") },
+		Now:     time.Now, Timeout: time.Second}
 }
 
 func find(r *Report, title string) *Check {
@@ -286,5 +289,38 @@ func TestCerts(t *testing.T) {
 	certs = c.certs(context.Background(), "example.com", "mx.other.test")
 	if dialed || len(certs) != 1 || certs[0].State != Info || !strings.Contains(certs[0].Note, "private or reserved address") {
 		t.Errorf("guard: dialed=%v %+v", dialed, certs)
+	}
+}
+
+// A nameserver glued to a private address is reported and never asked.
+func TestPrivateNameserver(t *testing.T) {
+	n := world(map[string][]string{"ns2.example.net./A": {"ns2.example.net. 300 IN A 10.0.0.53"}})
+	var asked []string
+	inner := n.exchange
+	c := checker(n)
+	c.Exchange = func(ctx context.Context, m *dns.Msg, addr string, tcp bool) (*dns.Msg, error) {
+		asked = append(asked, addr)
+		return inner(ctx, m, addr, tcp)
+	}
+	r := c.Run(context.Background(), "example.com")
+	for _, a := range asked {
+		if strings.HasPrefix(a, "10.") {
+			t.Fatalf("asked %s", a)
+		}
+	}
+	if ch := find(r, "Nameservers' addresses"); ch == nil || ch.State != Err || !strings.Contains(ch.Detail, "ns2.example.net (10.0.0.53)") {
+		t.Fatalf("private ns: %+v", ch)
+	}
+	// with the default guard, even the documentation-range servers aren't asked
+	c.Allowed = nil
+	asked = nil
+	r = c.Run(context.Background(), "example.com")
+	for _, a := range asked {
+		if a != "198.41.0.4:53" && a != "res:53" {
+			t.Fatalf("default guard asked %s", a)
+		}
+	}
+	if ch := find(r, "Delegation"); ch == nil || ch.State != Err || !strings.Contains(ch.Detail, "private or reserved") {
+		t.Fatalf("default guard: %+v", r.Groups)
 	}
 }

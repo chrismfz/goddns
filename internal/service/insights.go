@@ -21,14 +21,26 @@ type InsightsResult struct {
 const insightsTTL = 10 * time.Minute
 
 type insightsCache struct {
-	mu sync.Mutex
-	m  map[string]*insights.Report
+	mu       sync.Mutex
+	m        map[string]*insights.Report
+	inflight map[string]*insightsCall // a check running now, per domain
+	fresh    map[string]time.Time     // login|domain → its last fresh check
 }
 
+type insightsCall struct {
+	done chan struct{}
+	r    *insights.Report
+}
+
+// freshEvery: how often one login may re-check one domain past the cache.
+const freshEvery = time.Minute
+
 // Insights checks domain (see package insights) for a signed-in admin or
-// user. A report younger than insightsTTL is reused unless fresh is set.
-// Read-only: DNS queries and TLS handshakes, nothing written, so not audited;
-// each check is logged for abuse tracing.
+// user. A report younger than insightsTTL is reused unless fresh is set (at
+// most once a minute per login and domain); requests for a domain being
+// checked wait for that check instead of starting another. Read-only: DNS
+// queries and TLS handshakes, nothing written, so not audited; each check is
+// logged for abuse tracing.
 func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult, error) {
 	if a.Role != RoleAdmin && a.Role != RoleUser {
 		return nil, ErrForbidden
@@ -38,35 +50,63 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 		return nil, invalid("%v", err)
 	}
 	cfg := s.cfg()
-	s.insightsOnce.Do(func() { s.insights = &insightsCache{m: map[string]*insights.Report{}} })
+	s.insightsOnce.Do(func() {
+		s.insights = &insightsCache{m: map[string]*insights.Report{}, inflight: map[string]*insightsCall{}, fresh: map[string]time.Time{}}
+	})
 	c := s.insights
+	key := a.User + "|" + d
+	out := &InsightsResult{}
+
 	c.mu.Lock()
 	r, ok := c.m[d]
-	c.mu.Unlock()
-	out := &InsightsResult{}
-	if ok && !fresh && time.Since(r.At) < insightsTTL {
+	if fresh && time.Since(c.fresh[key]) < freshEvery {
+		fresh = false // re-checked a moment ago: the report is that fresh
+	}
+	switch call := c.inflight[d]; {
+	case ok && !fresh && time.Since(r.At) < insightsTTL:
+		c.mu.Unlock()
 		out.Report, out.Cached = r, true
-	} else {
+	case call != nil:
+		c.mu.Unlock()
+		<-call.done
+		out.Report = call.r
+	default:
+		call := &insightsCall{done: make(chan struct{})}
+		c.inflight[d] = call
+		if fresh {
+			c.fresh[key] = time.Now()
+		}
+		c.mu.Unlock()
+
 		ch := s.Checker
 		if ch == nil {
 			ch = func() *insights.Checker { return insights.New(server(cfg)) }
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		defer cancel()
 		r = ch().Run(ctx, d)
+		cancel()
 		logf := s.Logf
 		if logf == nil {
 			logf = log.Printf
 		}
 		logf("insights user=%s peer=%s domain=%s errors=%d warnings=%d", auditSafe(a.User), auditSafe(a.Peer), d, r.Errors, r.Warnings)
+
 		c.mu.Lock()
-		for k, v := range c.m { // keep the cache small: drop what's stale
+		for k, v := range c.m { // keep the maps small: drop what's stale
 			if time.Since(v.At) >= insightsTTL {
 				delete(c.m, k)
 			}
 		}
+		for k, t := range c.fresh {
+			if time.Since(t) >= freshEvery {
+				delete(c.fresh, k)
+			}
+		}
 		c.m[d] = r
+		call.r = r
+		delete(c.inflight, d)
 		c.mu.Unlock()
+		close(call.done)
 		out.Report = r
 	}
 	// served here? (only said to someone who may open the zone)

@@ -241,7 +241,9 @@ func (c *Checker) Run(ctx context.Context, domain string) *Report {
 		}
 	}
 	for _, ct := range r.Certs {
-		count(ct.State)
+		if ct.State != Info {
+			count(ct.State)
+		}
 	}
 	return r
 }

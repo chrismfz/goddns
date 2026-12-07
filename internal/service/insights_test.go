@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 
@@ -49,6 +51,10 @@ func TestInsights(t *testing.T) {
 	if r, _ := s.Insights(who, "example.com", true); r.Cached || runs != 2 {
 		t.Fatalf("fresh: %+v runs=%d", r, runs)
 	}
+	// again within the minute: the report just made
+	if r, _ := s.Insights(who, "example.com", true); !r.Cached || runs != 2 {
+		t.Fatalf("throttled fresh: %+v runs=%d", r, runs)
+	}
 	// a user may check any domain, but "served here" only for a granted zone
 	s.UserAdd(who, "ann", "annpass1234", RoleUser)
 	if r, err := s.Insights(Actor{User: "ann", Role: RoleUser}, "example.com", false); err != nil || r.ServedHere != "" {
@@ -57,5 +63,35 @@ func TestInsights(t *testing.T) {
 	s.Grant(who, "ann", "example.com")
 	if r, _ := s.Insights(Actor{User: "ann", Role: RoleUser}, "example.com", false); r.ServedHere != "example.com" {
 		t.Fatalf("granted user: %+v", r)
+	}
+}
+
+// Requests for a domain being checked wait for that check.
+func TestInsightsOnce(t *testing.T) {
+	s, _, _, _ := newSvc(t, "")
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil }
+	var mu sync.Mutex
+	runs := 0
+	release := make(chan struct{})
+	s.Checker = func() *insights.Checker {
+		mu.Lock()
+		runs++
+		mu.Unlock()
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(context.Context, *dns.Msg, string, bool) (*dns.Msg, error) {
+				<-release
+				return nil, errors.New("offline")
+			}}
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.Insights(who, "example.org", false) }()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if runs != 1 {
+		t.Fatalf("runs: %d", runs)
 	}
 }

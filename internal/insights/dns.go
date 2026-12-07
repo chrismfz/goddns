@@ -15,6 +15,9 @@ import (
 // query asks addr directly (no recursion), over UDP, retrying over TCP when
 // the answer is truncated.
 func (c *Checker) query(ctx context.Context, addr, name string, t uint16, rd bool) (*dns.Msg, error) {
+	if !c.mayAsk(addr) {
+		return nil, errPrivate
+	}
 	m := new(dns.Msg)
 	m.SetQuestion(dns.Fqdn(name), t)
 	m.RecursionDesired = rd
@@ -29,6 +32,37 @@ func (c *Checker) query(ctx context.Context, addr, name string, t uint16, rd boo
 		err = fmt.Errorf("no answer")
 	}
 	return r, err
+}
+
+// errPrivate: the server's address is private or reserved, so it isn't asked.
+var errPrivate = fmt.Errorf("private or reserved address: not asked")
+
+// mayAsk: may a query go to addr? The configured resolver and root servers
+// always; any other server (a domain's nameservers, from glue or DNS) only
+// at a public address, like the TLS probes, so a domain can't make this
+// host query its own or private networks.
+func (c *Checker) mayAsk(addr string) bool {
+	if addr == c.Resolver {
+		return true
+	}
+	for _, r := range c.Roots {
+		if addr == r {
+			return true
+		}
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	allowed := c.Allowed
+	if allowed == nil {
+		allowed = PublicIP
+	}
+	return allowed(ip)
 }
 
 // lookup is a recursive lookup through the resolver: the answer's records of
@@ -82,11 +116,20 @@ func (c *Checker) delegation(ctx context.Context, domain string) (*Delegation, [
 	for step := 0; step < 10; step++ {
 		var r *dns.Msg
 		var asked string
+		private := 0
 		for _, s := range servers {
+			if !c.mayAsk(s) {
+				private++
+				continue
+			}
 			if m, err := c.query(ctx, s, fq, dns.TypeNS, false); err == nil {
 				r, asked = m, s
 				break
 			}
+		}
+		if r == nil && private == len(servers) {
+			return nil, []Check{{Group: GParent, State: Err, Title: "Delegation",
+				Detail: fmt.Sprintf("the %s servers are at private or reserved addresses: not asked from here", zone)}}
 		}
 		if r == nil {
 			return nil, []Check{{Group: GParent, State: Err, Title: "Delegation",
@@ -205,7 +248,11 @@ func (c *Checker) probeNameservers(ctx context.Context, domain string, d *Delega
 		v4 := 0
 		for _, ip := range ips {
 			if net.ParseIP(ip).To4() != nil {
-				targets = append(targets, nsProbe{Name: n, Addr: ip})
+				p := nsProbe{Name: n, Addr: ip}
+				if !c.mayAsk(net.JoinHostPort(ip, "53")) {
+					p.Err = "private"
+				}
+				targets = append(targets, p)
 				v4++
 			}
 		}
@@ -215,7 +262,7 @@ func (c *Checker) probeNameservers(ctx context.Context, domain string, d *Delega
 	}
 	var wg sync.WaitGroup
 	for i := range targets {
-		if targets[i].Addr == "" {
+		if targets[i].Addr == "" || targets[i].Err == "private" {
 			continue
 		}
 		wg.Add(1)
@@ -273,7 +320,7 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 		add(Err, "Glue", "the parent sends no address for "+strings.Join(noGlue, ", ")+", which is inside "+domain+": nobody can find it", "register glue (the nameserver's IP) at the registrar")
 	}
 
-	var lame, down, noTCP, recursive []string
+	var lame, down, noTCP, recursive, private []string
 	serials := map[uint32][]string{}
 	atZone := map[string]bool{}
 	answered := 0
@@ -283,6 +330,9 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 			label += " (" + p.Addr + ")"
 		}
 		switch {
+		case p.Err == "private":
+			private = append(private, label)
+			continue
 		case p.Addr == "" || p.Err == "no answer":
 			down = append(down, label)
 			continue
@@ -302,10 +352,13 @@ func (c *Checker) nsChecks(domain string, d *Delegation, probes []nsProbe) []Che
 			atZone[n] = true
 		}
 	}
+	if len(private) > 0 {
+		add(Err, "Nameservers' addresses", strings.Join(private, ", ")+" is a private or reserved address: nobody on the internet can reach it (not asked from here)", "point the nameserver at a public address")
+	}
 	switch {
 	case len(down) > 0:
 		add(Err, "Nameservers answer", "no answer from "+strings.Join(down, ", "), "")
-	case len(lame) > 0:
+	case len(lame) > 0, answered == 0:
 	default:
 		add(OK, "Nameservers answer", fmt.Sprintf("all %d answer authoritatively", answered), "")
 	}
