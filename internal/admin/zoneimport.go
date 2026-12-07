@@ -35,6 +35,8 @@ func importFile(r *http.Request) ([]byte, error) {
 				return b, nil
 			}
 		}
+	} else if err := r.ParseForm(); err != nil {
+		return nil, err
 	}
 	return []byte(r.FormValue("data")), nil
 }
@@ -253,18 +255,18 @@ const zoneImportPages = `
 <div class="tile"><span class="t-k">Records in the file</span><span class="t-v">{{.Total}}</span><span class="t-s">{{len .F.Records}} lines read</span></div>
 <div class="tile"><span class="t-k">Ticked</span><span class="t-v ok">{{.Kept}}</span><span class="t-s">untick what shouldn't come along</span></div>
 <div class="tile"><span class="t-k">Flagged</span><span class="t-v {{if .Flagged}}warn{{end}}">{{if .Flagged}}▲ {{end}}{{.Flagged}}</span><span class="t-s">old server, panel names</span></div>
-<div class="tile"><span class="t-k">Kept by goddns</span><span class="t-v">{{.Replaced}}</span><span class="t-s">SOA, NS, DNSSEC</span></div>
+<div class="tile"><span class="t-k">Kept by goddns</span><span class="t-v">{{.Replaced}}</span><span class="t-s">SOA, NS, DNSSEC, other zones</span></div>
 </div>
 
 {{if .R.CheckErr}}<div class="note err">✗ {{.R.CheckErr}}<br><span style="font-size:13px">Nothing can be written as it is: untick the record(s) and check again, or fix the file.</span></div>{{end}}
-{{if .F.OldIPs}}<div class="note warn">▲ <b>{{.Flagged}} record{{if ne .Flagged 1}}s{{end}} point{{if eq .Flagged 1}}s{{end}} at the server this zone comes from</b> ({{range $i, $ip := .F.OldIPs}}{{if $i}}, {{end}}<span class="mono">{{$ip}}</span>{{end}}). If that hosting is going away, those names will point at nothing. cPanel's own names are unticked for you; the site, MX, SPF and DKIM are kept so nothing changes the moment you switch — edit them once the new hosts are ready.</div>{{end}}
+{{if .F.OldIPs}}<div class="note warn">▲ <b>{{.Flagged}} record{{if ne .Flagged 1}}s are{{else}} is{{end}} left over from the server this zone comes from</b> ({{range $i, $ip := .F.OldIPs}}{{if $i}}, {{end}}<span class="mono">{{$ip}}</span>{{end}}): they point at it, name it (SPF) or are cPanel's own. If that hosting is going away, those names will point at nothing. cPanel's own names are unticked for you; the site, MX, SPF and DKIM are kept so nothing changes the moment you switch — edit them once the new hosts are ready.</div>{{end}}
 
 <div class="card" style="padding:0;overflow:auto">
 <table class="imp"><thead><tr><th><span class="sr">Import</span></th><th>Name</th><th>Type</th><th>Data</th><th>Flag</th><th>Note</th></tr></thead><tbody>
 {{range .F.Records}}<tr class="{{if or (eq .Flag "old") (eq .Flag "panel")}}flag{{end}} {{if not .Importable}}off{{end}}">
 <td>{{if .Importable}}<input type="checkbox" name="keep" value="{{.ID}}" {{if index $.R.Keep .ID}}checked{{end}} aria-label="import {{.Name}} {{.Type}}">{{end}}</td>
 <td class="mono">{{.Name}}</td><td class="mono">{{.Type}}</td><td class="mono imp-data">{{.Data}}</td>
-<td>{{if eq .Flag "old"}}<span class="badge warn">▲ old server</span>{{else if eq .Flag "panel"}}<span class="badge warn">▲ cPanel only</span>{{else if or (eq .Flag "replaced") (eq .Flag "dnssec")}}<span class="badge">kept by goddns</span>{{end}}</td>
+<td>{{if eq .Flag "old"}}<span class="badge warn">▲ old server</span>{{else if eq .Flag "panel"}}<span class="badge warn">▲ cPanel only</span>{{else if or (eq .Flag "replaced") (eq .Flag "dnssec")}}<span class="badge">kept by goddns</span>{{else if eq .Flag "other"}}<span class="badge">another zone</span>{{end}}</td>
 <td class="muted">{{.Note}}</td></tr>{{end}}
 </tbody></table></div>
 

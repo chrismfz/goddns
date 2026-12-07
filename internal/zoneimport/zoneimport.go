@@ -27,6 +27,7 @@ const (
 	FlagPanel    = "panel"    // a cPanel-only name: nothing to reach once the account is gone
 	FlagOld      = "old"      // points at (or names) the old server
 	FlagDNSSEC   = "dnssec"   // a signature or key: BIND signs, never imported
+	FlagOther    = "other"    // belongs to another zone served here: never imported into this one
 )
 
 // Record is one record of the file and what the import would do with it.
@@ -44,15 +45,14 @@ type Record struct {
 
 // Importable: a record the import can write (not SOA, apex NS or DNSSEC).
 func (r Record) Importable() bool {
-	return r.Flag != FlagReplaced && r.Flag != FlagDNSSEC
+	return r.Flag != FlagReplaced && r.Flag != FlagDNSSEC && r.Flag != FlagOther
 }
 
 // File is a parsed zone file.
 type File struct {
-	Zone     string // the zone, lower case, no trailing dot
-	Records  []Record
-	OldIPs   []string // the old server's addresses (what the panel names point at)
-	Problems []string // what makes the file unusable as it is (CNAME clashes)
+	Zone    string // the zone, lower case, no trailing dot
+	Records []Record
+	OldIPs  []string // the old server's addresses (what the panel names point at)
 }
 
 // Counts of the file, for the summary.
@@ -81,7 +81,7 @@ var panelTXT = []string{"_cpanel-dcv-test-record"}
 
 // Parse reads data as the zone file of zone. A name outside zone, $INCLUDE,
 // a parse error or more than the limits refuse the whole file; CNAME clashes
-// are listed in Problems (the file parses, but can't be imported as it is).
+// among the ticked records are ProblemsFor's.
 func Parse(zone string, data []byte) (*File, error) {
 	zone = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zone)), ".")
 	if zone == "" {
@@ -122,7 +122,6 @@ func Parse(zone string, data []byte) (*File, error) {
 		return nil, fmt.Errorf("no records in the file")
 	}
 	f.classify()
-	f.Problems = clashes(origin, f.Records)
 	return f, nil
 }
 
@@ -270,13 +269,15 @@ func spfNames(rr dns.RR, old map[string]bool) bool {
 	return false
 }
 
-// clashes: a CNAME at the apex, or a CNAME next to other data at one name
-// (RFC 1034 §3.6.2): BIND refuses either.
-func clashes(origin string, recs []Record) []string {
+// ProblemsFor is what keeps the ticked records (keep) from being imported:
+// a CNAME at the apex, or a CNAME next to other data at one name (RFC 1034
+// §3.6.2) — BIND refuses either. Unticking a record clears its clash.
+func (f *File) ProblemsFor(keep map[int]bool) []string {
+	origin := dns.Fqdn(f.Zone)
 	cname := map[string]bool{}
-	other := map[string]bool{}
-	for _, r := range recs {
-		if !r.Importable() && r.RR.Header().Rrtype != dns.TypeNS {
+	other := map[string]bool{origin: true} // the apex always has SOA and NS
+	for _, r := range f.Records {
+		if !r.Importable() || !keep[r.ID] {
 			continue
 		}
 		n := r.RR.Header().Name
@@ -302,6 +303,20 @@ func clashes(origin string, recs []Record) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// MarkOther flags the records owner says belong to another zone (a more
+// specific one served here): never imported into this zone.
+func (f *File) MarkOther(owner func(name string) string) {
+	for i := range f.Records {
+		r := &f.Records[i]
+		if !r.Importable() {
+			continue
+		}
+		if z := owner(r.RR.Header().Name); z != "" && z != f.Zone {
+			r.Flag, r.Keep, r.Note = FlagOther, false, "belongs to the zone "+z+", served here too: import it there"
+		}
+	}
 }
 
 // Selected is the importable records whose IDs are in keep.

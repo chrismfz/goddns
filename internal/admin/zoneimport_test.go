@@ -81,6 +81,9 @@ func TestZoneImportUI(t *testing.T) {
 	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "not in example") {
 		t.Fatalf("broken: %d %s", rr.Code, rr.Body.String())
 	}
+	if rr := do(h, "POST", "/zone/import", "127.0.0.1:1", map[string]string{"csrf": csrf, "name": "example", "mode": "add", "data": strings.Repeat("a", importBody)}, admin); rr.Code == http.StatusOK || !strings.Contains(rr.Body.String(), "at most") {
+		t.Fatalf("too big: %d %s", rr.Code, rr.Body.String())
+	}
 	if rr := do(h, "POST", "/zone/import", "127.0.0.1:1", map[string]string{"csrf": "nope", "name": "example", "mode": "add", "data": "x"}, admin); rr.Code != http.StatusBadRequest {
 		t.Fatalf("csrf: %d", rr.Code)
 	}

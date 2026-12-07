@@ -63,6 +63,16 @@ func (s *Service) ZoneImportNew(a Actor, zone string, ns []string, assignTo stri
 	if err := s.requireAdmin(a); err != nil {
 		return nil, err
 	}
+	if strings.Contains(zone, "/") { // a prefix: its reverse zone, as ZoneCreate would name it
+		zs, err := ReverseZones(zone)
+		if err != nil {
+			return nil, err
+		}
+		if len(zs) != 1 {
+			return nil, invalid("%s needs %d reverse zones — import each one by its name: %s", strings.TrimSpace(zone), len(zs), strings.Join(zs, ", "))
+		}
+		zone = zs[0]
+	}
 	f, err := ImportParse(zone, data)
 	if err != nil {
 		return nil, err
@@ -74,8 +84,11 @@ func (s *Service) ZoneImportNew(a Actor, zone string, ns []string, assignTo stri
 	for _, rr := range f.Selected(keep) {
 		out.Added = append(out.Added, rr.String())
 	}
-	if apply && len(f.Problems) > 0 {
-		return nil, invalid("the file can't be imported as it is: %s", strings.Join(f.Problems, "; "))
+	if probs := f.ProblemsFor(keep); len(probs) > 0 {
+		if apply {
+			return nil, invalid("the file can't be imported as it is: %s", strings.Join(probs, "; "))
+		}
+		out.CheckErr = strings.Join(probs, "; ")
 	}
 	if apply && len(out.Added) == 0 {
 		return nil, invalid("no records ticked: create an empty zone instead")
@@ -108,7 +121,7 @@ func (s *Service) ZoneImportNew(a Actor, zone string, ns []string, assignTo stri
 		}
 		break
 	}
-	s.Audit(a, "zone-import-failed zone=%s mode=new err=%q", f.Zone, werr.Error())
+	s.Audit(a, "zone-import-%s zone=%s mode=new err=%q", refusedOrFailed(werr), f.Zone, werr.Error())
 	out.Added = nil
 	out.Warning = fmt.Sprintf("the zone was created, but its records weren't written: %v — it is empty now; fix the file and import it into %s, or delete the zone", werr, f.Zone)
 	return out, nil
@@ -143,14 +156,20 @@ func (s *Service) ZoneImport(a Actor, zone string, data []byte, keep map[int]boo
 	if err != nil {
 		return nil, err
 	}
+	// a record of a more specific zone served here is that zone's
+	inv, err := s.inventory(s.cfg())
+	if err != nil {
+		return nil, err
+	}
+	f.MarkOther(func(name string) string { return ownerZone(inv, name) })
 	if keep == nil {
 		keep = f.Defaults()
 	}
-	if len(f.Problems) > 0 {
+	if probs := f.ProblemsFor(keep); len(probs) > 0 {
 		if apply {
-			return nil, invalid("the file can't be imported as it is: %s", strings.Join(f.Problems, "; "))
+			return nil, invalid("the file can't be imported as it is: %s", strings.Join(probs, "; "))
 		}
-		return &ImportResult{Zone: f.Zone, Mode: mode, File: f, Keep: keep, CheckErr: strings.Join(f.Problems, "; ")}, nil
+		return &ImportResult{Zone: f.Zone, Mode: mode, File: f, Keep: keep, CheckErr: strings.Join(probs, "; ")}, nil
 	}
 	return s.importInto(a, f, keep, mode, apply)
 }

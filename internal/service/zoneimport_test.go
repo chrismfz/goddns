@@ -192,6 +192,55 @@ func TestZoneImportNew(t *testing.T) {
 	}
 }
 
+// The new-zone check shows a clash before anything is created; the zone is
+// created but its records refused: the zone stays, empty, with a warning.
+func TestZoneImportNewProblems(t *testing.T) {
+	s, _, lines := zoneRig(t)
+	clash := []byte("www.shop.example.org. IN CNAME shop.example.org.\nwww.shop.example.org. IN A 192.0.2.1\n")
+	res, err := s.ZoneImportNew(who, "shop.example.org", nil, "", clash, nil, false)
+	if err != nil || !strings.Contains(res.CheckErr, "CNAME") {
+		t.Fatalf("preview: %+v %v", res, err)
+	}
+	if _, err := s.ZoneImportNew(who, "shop.example.org", nil, "", clash, nil, true); !IsInvalid(err) {
+		t.Fatalf("apply: %v", err)
+	}
+	// unticked (record 2): no problem left
+	if res, err := s.ZoneImportNew(who, "shop.example.org", nil, "", clash, map[int]bool{1: true}, false); err != nil || res.CheckErr != "" {
+		t.Fatalf("unticked: %+v %v", res, err)
+	}
+	// a prefix: parsed as its reverse zone
+	res, err = s.ZoneImportNew(who, "192.0.2.0/24", nil, "", []byte("5 IN PTR host.example.org.\n"), nil, false)
+	if err != nil || res.Zone != "2.0.192.in-addr.arpa" || len(res.Added) != 1 || !strings.Contains(res.Added[0], "5.2.0.192.in-addr.arpa.") {
+		t.Fatalf("prefix: %+v %v", res, err)
+	}
+	// created, but the zone never becomes editable here: warning, audited
+	*lines = nil
+	res, err = s.ZoneImportNew(who, "shop.example.org", nil, "", []byte("www.shop.example.org. IN A 192.0.2.1\n"), nil, true)
+	if err != nil || !strings.Contains(res.Warning, "the zone was created") || res.Create == nil {
+		t.Fatalf("refused write: %+v %v", res, err)
+	}
+	a := strings.Join(*lines, "\n")
+	if !strings.Contains(a, "zone-create zone=shop.example.org") || !strings.Contains(a, "zone-import-") {
+		t.Fatalf("audit: %v", a)
+	}
+}
+
+func TestZoneImportOtherZone(t *testing.T) {
+	s, zp, _, _, _ := undoZone(t)
+	inv, _ := s.Inv(nil)
+	inv.Zones = append(inv.Zones, named.Zone{Name: "dyn.example", Type: "master", Path: "/x"})
+	res, err := s.ZoneImport(who, "example", []byte("shop.example. IN A 2.2.2.2\nh.dyn.example. IN A 3.3.3.3\n"), nil, ImportAdd, false)
+	if err != nil || len(res.Added) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, r := range res.File.Records {
+		if r.Name == "h.dyn" && (r.Keep || r.Importable()) {
+			t.Fatalf("child zone record importable: %+v", r)
+		}
+	}
+	_ = zp
+}
+
 func TestZoneExport(t *testing.T) {
 	s, _, first, _, _ := undoZone(t)
 	os.WriteFile(func() string { z, _ := s.Inv(nil); return z.Zones[0].Path }(), []byte("$ORIGIN example.\n$TTL 60\n@ IN SOA ns.example. host.example. 2 3 4 5 6\n@ IN NS ns.example.\nwww IN A 1.1.1.1\nt IN TXT \"=cmd()\"\nwww IN RRSIG A 13 2 60 20270101000000 20261201000000 1 example. AAAA\n"), 0o640)

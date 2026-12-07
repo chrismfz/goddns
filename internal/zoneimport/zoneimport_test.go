@@ -41,8 +41,8 @@ func TestParseCPanel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Zone != "example.com" || len(f.Problems) != 0 {
-		t.Fatalf("zone %q problems %v", f.Zone, f.Problems)
+	if p := f.ProblemsFor(f.Defaults()); f.Zone != "example.com" || len(p) != 0 {
+		t.Fatalf("zone %q problems %v", f.Zone, p)
 	}
 	if strings.Join(f.OldIPs, ",") != "192.0.2.202" {
 		t.Fatalf("old IPs %v", f.OldIPs)
@@ -141,7 +141,33 @@ func TestClashes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Problems) != 2 || !strings.Contains(f.Problems[0], "apex") || !strings.Contains(f.Problems[1], "www.example.com has a CNAME") {
-		t.Fatalf("problems %q", f.Problems)
+	keep := f.Defaults()
+	if p := f.ProblemsFor(keep); len(p) != 2 || !strings.Contains(p[0], "apex") || !strings.Contains(p[1], "www.example.com has a CNAME") {
+		t.Fatalf("problems %q", p)
+	}
+	// unticking the apex CNAME and www's A clears both
+	delete(keep, 1)
+	delete(keep, 3)
+	if p := f.ProblemsFor(keep); len(p) != 0 {
+		t.Fatalf("after unticking: %q", p)
+	}
+}
+
+func TestMarkOther(t *testing.T) {
+	f, err := Parse("example.com", []byte("www IN A 192.0.2.1\nx.dyn IN A 192.0.2.2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.MarkOther(func(name string) string {
+		if strings.HasSuffix(name, "dyn.example.com.") {
+			return "dyn.example.com"
+		}
+		return "example.com"
+	})
+	if r := byName(f, "x.dyn", "A"); r.Flag != FlagOther || r.Keep || r.Importable() {
+		t.Fatalf("child record: %+v", r)
+	}
+	if len(f.Selected(map[int]bool{1: true, 2: true})) != 1 {
+		t.Fatal("a child zone's record was selected")
 	}
 }
