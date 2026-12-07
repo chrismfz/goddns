@@ -70,7 +70,7 @@ const historyPages = `
 {{end}}{{range .Added}}<span class="add">+ {{pretty .}}</span>
 {{end}}</pre>
 {{if $.Editable}}<div class="tl-acts">
-<form class="inline" method="post" action="/zone/undo"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="ghost sm">Undo this change</button></form>
+{{if .Undoable}}<form class="inline" method="post" action="/zone/undo"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="ghost sm">Undo this change</button></form>{{else}}<span class="muted" style="font-size:12px;align-self:center">{{if .TTLOnly}}Only TTLs changed: edit them in the zone{{else}}Nothing here for Undo (another zone's records){{end}}</span>{{end}}
 <form class="inline" method="post" action="/zone/restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{$.Name}}"><input type="hidden" name="id" value="{{.PrevID}}"><button type="submit" class="ghost sm" title="the whole zone as it was before this change, later changes included">Restore the zone to before this</button></form>
 </div>{{end}}
 </li>{{else}}<li class="card muted">No changes recorded yet. The history records the zone whenever its serial changes.</li>{{end}}

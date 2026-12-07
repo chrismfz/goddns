@@ -7,6 +7,7 @@ import (
 
 	"github.com/miekg/dns"
 
+	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/ddns"
 	"github.com/chrismfz/goddns/internal/history"
 	"github.com/chrismfz/goddns/internal/named"
@@ -20,7 +21,31 @@ type Change struct {
 	ID, PrevID           int64
 	FromSerial, ToSerial uint32
 	At                   time.Time
-	Added, Removed       []string // zone-file lines, SOA dropped
+	Added, Removed       []string // zone-file lines, SOA and DNSSEC dropped
+	Undoable             bool     // Undo has records to move (not only TTLs or a child zone's)
+	TTLOnly              bool     // what changed is only TTLs (Undo leaves those)
+}
+
+// dnssecTypes are BIND's: re-signing changes them, which isn't an edit.
+var dnssecTypes = map[uint16]bool{dns.TypeRRSIG: true, dns.TypeNSEC: true, dns.TypeNSEC3: true, dns.TypeNSEC3PARAM: true,
+	dns.TypeDNSKEY: true, dns.TypeCDS: true, dns.TypeCDNSKEY: true}
+
+// changeLines is what a step of the history shows: the diff without the
+// SOA and DNSSEC lines BIND rewrites by itself (a signed zone re-signs
+// daily: those steps would bury the real edits).
+func changeLines(older, newer string) (added, removed []string) {
+	a, r := history.Diff(older, newer)
+	keep := func(lines []string) []string {
+		var out []string
+		for _, l := range history.DropSOA(lines) {
+			if rr, err := dns.NewRR(l); err == nil && rr != nil && dnssecTypes[rr.Header().Rrtype] {
+				continue
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+	return keep(a), keep(r)
 }
 
 // changesMax is how many changes the timeline shows.
@@ -37,6 +62,7 @@ func (s *Service) Changes(a Actor, zone string) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	inv, invErr := s.inventory(s.cfg())
 	var out []Change
 	var newer *store.Snapshot
 	for i := range snaps {
@@ -46,9 +72,14 @@ func (s *Service) Changes(a Actor, zone string) ([]Change, error) {
 			continue
 		}
 		if newer != nil {
-			added, removed := history.Diff(cur.Content, newer.Content)
+			added, removed := changeLines(cur.Content, newer.Content)
 			c := Change{ID: newer.ID, PrevID: cur.ID, FromSerial: cur.Serial, ToSerial: newer.Serial, At: newer.TakenAt,
-				Added: history.DropSOA(added), Removed: history.DropSOA(removed)}
+				Added: added, Removed: removed, Undoable: true}
+			if invErr == nil { // else Undo itself says what's wrong
+				ops, ttl, err := recordmut.UndoDelta(inv, zone, cur.Content, newer.Content)
+				c.Undoable = err == nil && len(ops) > 0
+				c.TTLOnly = err == nil && len(ops) == 0 && len(ttl) > 0
+			}
 			if len(c.Added)+len(c.Removed) > 0 {
 				out = append(out, c)
 			}
@@ -159,7 +190,7 @@ func (s *Service) Undo(a Actor, zone string, id int64, apply bool) (_ *UndoResul
 	// only on the zone it was checked against. (Re-adding a record that
 	// appeared meanwhile would be a no-op in RFC 2136.)
 	dyn := requireDeletes(ops)
-	ed := s.recordEditor(cfg)
+	ed := s.dynamicEditor(cfg)
 	if !apply {
 		res, err := ed.Preview(zone, dyn)
 		if err != nil {
@@ -176,6 +207,20 @@ func (s *Service) Undo(a Actor, zone string, id int64, apply bool) (_ *UndoResul
 	s.Audit(a, "record-undo zone=%s change=%d serial=%d→%d removed=%d added=%d key=%s pre-snapshot=%d",
 		zone, id, ch.FromSerial, ch.ToSerial, len(out.Removed), len(out.Added), res.Key, res.Snapshot)
 	return out, nil
+}
+
+// DynamicEditor is the RFC 2136 side of a write (recordmut.Editor); tests
+// stand one in through Service.DynEd.
+type DynamicEditor interface {
+	Preview(zone string, ops []ddns.Op) (*recordmut.Result, error)
+	Apply(zone string, ops []ddns.Op) (*recordmut.Result, error)
+}
+
+func (s *Service) dynamicEditor(cfg *config.Config) DynamicEditor {
+	if s.DynEd != nil {
+		return s.DynEd(cfg)
+	}
+	return s.recordEditor(cfg)
 }
 
 // requireDeletes puts a Require before each DelRR: recordmut turns it into
@@ -212,9 +257,9 @@ func (s *Service) changeByID(zone string, id int64) (Change, store.Snapshot, sto
 			if err != nil || !ok {
 				return Change{}, none, none, fmt.Errorf("read snapshot #%d: %v", snaps[i+1].ID, err)
 			}
-			added, removed := history.Diff(older.Content, newer.Content)
+			added, removed := changeLines(older.Content, newer.Content)
 			return Change{ID: id, PrevID: older.ID, FromSerial: older.Serial, ToSerial: newer.Serial, At: newer.TakenAt,
-				Added: history.DropSOA(added), Removed: history.DropSOA(removed)}, older, newer, nil
+				Added: added, Removed: removed}, older, newer, nil
 		}
 	}
 	return Change{}, none, none, invalid("change #%d is where %s's history starts: there is nothing before it to go back to", id, zone)

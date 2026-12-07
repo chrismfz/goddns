@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/ddns"
 	"github.com/chrismfz/goddns/internal/named"
+	"github.com/chrismfz/goddns/internal/recordmut"
 )
 
 // undoZone: an enabled static zone whose file is as change #2 left it, with
@@ -42,11 +44,22 @@ func undoZone(t *testing.T) (*Service, string, int64, int64, *[]string) {
 func TestChanges(t *testing.T) {
 	s, _, first, second, _ := undoZone(t)
 	s.store.SnapshotPut("example", 3, "example. 60 IN SOA ns.example. host.example. 3 3 4 5 6\nexample. 60 IN NS ns.example.\nwww.example. 60 IN A 1.1.1.1\nnew.example. 60 IN A 7.7.7.7\n", 50) // a serial bump only
+	base := "example. 60 IN SOA ns.example. host.example. %s 3 4 5 6\nexample. 60 IN NS ns.example.\nwww.example. %s IN A 1.1.1.1\nnew.example. 60 IN A 7.7.7.7\n"
+	// re-signing only: not a change worth a card
+	s.store.SnapshotPut("example", 4, fmt.Sprintf(base, "4", "60")+"www.example. 60 IN RRSIG A 13 2 60 20270101000000 20261201000000 1 example. AAAA\n", 50)
+	// a TTL-only change: a card, but nothing for Undo
+	ttl, _ := s.store.SnapshotPut("example", 5, fmt.Sprintf(base, "5", "3600")+"www.example. 60 IN RRSIG A 13 2 60 20270101000000 20261201000000 1 example. AAAA\n", 50)
 	cs, err := s.Changes(who, "example")
-	if err != nil || len(cs) != 1 {
+	if err != nil || len(cs) != 2 {
 		t.Fatalf("%+v %v", cs, err)
 	}
-	c := cs[0]
+	if cs[0].ID != ttl || cs[0].Undoable || !cs[0].TTLOnly {
+		t.Fatalf("ttl-only: %+v", cs[0])
+	}
+	c := cs[1]
+	if !c.Undoable || c.TTLOnly {
+		t.Fatalf("undoable: %+v", c)
+	}
 	if c.ID != second || c.PrevID != first || c.FromSerial != 1 || c.ToSerial != 2 ||
 		len(c.Added) != 1 || !strings.Contains(c.Added[0], "7.7.7.7") || len(c.Removed) != 1 || !strings.Contains(c.Removed[0], "9.9.9.9") {
 		t.Fatalf("%+v", c)
@@ -111,5 +124,58 @@ func TestUndoConflicts(t *testing.T) {
 	dyn := requireDeletes(ops)
 	if len(dyn) != 3 || dyn[0].Action != ddns.Require || dyn[1].Action != ddns.DelRR || dyn[2].Action != ddns.AddRR {
 		t.Fatalf("dynamic ops: %+v", dyn)
+	}
+}
+
+// A dynamic zone: one UPDATE that Requires each record it deletes; the
+// editor's "changed meanwhile" becomes a refusal.
+type stubDyn struct {
+	ops []ddns.Op
+	err error
+}
+
+func (d *stubDyn) Preview(zone string, ops []ddns.Op) (*recordmut.Result, error) {
+	return &recordmut.Result{Zone: zone, Key: "k"}, nil
+}
+func (d *stubDyn) Apply(zone string, ops []ddns.Op) (*recordmut.Result, error) {
+	d.ops = ops
+	if d.err != nil {
+		return nil, d.err
+	}
+	return &recordmut.Result{Zone: zone, Key: "k", Snapshot: 42}, nil
+}
+
+func TestUndoDynamic(t *testing.T) {
+	s, _, lines, _ := newSvc(t, "")
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example", Type: "master", Path: "/x/a", Dynamic: true}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	live := []dns.RR{mustNewRR(t, "example. 60 IN SOA ns.example. host.example. 2 3 4 5 6"), mustNewRR(t, "new.example. 60 IN A 7.7.7.7")}
+	s.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return live, nil }
+	s.store.SnapshotPut("example", 1, "example. 60 IN SOA ns.example. host.example. 1 3 4 5 6\nold.example. 60 IN A 9.9.9.9\n", 50)
+	id, _ := s.store.SnapshotPut("example", 2, "example. 60 IN SOA ns.example. host.example. 2 3 4 5 6\nnew.example. 60 IN A 7.7.7.7\n", 50)
+	ed := &stubDyn{}
+	s.DynEd = func(*config.Config) DynamicEditor { return ed }
+
+	res, err := s.Undo(who, "example", id, true)
+	if err != nil || res.Static || res.PreSnapshot != 42 || res.Key != "k" {
+		t.Fatalf("apply: %+v %v", res, err)
+	}
+	var got []string
+	for _, op := range ed.ops {
+		got = append(got, fmt.Sprintf("%d %s", op.Action, op.RR.Header().Name))
+	}
+	want := fmt.Sprintf("%d new.example.|%d new.example.|%d old.example.", ddns.Require, ddns.DelRR, ddns.AddRR)
+	if strings.Join(got, "|") != want {
+		t.Fatalf("update: %v", got)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "record-undo zone=example") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	ed.err = ddns.ErrChanged
+	if _, err := s.Undo(who, "example", id, true); !IsInvalid(err) || !strings.Contains(err.Error(), "changed meanwhile") {
+		t.Fatalf("changed meanwhile: %v", err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "record-undo-refused zone=example") {
+		t.Fatalf("refusal audit: %v", *lines)
 	}
 }
