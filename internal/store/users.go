@@ -164,6 +164,7 @@ func (s *Store) PurgeUser(name string) error {
 		`DELETE FROM records WHERE owner = ?`,
 		`DELETE FROM api_tokens WHERE user = ?`,
 		`DELETE FROM users WHERE name = ?`,
+		`DELETE FROM provision_logins WHERE login = ?`,
 	} {
 		if _, err := tx.Exec(q, name); err != nil {
 			return err

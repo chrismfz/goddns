@@ -1,0 +1,266 @@
+<?php
+
+/**
+ * mydns — WHMCS server module for goddns (DNS hosting).
+ *
+ * One thing only: when an order is accepted, make the customer's goddns login
+ * (once per WHMCS client) and the zone of the ordered domain, given to that
+ * login — POST /api/v1/provision. Everything else stays with staff on
+ * goddns: there is deliberately no Suspend, Unsuspend, Terminate,
+ * ChangePackage or ChangePassword here, so WHMCS can never delete, rename or
+ * switch off a zone (an unpaid invoice must not take a site's DNS down).
+ *
+ * goddns refuses (409) a login or zone that exists and isn't this client's:
+ * a login is never adopted, a zone never taken over. A retried order that
+ * finds both already in place is a success.
+ *
+ * Like the ngm module, this is a THIN consumer: map $params → a JSON body,
+ * POST it, classify the reply. The token (Server "Access Hash") carries only
+ * the goddns `provision` scope.
+ */
+
+if (!defined('WHMCS')) {
+    die('This file cannot be accessed directly');
+}
+
+use WHMCS\Database\Capsule;
+
+require_once __DIR__ . '/lib/Api.php';
+
+use MyDNS\WHMCS\Api;
+use MyDNS\WHMCS\ApiError;
+
+function mydns_MetaData()
+{
+    return array(
+        'DisplayName' => 'mydns (goddns DNS hosting)',
+        'APIVersion' => '1.1',
+        'RequiresServer' => true,
+        'DefaultNonSSLPort' => '80',
+        'DefaultSSLPort' => '443',
+    );
+}
+
+/**
+ * One product option: the nameservers the customer is told to use (what
+ * goddns puts in new zones, zone_ns). Display only.
+ */
+function mydns_ConfigOptions(array $params = array())
+{
+    return array(
+        'Nameservers' => array(
+            'Type' => 'text',
+            'Size' => '60',
+            'Default' => 'ns1.myip.gr ns2.myip.gr ns3.myip.gr',
+            'Description' => 'shown to the customer (space-separated); must match goddns zone_ns',
+        ),
+    );
+}
+
+function mydns_host(array $params)
+{
+    $h = isset($params['serverhostname']) ? trim((string) $params['serverhostname']) : '';
+    if ($h === '' && isset($params['serverip'])) {
+        $h = trim((string) $params['serverip']);
+    }
+    return $h;
+}
+
+/** The goddns admin UI, where the customer manages the zone. */
+function mydns_panel_url(array $params)
+{
+    return Api::origin(mydns_host($params));
+}
+
+function mydns_client(array $params, $timeout = 30)
+{
+    $token = '';
+    if (!empty($params['serveraccesshash'])) {
+        $token = $params['serveraccesshash'];
+    } elseif (!empty($params['serverpassword'])) {
+        $token = $params['serverpassword'];
+    }
+    return new Api(mydns_host($params), $token, $timeout);
+}
+
+function mydns_param(array $params, $key)
+{
+    return isset($params[$key]) ? trim((string) $params[$key]) : '';
+}
+
+function mydns_error(array $data, $fallback)
+{
+    if (isset($data['error']) && $data['error'] !== '') {
+        return 'mydns: ' . $data['error'];
+    }
+    return 'mydns: ' . $fallback;
+}
+
+/** logModuleCall with the token and passwords masked. */
+function mydns_log(array $params, $action, $request, $response, $trace = '')
+{
+    $secrets = array();
+    foreach (array('serveraccesshash', 'serverpassword', 'password') as $k) {
+        if (!empty($params[$k])) {
+            $secrets[] = $params[$k];
+        }
+    }
+    logModuleCall('mydns', $action, $request, $response, $trace, $secrets);
+}
+
+/**
+ * goddns login names: ^[a-z0-9][a-z0-9._-]{0,31}$. WHMCS usernames are often
+ * domain-derived and mixed-case: clean them before the create.
+ */
+function mydns_sanitize_login($raw)
+{
+    $u = strtolower((string) $raw);
+    $u = preg_replace('/[^a-z0-9._-]/', '', $u);
+    $u = ltrim($u, '._-');
+    if ($u === '') {
+        $u = 'u';
+    }
+    return substr($u, 0, 32);
+}
+
+/**
+ * The login of this client's other live mydns service, if any: one goddns
+ * login per WHMCS client, so a second domain lands next to the first.
+ */
+function mydns_client_login(array $params)
+{
+    $clientId = isset($params['userid']) ? (int) $params['userid'] : 0;
+    if ($clientId <= 0) {
+        return '';
+    }
+    try {
+        $row = Capsule::table('tblhosting')
+            ->join('tblproducts', 'tblproducts.id', '=', 'tblhosting.packageid')
+            ->where('tblproducts.servertype', 'mydns')
+            ->where('tblhosting.userid', $clientId)
+            ->where('tblhosting.id', '!=', (int) $params['serviceid'])
+            ->whereIn('tblhosting.domainstatus', array('Active', 'Suspended'))
+            ->where('tblhosting.username', '!=', '')
+            ->orderBy('tblhosting.id')
+            ->first(array('tblhosting.username'));
+        return $row ? (string) $row->username : '';
+    } catch (\Throwable $e) {
+        mydns_log($params, 'ClientLogin', $clientId, $e->getMessage());
+        return '';
+    }
+}
+
+/** Store the login on the service (after a success only). */
+function mydns_store_login(array $params, $login)
+{
+    if ($login === mydns_param($params, 'username') || empty($params['serviceid'])) {
+        return true;
+    }
+    try {
+        Capsule::table('tblhosting')->where('id', (int) $params['serviceid'])->update(array('username' => $login));
+        return true;
+    } catch (\Throwable $e) {
+        mydns_log($params, 'StoreLogin', $login, $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Test Connection: GET /me — the host answers, the token is valid, and it
+ * carries the provision scope (and, ideally, nothing more).
+ */
+function mydns_TestConnection(array $params)
+{
+    try {
+        list($status, $data) = mydns_client($params, 15)->get('/me');
+        if ($status === 401) {
+            return array('success' => false, 'error' => 'mydns: token rejected (401) — check the Access Hash');
+        }
+        if ($status !== 200) {
+            return array('success' => false, 'error' => mydns_error($data, 'GET /me failed (HTTP ' . $status . ')'));
+        }
+        $scopes = isset($data['scopes']) && is_array($data['scopes']) ? $data['scopes'] : array();
+        if (!in_array('provision', $scopes, true)) {
+            return array('success' => false, 'error' => 'mydns: the token lacks the provision scope');
+        }
+        return array('success' => true, 'error' => '');
+    } catch (\Throwable $e) {
+        mydns_log($params, 'TestConnection', '', $e->getMessage(), $e->getTraceAsString());
+        return array('success' => false, 'error' => $e->getMessage());
+    }
+}
+
+/**
+ * CreateAccount: POST /provision {login, password, client, domain}.
+ * 201: made (login and/or zone). 200: a retry, both already this client's.
+ * 409: the login or the zone belongs to someone else — never adopted.
+ */
+function mydns_CreateAccount(array $params)
+{
+    try {
+        $domain = strtolower(mydns_param($params, 'domain'));
+        if ($domain === '') {
+            return 'mydns: the service has no domain — the product must require one';
+        }
+        $login = mydns_client_login($params);
+        $reused = $login !== '';
+        if (!$reused) {
+            if (mydns_param($params, 'username') === '') {
+                return 'mydns: the service has no username — set one on the service';
+            }
+            $login = mydns_sanitize_login($params['username']);
+        }
+        $body = array(
+            'login' => $login,
+            'password' => $reused ? '' : (string) $params['password'],
+            'client' => 'whmcs:' . (int) $params['userid'],
+            'domain' => $domain,
+        );
+        list($status, $data) = mydns_client($params)->post('/provision', $body);
+        mydns_log($params, 'CreateAccount', array('login' => $login, 'domain' => $domain, 'client' => $body['client']), array('status' => $status, 'data' => $data));
+
+        if ($status === 201 || $status === 200) {
+            if (!mydns_store_login($params, $login)) {
+                return 'mydns: done on goddns, but the login could not be stored on the service — set the service username to "' . $login . '" and its status to Active by hand (do not run Create again)';
+            }
+            return 'success';
+        }
+        if ($status === 409) {
+            return mydns_error($data, 'conflict (HTTP 409)') . ' — nothing was changed on goddns.';
+        }
+        if ($status === 400 && isset($data['error']) && stripos((string) $data['error'], 'password') !== false) {
+            return mydns_error($data, 'bad password') . ' — set a password that meets the goddns policy on the service, then run Create again.';
+        }
+        return mydns_error($data, 'create failed (HTTP ' . $status . ')');
+    } catch (ApiError $e) {
+        return $e->getMessage();
+    } catch (\Throwable $e) {
+        mydns_log($params, 'CreateAccount', '', $e->getMessage(), $e->getTraceAsString());
+        return $e->getMessage();
+    }
+}
+
+/**
+ * Client area: the zone, the login and a link to manage it on goddns. No
+ * API call: nothing here can fail or leak.
+ */
+function mydns_ClientArea(array $params)
+{
+    $active = in_array(mydns_param($params, 'status'), array('Active', 'Suspended'), true);
+    if (!$active) {
+        return array();
+    }
+    $panel = mydns_panel_url($params);
+    $domain = strtolower(mydns_param($params, 'domain'));
+    return array(
+        'tabOverviewReplacementTemplate' => 'templates/overview.tpl',
+        'templateVariables' => array(
+            'mydnsZone' => $domain,
+            'mydnsLogin' => mydns_param($params, 'username'),
+            'mydnsNS' => preg_split('/[\s,]+/', mydns_param($params, 'configoption1') !== '' ? mydns_param($params, 'configoption1') : 'ns1.myip.gr ns2.myip.gr ns3.myip.gr', -1, PREG_SPLIT_NO_EMPTY),
+            'mydnsPanel' => $panel,
+            'mydnsZoneUrl' => $panel . '/zone?name=' . rawurlencode($domain),
+            'mydnsInsightsUrl' => $panel . '/insights?d=' . rawurlencode($domain),
+        ),
+    );
+}

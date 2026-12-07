@@ -103,6 +103,7 @@ func (h *Handler) Mux() http.Handler {
 	route("GET /api/v1/users", service.ScopeUsersAdmin, h.users)
 	route("PUT /api/v1/users/{user}/zones/{zone}", service.ScopeUsersAdmin, h.grant)
 	route("DELETE /api/v1/users/{user}/zones/{zone}", service.ScopeUsersAdmin, h.revoke)
+	route("POST /api/v1/provision", service.ScopeProvision, h.provision, heavy)
 	// Insights: any token; without one, only when [insights] public is on
 	insightsAuth := h.auth("", true, h.insights)
 	mux.HandleFunc("GET /api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
@@ -266,6 +267,8 @@ func writeOpErr(w http.ResponseWriter, c ctxActor, err error) {
 	switch {
 	case service.IsForbidden(err):
 		writeErr(w, http.StatusForbidden, "forbidden")
+	case service.IsConflict(err):
+		writeErr(w, http.StatusConflict, err.Error())
 	case service.IsInvalid(err):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	default:
@@ -296,11 +299,11 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 // --- endpoints ---
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request, c ctxActor) {
-	zones, _ := h.svc.MyZones(c.a)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user": c.a.User, "role": c.a.Role, "token": strings.TrimPrefix(c.a.Via, "api:"),
-		"scopes": c.scopes, "zones": zones,
-	})
+	out := map[string]any{"user": c.a.User, "role": c.a.Role, "token": strings.TrimPrefix(c.a.Via, "api:"), "scopes": c.scopes}
+	if service.HasScope(c.scopes, service.ScopeZonesRead) { // a provision-only token reads nothing
+		out["zones"], _ = h.svc.MyZones(c.a)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type zoneJSON struct {
@@ -373,6 +376,34 @@ func (h *Handler) zoneCreate(w http.ResponseWriter, r *http.Request, c ctxActor)
 	writeJSON(w, code, map[string]any{"zone": p.Zone, "applied": !in.DryRun, "file": p.File, "stanza": p.Stanza,
 		"content": p.Content, "parent": p.Parent, "shadow_checked": p.ShadowChecked, "shadowed": p.Shadowed, "delegated": p.Delegated, "assigned_to": p.AssignedTo,
 		"warning": p.Warning})
+}
+
+// provision: POST /api/v1/provision {login, password, client, domain,
+// dry_run} — a billing system's order: the client's login (made once) and a
+// zone given to it. 201 when something was made, 200 for a retry that finds
+// both already in place, 409 when the login or zone is someone else's.
+func (h *Handler) provision(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	var in struct {
+		Login    string `json:"login"`
+		Password string `json:"password"`
+		Client   string `json:"client"`
+		Domain   string `json:"domain"`
+		DryRun   bool   `json:"dry_run"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	res, err := h.svc.Provision(c.a, in.Login, in.Password, in.Client, in.Domain, in.DryRun)
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	code := http.StatusOK
+	if !in.DryRun && (res.LoginCreated || res.ZoneCreated) {
+		code = http.StatusCreated
+	}
+	writeJSON(w, code, map[string]any{"login": res.Login, "zone": res.Zone, "login_created": res.LoginCreated,
+		"zone_created": res.ZoneCreated, "applied": !in.DryRun, "warning": res.Warning})
 }
 
 // zoneDelete: DELETE /api/v1/zones/{zone}[?dry_run=1] — managed zones only.

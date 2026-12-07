@@ -446,3 +446,62 @@ func TestAPIZoneCreateDelete(t *testing.T) {
 		t.Fatalf("zones:admin for a user: %v", err)
 	}
 }
+
+func TestAPIProvision(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	nc, inc := filepath.Join(dir, "named.conf"), filepath.Join(dir, "goddns-zones.conf")
+	os.WriteFile(nc, []byte("include \""+inc+"\";\n"), 0o644)
+	f.cfg.ManagedInclude = inc
+	f.cfg.ZoneNS = []string{"ns1.example.com"}
+	base := []named.Zone{{Name: "example.com", Type: "master"}}
+	invNow := func() (*named.Inventory, error) {
+		out := &named.Inventory{Zones: append([]named.Zone(nil), base...)}
+		if mz, err := zonemgr.ManagedZones(inc); err == nil {
+			for _, z := range mz {
+				out.Zones = append(out.Zones, named.Zone{Name: z, Type: "master"})
+			}
+		}
+		return out, nil
+	}
+	f.svc.Inv = func(*config.Config) (*named.Inventory, error) { return invNow() }
+	f.svc.ZoneMgr = func(*config.Config) *zonemgr.Manager {
+		return &zonemgr.Manager{NamedConf: nc, Include: inc, ZoneDir: filepath.Join(dir, "z"), LockDir: filepath.Join(dir, "l"),
+			Inv: invNow, CheckZone: func(string, []byte) error { return nil },
+			CheckConf: func() error { return nil }, Reconfig: func() error { return nil }, Verify: func(string) error { return nil }}
+	}
+	f.svc.UserAdd(admin, "whmcs", "whmcspass123", service.RoleAdmin)
+	newTok := func(n string) string {
+		_, tok, err := f.svc.APITokenCreate(admin, "whmcs", n, []string{service.ScopeProvision}, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	body := `{"login":"kim","password":"Kim-pass-2026!","client":"whmcs:842","domain":"kim.gr"}`
+	if code, out := f.do(t, "POST", "/api/v1/provision", newTok("a"), body); code != 201 || out["login_created"] != true || out["zone_created"] != true {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision", newTok("b"), body); code != 200 || out["zone_created"] != false {
+		t.Fatalf("retry: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision", newTok("c"), `{"login":"kim","password":"x","client":"whmcs:9","domain":"k2.gr"}`); code != 409 {
+		t.Fatalf("other client: %d %v", code, out)
+	}
+	// the provision scope reaches nothing else
+	tok := newTok("d")
+	if code, _ := f.do(t, "DELETE", "/api/v1/zones/kim.gr", tok, ""); code != 403 {
+		t.Fatalf("delete with provision: %d", code)
+	}
+	if code, _ := f.do(t, "GET", "/api/v1/users", tok, ""); code != 403 {
+		t.Fatalf("users with provision: %d", code)
+	}
+	if code, out := f.do(t, "GET", "/api/v1/me", tok, ""); code != 200 || !strings.Contains(fmt.Sprint(out["scopes"]), "provision") {
+		t.Fatalf("me: %d %v", code, out)
+	}
+	// a user-role login can't hold it
+	f.svc.UserAdd(admin, "ned", "nedpass123", service.RoleUser)
+	if _, _, err := f.svc.APITokenCreate(admin, "ned", "p", []string{service.ScopeProvision}, nil, 0); !service.IsInvalid(err) {
+		t.Fatalf("provision for a user: %v", err)
+	}
+}

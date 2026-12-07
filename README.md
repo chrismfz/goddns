@@ -532,6 +532,7 @@ restore). A login holds at most 25 tokens.
 | `DELETE /api/v1/vhosts/{host}[?dry_run=1]` | | `proxy:write` |
 | `GET /api/v1/users` | | `users:admin` |
 | `PUT` / `DELETE /api/v1/users/{user}/zones/{zone}` | | `users:admin` |
+| `POST /api/v1/provision` `{login,password,client,domain}` | a billing system's order (WHMCS, see `whmcs/`): the client's login once, then a zone given to it; 201 made, 200 a retry, 409 someone else's login/zone — only ever adds | `provision` |
 
 `dry_run` returns the diff without changing anything. Errors are
 `{"error":"…"}` with 400 (bad request), 401 (token), 403 (scope, role or

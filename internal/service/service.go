@@ -76,6 +76,10 @@ type Store interface {
 	GrantsFor(user string) ([]string, error)
 	GrantsAll() (map[string][]string, error)
 	GrantsDelZone(zone string) error
+
+	ProvisionOwner(login string) (string, bool, error)
+	ProvisionOwnerPut(login, client string) error
+	ProvisionOwnerDel(login string) error
 }
 
 // Actor is who performs a call: the audit line names them and their Role
@@ -141,6 +145,7 @@ type InvalidError struct {
 	Msg      string
 	Missing  bool
 	NoChange bool // nothing to do: the zone is already as asked (not a failure for the CLI)
+	Conflict bool // it exists and belongs to someone else (the API's 409)
 }
 
 func (e *InvalidError) Error() string { return e.Msg }
@@ -174,6 +179,17 @@ func noChange(format string, a ...any) error {
 func IsNoChange(err error) bool {
 	var ie *InvalidError
 	return errors.As(err, &ie) && ie.NoChange
+}
+
+func conflict(format string, a ...any) error {
+	return &InvalidError{Msg: fmt.Sprintf(format, a...), Conflict: true}
+}
+
+// IsConflict reports whether err says the thing exists and isn't the
+// caller's to take (a login or zone of someone else).
+func IsConflict(err error) bool {
+	var ie *InvalidError
+	return errors.As(err, &ie) && ie.Conflict
 }
 
 // IsInvalid reports whether err is (or wraps) an InvalidError.

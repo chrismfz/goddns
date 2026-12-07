@@ -23,13 +23,17 @@ const (
 	ScopeProxyWrite   = "proxy:write"   // set / remove proxy vhosts (admin)
 	ScopeUsersAdmin   = "users:admin"   // list users, grant / revoke zones (admin)
 	ScopeZonesAdmin   = "zones:admin"   // create / delete managed zones (admin)
+	// ScopeProvision is a billing system's (WHMCS): make a customer's login
+	// and a zone for it, nothing else — no delete, no edit, no read beyond
+	// what it made.
+	ScopeProvision = "provision"
 )
 
 // scopesFor is what a role may put on a token: a user-role token can't carry
 // a scope its owner could never use.
 var scopesFor = map[string][]string{
 	RoleUser:  {ScopeZonesRead, ScopeRecordsWrite, ScopeDDNSRead, ScopeDDNSWrite},
-	RoleAdmin: {ScopeZonesRead, ScopeRecordsWrite, ScopeDDNSRead, ScopeDDNSWrite, ScopeProxyRead, ScopeProxyWrite, ScopeUsersAdmin, ScopeZonesAdmin},
+	RoleAdmin: {ScopeZonesRead, ScopeRecordsWrite, ScopeDDNSRead, ScopeDDNSWrite, ScopeProxyRead, ScopeProxyWrite, ScopeUsersAdmin, ScopeZonesAdmin, ScopeProvision},
 }
 
 // AllScopes lists every scope (for help texts and forms).

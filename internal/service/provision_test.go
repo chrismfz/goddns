@@ -1,0 +1,159 @@
+package service
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/named"
+	"github.com/chrismfz/goddns/internal/zonemgr"
+)
+
+// provRig: zoneRig whose inventory also lists the zones created since.
+func provRig(t *testing.T) (*Service, *[]string) {
+	t.Helper()
+	s, inv, lines := zoneRig(t)
+	base := append([]named.Zone(nil), inv.Zones...)
+	s.Inv = func(c *config.Config) (*named.Inventory, error) {
+		out := &named.Inventory{Zones: append([]named.Zone(nil), base...)}
+		if mz, err := zonemgr.ManagedZones(c.ManagedInclude); err == nil {
+			for _, z := range mz {
+				out.Zones = append(out.Zones, named.Zone{Name: z, Type: "master", Path: "/m/" + z})
+			}
+		}
+		return out, nil
+	}
+	return s, lines
+}
+
+const provPass = "Wh1mcs-Pass-2026!"
+
+func TestProvision(t *testing.T) {
+	s, lines := provRig(t)
+	// dry: checks, writes nothing
+	res, err := s.Provision(who, "kim", provPass, "whmcs:842", "Kim-Shop.GR", true)
+	if err != nil || !res.LoginCreated || !res.ZoneCreated || res.Zone != "kim-shop.gr" {
+		t.Fatalf("dry: %+v %v", res, err)
+	}
+	if _, err := s.account("kim"); err == nil {
+		t.Fatal("dry made the login")
+	}
+	// the order
+	*lines = nil
+	res, err = s.Provision(who, "kim", provPass, "whmcs:842", "kim-shop.gr", false)
+	if err != nil || !res.LoginCreated || !res.ZoneCreated {
+		t.Fatalf("create: %+v %v", res, err)
+	}
+	if g, _ := s.store.GrantsFor("kim"); len(g) != 1 || g[0] != "kim-shop.gr" {
+		t.Fatalf("grant: %v", g)
+	}
+	if u, err := s.account("kim"); err != nil || u.Role != RoleUser {
+		t.Fatalf("login: %+v %v", u, err)
+	}
+	if a := strings.Join(*lines, "\n"); !strings.Contains(a, "provision login=kim client=whmcs:842 zone=kim-shop.gr login-created=true zone-created=true") {
+		t.Fatalf("audit: %v", a)
+	}
+	// a retry of the same order: nothing new, no error
+	res, err = s.Provision(who, "kim", provPass, "whmcs:842", "kim-shop.gr", false)
+	if err != nil || res.LoginCreated || res.ZoneCreated {
+		t.Fatalf("retry: %+v %v", res, err)
+	}
+	// the same customer's second order: same login, a new zone
+	res, err = s.Provision(who, "kim", "", "whmcs:842", "kim-two.gr", false)
+	if err != nil || res.LoginCreated || !res.ZoneCreated {
+		t.Fatalf("second: %+v %v", res, err)
+	}
+	// another customer naming kim: refused
+	if _, err := s.Provision(who, "kim", provPass, "whmcs:900", "other.gr", false); !IsConflict(err) {
+		t.Fatalf("other client: %v", err)
+	}
+	// someone else's zone: refused
+	if _, err := s.Provision(who, "lee", provPass, "whmcs:900", "kim-shop.gr", false); !IsConflict(err) {
+		t.Fatalf("other zone: %v", err)
+	}
+	if _, err := s.account("lee"); err == nil {
+		t.Fatal("a refused order made the login")
+	}
+	// inside or above a zone served here: refused, nothing made
+	for _, d := range []string{"www.example.com", "x.kim-shop.gr", "com"} {
+		if _, err := s.Provision(who, "zed", provPass, "whmcs:7", d, false); err == nil || (d != "com" && !IsConflict(err)) {
+			t.Errorf("%s: %v", d, err)
+		}
+	}
+	if _, err := s.account("zed"); err == nil {
+		t.Fatal("a refused overlap made the login")
+	}
+	// an existing zone not made for anyone (example.com, operator's)
+	if _, err := s.Provision(who, "lee", provPass, "whmcs:900", "example.com", false); !IsConflict(err) {
+		t.Fatalf("operator zone: %v", err)
+	}
+}
+
+func TestProvisionRefusals(t *testing.T) {
+	s, lines := provRig(t)
+	// a login made by hand is never adopted
+	if err := s.UserAdd(who, "ann", provPass, RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Provision(who, "ann", provPass, "whmcs:1", "ann.gr", false); !IsConflict(err) {
+		t.Fatalf("manual login: %v", err)
+	}
+	s.UserAdd(who, "boss", provPass, RoleAdmin)
+	if _, err := s.Provision(who, "boss", provPass, "whmcs:1", "x.gr", false); !IsConflict(err) {
+		t.Fatalf("admin login: %v", err)
+	}
+	for name, c := range map[string][4]string{
+		"no client":  {"bob", provPass, "", "bob.gr"},
+		"bad client": {"bob", provPass, "842", "bob.gr"},
+		"bad login":  {"Bob Smith", provPass, "whmcs:1", "bob.gr"},
+		"prefix":     {"bob", provPass, "whmcs:1", "192.0.2.0/24"},
+		"one label":  {"bob", provPass, "whmcs:1", "gr"},
+		"weak pass":  {"bob", "123", "whmcs:1", "bob.gr"},
+	} {
+		if _, err := s.Provision(who, c[0], c[1], c[2], c[3], false); !IsInvalid(err) || IsConflict(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := s.account("bob"); err == nil {
+		t.Fatal("a refused order made the login")
+	}
+	if _, err := s.Provision(Actor{User: "kim", Role: RoleUser}, "bob", provPass, "whmcs:1", "bob.gr", false); !IsForbidden(err) {
+		t.Fatalf("user role: %v", err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "provision-refused login=ann") {
+		t.Fatalf("refusals not audited: %v", *lines)
+	}
+	// a deleted login's tag goes with it: the name is free for another client
+	if _, err := s.Provision(who, "dee", provPass, "whmcs:5", "dee.gr", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UserDel(who, "dee"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.store.ProvisionOwner("dee"); ok {
+		t.Fatal("tag survived the login")
+	}
+}
+
+// A zone its own checks refuse leaves no login behind.
+func TestProvisionZoneRefusedNoLogin(t *testing.T) {
+	s, _ := provRig(t)
+	mk := s.ZoneMgr
+	s.ZoneMgr = func(c *config.Config) *zonemgr.Manager {
+		m := mk(c)
+		m.CheckZone = func(string, []byte) error { return errBadZone }
+		return m
+	}
+	if _, err := s.Provision(who, "ola", provPass, "whmcs:3", "ola.gr", false); err == nil {
+		t.Fatal("a refused zone was provisioned")
+	}
+	if _, err := s.account("ola"); err == nil {
+		t.Fatal("login left behind")
+	}
+}
+
+var errBadZone = errorString("checkzone: bad")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }
