@@ -314,3 +314,50 @@ func TestExpandRequires(t *testing.T) {
 		t.Fatalf("want ErrChanged, got %v", err)
 	}
 }
+
+// Undoing one step: what it added goes, what it removed comes back; SOA,
+// DNSSEC and a delegated child's records are left alone; a TTL-only change is
+// reported, not undone.
+func TestUndoDelta(t *testing.T) {
+	in := &named.Inventory{Zones: []named.Zone{
+		{Name: "example.com", Type: "master", Path: "/x/a"},
+		{Name: "sub.example.com", Type: "master", Path: "/x/b"},
+	}}
+	older := `example.com. 60 IN SOA ns. h. 1 1 2 3 4
+example.com. 60 IN NS ns1.example.net.
+www.example.com. 300 IN A 192.0.2.1
+mail.example.com. 300 IN A 192.0.2.25
+ttl.example.com. 300 IN A 192.0.2.9
+sub.example.com. 60 IN NS ns.sub.example.com.
+`
+	newer := `example.com. 60 IN SOA ns. h. 2 1 2 3 4
+example.com. 60 IN NS ns1.example.net.
+www.example.com. 300 IN A 192.0.2.2
+mail.example.com. 300 IN A 192.0.2.25
+ttl.example.com. 3600 IN A 192.0.2.9
+example.com. 60 IN RRSIG A 13 2 60 20270101000000 20261201000000 1 example.com. AAAA
+sub.example.com. 60 IN NS ns2.sub.example.com.
+`
+	ops, ttl, err := UndoDelta(in, "example.com", older, newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, op := range ops {
+		act := "add"
+		if op.Action == ddns.DelRR {
+			act = "del"
+		}
+		got = append(got, act+" "+op.RR.String())
+	}
+	want := []string{"del www.example.com.\t300\tIN\tA\t192.0.2.2", "add www.example.com.\t300\tIN\tA\t192.0.2.1"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("ops:\n%s", strings.Join(got, "\n"))
+	}
+	if len(ttl) != 1 || !strings.Contains(ttl[0], "ttl.example.com.\t3600") {
+		t.Fatalf("ttl-only: %v", ttl)
+	}
+	if ops, _, _ := UndoDelta(in, "example.com", older, older); len(ops) != 0 {
+		t.Fatalf("no change: %v", ops)
+	}
+}

@@ -36,7 +36,7 @@ const (
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
-	template.Must(template.Must(template.Must(tmpls.Parse(ddnsPages)).Parse(proxyPages)).Parse(statsPages))
+	template.Must(template.Must(template.Must(template.Must(tmpls.Parse(ddnsPages)).Parse(proxyPages)).Parse(statsPages)).Parse(historyPages))
 }
 
 func render(w http.ResponseWriter, name string, data any) { renderStatus(w, 0, name, data) }
@@ -435,33 +435,6 @@ This page never edits BIND — it only reads.</div>
 </div></details>{{end}}
 </aside>
 </div>
-{{end}}
-</main></body></html>{{end}}
-
-{{define "zonehist"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><a href="/zones">&larr; zones</a><a href="/zone?name={{.Name}}">{{.Name}}</a><span class="here">history</span><span class="sp"></span><a href="/zone?name={{.Name}}&amp;history=1">refresh</a></div>
-<main>
-{{if .Error}}<div class="card" style="border-color:#5a2230"><pre style="margin:.5rem 0">{{.Error}}</pre></div>
-{{else}}
-{{if .Pending}}<div class="card muted" style="font-size:.84rem">The zone has changed since the newest snapshot: BIND serves serial <b>{{.LiveSerial}}</b> now. The history captures it {{if .PollSeconds}}within {{.PollSeconds}} s{{else}}when history is on (history_interval){{end}} — <a href="/zone?name={{.Name}}&amp;history=1">refresh</a>.</div>{{end}}
-
-{{if .HasDiff}}<h2>latest change <span class="muted">serial {{.FromSerial}} &rarr; {{.ToSerial}}</span></h2>
-<pre>{{range .Removed}}<span class="err">- {{pretty .}}</span>
-{{end}}{{range .Added}}<span class="ok">+ {{pretty .}}</span>
-{{end}}{{if and (not .Removed) (not .Added)}}<span class="muted">(no record changes; serial bumped only)</span>{{end}}</pre>
-{{end}}
-
-<h2>snapshots</h2>
-<table><thead><tr><th>serial</th><th>captured</th>{{if .Editable}}<th></th>{{end}}</tr></thead><tbody>
-{{range .Snaps}}<tr><td>{{.Serial}}</td><td class="muted">{{.Taken}}</td>{{if $.Editable}}<td><form method="post" action="/zone/restore" style="margin:0">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="zone" value="{{$.Name}}">
-<input type="hidden" name="id" value="{{.ID}}">
-<button type="submit">restore</button></form></td>{{end}}</tr>
-{{else}}<tr><td colspan="{{if .Editable}}3{{else}}2{{end}}" class="muted">(no snapshots yet — the serve loop captures them on SOA-serial change)</td></tr>{{end}}
-</tbody></table>
-{{if .Editable}}<div class="muted" style="font-size:.72rem;margin-top:.4rem">restore re-creates a snapshot's records as a new change (the SOA serial moves forward; DNSSEC stays with BIND). The restore is itself snapshotted, so it is undoable.</div>{{end}}
-<div class="muted" style="font-size:.72rem;margin-top:.4rem">CLI: <code>goddns zone {{.Name}} -history</code> / <code>-diff</code>{{if .Editable}} / <code>goddns record restore {{.Name}} &lt;id&gt;</code>{{end}}.</div>
 {{end}}
 </main></body></html>{{end}}
 

@@ -464,3 +464,48 @@ func managed(rr dns.RR) bool {
 	}
 	return false
 }
+
+// UndoDelta is the change that undoes ONE step of a zone's history (older →
+// newer snapshot): DelRR for each record the step added, AddRR for each one
+// it removed. The same rules as a restore: only records this zone owns (not
+// a delegated child's NS/glue), BIND-managed SOA/DNSSEC left alone, matching
+// by name+type+rdata. A record whose only change was its TTL is not undone;
+// it is listed in ttlOnly so the caller can say so. Deletes come before adds.
+func UndoDelta(inv *named.Inventory, zone, olderContent, newerContent string) (ops []ddns.Op, ttlOnly []string, err error) {
+	older, err := parseRecords(olderContent)
+	if err != nil {
+		return nil, nil, err
+	}
+	newer, err := parseRecords(newerContent)
+	if err != nil {
+		return nil, nil, err
+	}
+	target := dns.CanonicalName(zone)
+	index := func(rrs []dns.RR) map[string]dns.RR {
+		m := map[string]dns.RR{}
+		for _, rr := range ownedBy(inv, target, rrs) {
+			if !managed(rr) {
+				m[rrKey(rr)] = rr
+			}
+		}
+		return m
+	}
+	o, n := index(older), index(newer)
+	var add, del []ddns.Op
+	for k, rr := range n {
+		if old, ok := o[k]; !ok {
+			del = append(del, ddns.Op{Action: ddns.DelRR, RR: rr})
+		} else if old.Header().Ttl != rr.Header().Ttl {
+			ttlOnly = append(ttlOnly, rr.String())
+		}
+	}
+	for k, rr := range o {
+		if _, ok := n[k]; !ok {
+			add = append(add, ddns.Op{Action: ddns.AddRR, RR: rr})
+		}
+	}
+	sortOps(del)
+	sortOps(add)
+	sort.Strings(ttlOnly)
+	return append(del, add...), ttlOnly, nil
+}
