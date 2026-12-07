@@ -176,6 +176,32 @@ function mydns_ascii_domain($d)
     return ($a === false || $a === '') ? false : strtolower($a);
 }
 
+/**
+ * Whether this service's login was made by an EARLIER mydns service of the
+ * same client (a second domain): then this service's password was never
+ * the login's, and the client area mustn't show it.
+ */
+function mydns_login_reused(array $params)
+{
+    $login = mydns_param($params, 'username');
+    $clientId = isset($params['userid']) ? (int) $params['userid'] : 0;
+    if ($login === '' || $clientId <= 0) {
+        return false;
+    }
+    try {
+        return Capsule::table('tblhosting')
+            ->join('tblproducts', 'tblproducts.id', '=', 'tblhosting.packageid')
+            ->where('tblproducts.servertype', 'mydns')
+            ->where('tblhosting.userid', $clientId)
+            ->where('tblhosting.id', '<', (int) $params['serviceid'])
+            ->where('tblhosting.username', $login)
+            ->exists();
+    } catch (\Throwable $e) {
+        mydns_log($params, 'LoginReused', $login, $e->getMessage());
+        return true; // unsure: don't show a password that may be wrong
+    }
+}
+
 /** Store the login on the service (after a success only). */
 function mydns_store_login(array $params, $login)
 {
@@ -289,6 +315,9 @@ function mydns_ClientArea(array $params)
         'templateVariables' => array(
             'mydnsZone' => $domain,
             'mydnsLogin' => mydns_param($params, 'username'),
+            'mydnsLoginUrl' => $panel . '/login',
+            // the service password is the login's only on the service that made it
+            'mydnsPassword' => mydns_login_reused($params) ? '' : (string) (isset($params['password']) ? $params['password'] : ''),
             'mydnsNS' => preg_split('/[\s,]+/', mydns_param($params, 'configoption1') !== '' ? mydns_param($params, 'configoption1') : 'ns1.myip.gr ns2.myip.gr ns3.myip.gr', -1, PREG_SPLIT_NO_EMPTY),
             'mydnsPanel' => $panel,
             'mydnsZoneUrl' => $panel . '/zone?name=' . rawurlencode($domain),

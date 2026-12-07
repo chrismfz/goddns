@@ -48,6 +48,11 @@ Keep the printed token: it goes into WHMCS.
   username of the customer's first mydns service in WHMCS (status Active,
   no Create). Their next orders then add zones to it. goddns never makes
   this link by itself: a login of the same name may be someone else's.
+  Clear that service's password in WHMCS: the client area shows the
+  service password as the login's, and theirs was set elsewhere.
+- Client area: the panel's login URL, the username and the password (behind
+  *Show*) — the password only on the service that made the login, and only as
+  set then (a password changed on goddns isn't known to WHMCS).
 - A zone that already exists on goddns and isn't that login's, or a domain
   inside or above a zone served there (`www.myip.gr`, `com.gr`): refused, and
   nothing changes. The zone is checked before the login is made, so a refused
