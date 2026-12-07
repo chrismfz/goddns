@@ -293,3 +293,44 @@ func TestForConfigReservesAdminHost(t *testing.T) {
 		t.Fatalf("admin hosts not reserved: %v", got)
 	}
 }
+
+// A disabled vhost lives in proxy.d/<host>.conf.disabled (so an older goddns,
+// which reads *.conf only, skips it after a rollback instead of failing on the
+// unknown key); enabling renames it back, and remove takes either.
+func TestDisabledRoundTrips(t *testing.T) {
+	e := newEditor(t, "tls_mode = \"files\"\ncert_file = \"/x/cert.pem\"\nkey_file = \"/x/key.pem\"\n")
+	on := filepath.Join(e.dir(), "idrac.example.net.conf")
+	off := on + ".disabled"
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+	r := rule()
+	if _, err := e.Set("idrac.example.net", r); err != nil || !exists(on) {
+		t.Fatalf("add: %v", err)
+	}
+	r.Disabled = true
+	res, err := e.Set("idrac.example.net", r)
+	if err != nil || res.File != off || !exists(off) || exists(on) || res.Action != "update" {
+		t.Fatalf("disable: %+v %v (on %v, off %v)", res, err, exists(on), exists(off))
+	}
+	if !strings.Contains(res.Fragment, "disabled        = true") {
+		t.Fatalf("fragment:\n%s", res.Fragment)
+	}
+	entries, err := e.List()
+	if err != nil || len(entries) != 1 || !entries[0].Rule.Disabled || !entries[0].Managed {
+		t.Fatalf("list: %+v %v", entries, err)
+	}
+	// the config loads it as disabled
+	c, err := config.Load(e.ConfPath)
+	if err != nil || len(c.ProxyHosts()) != 0 || strings.Join(c.DisabledProxyHosts(), ",") != "idrac.example.net" {
+		t.Fatalf("load: %v %v %v", c.ProxyHosts(), c.DisabledProxyHosts(), err)
+	}
+	r.Disabled = false
+	res, err = e.Set("idrac.example.net", r)
+	if err != nil || res.File != on || !exists(on) || exists(off) || strings.Contains(res.Fragment, "disabled") {
+		t.Fatalf("enable: %+v %v", res, err)
+	}
+	r.Disabled = true
+	e.Set("idrac.example.net", r)
+	if _, err := e.Remove("idrac.example.net"); err != nil || exists(on) || exists(off) {
+		t.Fatalf("remove a disabled host: %v", err)
+	}
+}

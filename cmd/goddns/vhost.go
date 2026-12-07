@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -47,6 +48,7 @@ func cmdVhost(args []string) {
 	rate := fs.Int("rate", 0, "max requests/sec per client IP, 0 = unlimited (set)")
 	verify := fs.Bool("verify", false, "verify the upstream's TLS cert (set)")
 	preserve := fs.Bool("preserve-host", false, "keep the inbound Host header (set)")
+	disabled := fs.Bool("disabled", false, "keep the vhost but don't serve it (set)")
 	fs.Parse(flagArgs)
 
 	// The live config (if it loads) tells set which name the admin UI owns.
@@ -71,6 +73,23 @@ func cmdVhost(args []string) {
 			Allow:          splitList(*allow),
 			BasicAuth:      splitList(*auth),
 			RateLimit:      *rate,
+			Disabled:       *disabled,
+		}
+		// set replaces the rule, but a disabled host stays disabled unless
+		// -disabled=false says otherwise: changing its address mustn't put it
+		// back online by the way
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "disabled" })
+		if !given {
+			if entries, err := ed.List(); err == nil {
+				h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+				for _, e := range entries {
+					if e.Host == h && e.Managed && e.Rule.Disabled {
+						rule.Disabled = true
+						fmt.Println("(stays disabled; -disabled=false enables it)")
+					}
+				}
+			}
 		}
 		vhostSet(ed, host, rule, *yes)
 	case "del", "rm", "remove":
@@ -97,7 +116,10 @@ func vhostList(ed *vhostmut.Editor) {
 		src := "goddns.conf"
 		if e.Managed {
 			managed = "yes"
-			src = "proxy.d/" + e.Host + ".conf"
+			src = "proxy.d/" + filepath.Base(e.Source) // <host>.conf, or <host>.conf.disabled
+		}
+		if e.Rule.Disabled {
+			managed += " (disabled)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Host, e.Rule.Upstream, managed, src)
 	}
@@ -118,6 +140,7 @@ func vhostShow(ed *vhostmut.Editor, host string) {
 		fmt.Printf("upstream:       %s\n", e.Rule.Upstream)
 		fmt.Printf("upstream_verify: %t\n", e.Rule.UpstreamVerify)
 		fmt.Printf("preserve_host:  %t\n", e.Rule.PreserveHost)
+		fmt.Printf("disabled:       %t\n", e.Rule.Disabled)
 		fmt.Printf("allow:          %s\n", strings.Join(e.Rule.Allow, ", "))
 		fmt.Printf("rate_limit:     %d\n", e.Rule.RateLimit)
 		fmt.Printf("basic_auth:     %d entr%s\n", len(e.Rule.BasicAuth), plural(len(e.Rule.BasicAuth)))

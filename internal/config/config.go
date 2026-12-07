@@ -122,7 +122,9 @@ type Config struct {
 	ProxyEnabled        bool                 `toml:"proxy_enabled"`
 	ProxyListen         string               `toml:"proxy_listen"`          // e.g. ":443" (CAP_NET_BIND_SERVICE in the unit covers low ports)
 	ProxyRedirectListen string               `toml:"proxy_redirect_listen"` // optional plain-HTTP listener (e.g. ":80") that 308-redirects to https
-	Proxy               map[string]ProxyRule `toml:"proxy"`                 // host -> rule; hot-reloadable
+	Proxy               map[string]ProxyRule `toml:"proxy"`                 // host -> rule; hot-reloadable. Load moves disabled rules out, to ProxyDisabled
+	ProxyDisabled       map[string]ProxyRule `toml:"-"`                     // rules with disabled = true: listed in the admin UI, never served
+	ProxyNotes          []string             `toml:"-"`                     // what Load decided about proxy.d that an admin should see (shown on the proxy page)
 
 	// Admin web UI: a built-in vhost on the proxy listener that shows the
 	// DDNS records + proxy table + logs and allows DDNS token CRUD. Off by
@@ -185,6 +187,7 @@ type ProxyRule struct {
 	Allow          []string `toml:"allow"`           // client CIDRs; empty = allow everyone (set it for BMCs!)
 	RateLimit      int      `toml:"rate_limit"`      // max requests/sec per client IP (burst 2x); 0 = unlimited
 	BasicAuth      []string `toml:"basic_auth"`      // "user:bcrypt-hash" entries (generate: goddns passwd); for clients on CGNAT/mobile where CIDRs can't work
+	Disabled       bool     `toml:"disabled"`        // kept but not served: the name answers like an unknown host, its console ports close
 }
 
 func defaults() Config {
@@ -393,7 +396,17 @@ func Load(path string) (*Config, error) {
 			}
 			norm[h] = rule
 		}
-		c.Proxy = norm
+		// A disabled rule is validated like any other (a broken one still
+		// fails the load), then kept apart: everything that serves reads
+		// c.Proxy (routes, console ports, certificate names) and never sees it.
+		c.Proxy, c.ProxyDisabled = map[string]ProxyRule{}, map[string]ProxyRule{}
+		for h, rule := range norm {
+			if rule.Disabled {
+				c.ProxyDisabled[h] = rule
+			} else {
+				c.Proxy[h] = rule
+			}
+		}
 	}
 
 	if c.Admin.Enabled {
@@ -433,7 +446,9 @@ func Load(path string) (*Config, error) {
 			if strings.ContainsAny(h, "/: \t") {
 				return nil, fmt.Errorf("admin: %s %q must be a bare hostname (e.g. dns.example.com)", src, h)
 			}
-			if _, dup := c.Proxy[h]; dup {
+			_, dup := c.Proxy[h]
+			_, dupOff := c.ProxyDisabled[h]
+			if dup || dupOff {
 				return nil, fmt.Errorf("admin: %s %q also has a [proxy] rule — pick a distinct name", src, h)
 			}
 		}
@@ -530,16 +545,26 @@ func (c *Config) ProxyHosts() []string {
 	return hosts
 }
 
+// DisabledProxyHosts returns the hosts whose rule says disabled = true, sorted.
+func (c *Config) DisabledProxyHosts() []string {
+	hosts := make([]string, 0, len(c.ProxyDisabled))
+	for h := range c.ProxyDisabled {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	return hosts
+}
+
 // mergeProxyFragments folds every proxy.d/*.conf fragment (next to the main
 // config) into c.Proxy. Fragments may contain ONLY [proxy."..."] sections; a
 // host defined in two places is rejected so the UI/CLI and a hand-edited base
 // never silently clobber each other. The main goddns.conf is never touched.
 func mergeProxyFragments(c *Config, dir string) error {
-	files, err := filepath.Glob(filepath.Join(dir, "proxy.d", "*.conf"))
+	files, err := FragmentFiles(filepath.Join(dir, "proxy.d"))
 	if err != nil {
 		return err
 	}
-	sort.Strings(files) // deterministic merge order
+	from := map[string]string{} // host → the fragment that defined it
 	for _, f := range files {
 		var frag struct {
 			Proxy map[string]ProxyRule `toml:"proxy"`
@@ -560,14 +585,49 @@ func mergeProxyFragments(c *Config, dir string) error {
 			c.Proxy = map[string]ProxyRule{}
 		}
 		for host, rule := range frag.Proxy {
+			// <host>.conf beside <host>.conf.disabled: the .conf is the newer
+			// intent (re-created on a goddns from before disabling existed,
+			// which doesn't see the .disabled file). Keep it, say so; a start
+			// must not fail on this. Any other duplicate still does.
+			if _, dup := c.Proxy[host]; dup && strings.HasSuffix(f, DisabledSuffix) && from[host] == strings.TrimSuffix(f, ".disabled") {
+				c.ProxyNotes = append(c.ProxyNotes, fmt.Sprintf("proxy.d/%s is ignored: proxy.d/%s defines %s too (delete the one you don't want)",
+					filepath.Base(f), filepath.Base(from[host]), host))
+				continue
+			}
 			if _, dup := c.Proxy[host]; dup {
 				return fmt.Errorf("proxy.d/%s: host %q is already defined (in goddns.conf or another fragment)",
 					filepath.Base(f), host)
 			}
+			if strings.HasSuffix(f, DisabledSuffix) {
+				rule.Disabled = true
+			}
 			c.Proxy[host] = rule
+			from[host] = f
 		}
 	}
 	return nil
+}
+
+// DisabledSuffix marks a disabled vhost's fragment: proxy.d/<host>.conf.disabled.
+// The name, not only the disabled = true inside, says it, so a goddns from
+// before disabling existed skips the file (it reads *.conf) instead of
+// refusing an unknown key and failing to start after a rollback.
+const DisabledSuffix = ".conf.disabled"
+
+// FragmentFiles lists the vhost fragments in dir (proxy.d): *.conf and
+// *.conf.disabled, sorted (the merge order).
+func FragmentFiles(dir string) ([]string, error) {
+	on, err := filepath.Glob(filepath.Join(dir, "*.conf"))
+	if err != nil {
+		return nil, err
+	}
+	off, err := filepath.Glob(filepath.Join(dir, "*"+DisabledSuffix))
+	if err != nil {
+		return nil, err
+	}
+	files := append(on, off...)
+	sort.Strings(files)
+	return files, nil
 }
 
 func canonKeyName(s string) string {

@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -80,6 +82,32 @@ func TestUnknownHost(t *testing.T) {
 	p := newProxy(t, map[string]config.ProxyRule{})
 	if code, _ := request(p, "nope.internal.myip.gr", "/", "1.2.3.4:1"); code != http.StatusNotFound {
 		t.Fatalf("unknown host: %d", code)
+	}
+}
+
+// A disabled host, as the config loads it, is not served: 404 like a name
+// that doesn't exist, and nothing reaches its upstream.
+func TestDisabledHostNotServed(t *testing.T) {
+	up, got := upstream(t)
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "goddns.conf")
+	os.WriteFile(conf, []byte("cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n"), 0o640)
+	os.MkdirAll(filepath.Join(dir, "proxy.d"), 0o755)
+	os.WriteFile(filepath.Join(dir, "proxy.d", "on.example.net.conf"), []byte("[proxy.\"on.example.net\"]\nupstream = \""+up.URL+"\"\n"), 0o640)
+	os.WriteFile(filepath.Join(dir, "proxy.d", "off.example.net.conf.disabled"), []byte("[proxy.\"off.example.net\"]\nupstream = \""+up.URL+"\"\n"), 0o640)
+	cfg, err := config.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New()
+	if err := p.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := request(p, "off.example.net", "/", "1.2.3.4:1"); code != http.StatusNotFound || got.Host != "" {
+		t.Fatalf("disabled host: %d, upstream saw %q", code, got.Host)
+	}
+	if code, _ := request(p, "on.example.net", "/", "1.2.3.4:1"); code != 200 {
+		t.Fatalf("enabled host: %d", code)
 	}
 }
 

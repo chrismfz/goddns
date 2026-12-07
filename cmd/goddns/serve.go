@@ -549,8 +549,7 @@ func runTrafficFlusher(px *proxy.Proxy, st *store.Store) {
 // `goddns rotate-key` is picked up by the running daemon automatically).
 func watchSig(confPath string, cfg *config.Config) string {
 	var b strings.Builder
-	files, _ := filepath.Glob(filepath.Join(filepath.Dir(confPath), "proxy.d", "*.conf"))
-	slices.Sort(files)
+	files, _ := config.FragmentFiles(filepath.Join(filepath.Dir(confPath), "proxy.d")) // sorted
 	for _, f := range files {
 		if fi, err := os.Stat(f); err == nil {
 			fmt.Fprintf(&b, "%s:%d:%d\n", f, fi.Size(), fi.ModTime().UnixNano())
