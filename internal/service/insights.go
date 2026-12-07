@@ -73,11 +73,10 @@ func (s *Service) PublicInsights(peer net.IP, domain string) (*InsightsResult, e
 }
 
 // publicQuota takes one public check from key's hourly quota and the total.
+// Called with the cache's lock held, right before a new check is registered,
+// so a request that ends up waiting for someone else's check isn't charged.
 func (s *Service) publicQuota(key string, perHour, total int) error {
-	s.insightsOnce.Do(s.initInsights)
 	c := s.insights
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := time.Now()
 	keep := func(ts []time.Time) []time.Time {
 		out := ts[:0]
@@ -143,19 +142,9 @@ func (s *Service) insightsCheck(a Actor, domain string, fresh bool, quota func()
 		out.Report = call.r
 	default:
 		if quota != nil {
-			c.mu.Unlock()
-			if err := quota(); err != nil {
-				return nil, err
-			}
-			c.mu.Lock()
-			if call := c.inflight[d]; call != nil { // started meanwhile: wait for it
+			if err := quota(); err != nil { // under the lock: see publicQuota
 				c.mu.Unlock()
-				<-call.done
-				if call.r == nil {
-					return nil, fmt.Errorf("the check of %s failed; try again", d)
-				}
-				out.Report = call.r
-				break
+				return nil, err
 			}
 		}
 		call := &insightsCall{done: make(chan struct{})}
