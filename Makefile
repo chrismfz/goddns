@@ -2,12 +2,18 @@
 # Project directories & binary
 # (cloned from the cfm Makefile workflow)
 # -------------------------------
-VERSION      ?= $(shell date +%Y.%m.%d)
+# One UTC timestamp per make run, and everything versioned comes from it.
+# (VERSION used to take the LOCAL date and the release the UTC time: between
+# 00:00 and 02:00 EET a build's release sorted below the previous one's, and
+# rpm -U refused it as older.) The release carries the full UTC date+time, so
+# it only ever grows: 1.20261207000501 > 1.233459 (the old form) too.
 BUILD_TIME   ?= $(shell date -u +"%Y-%m-%dT%H:%M:%S")
+BUILD_TIME   := $(BUILD_TIME)
+VERSION      ?= $(shell echo "$(BUILD_TIME)" | cut -c1-10 | tr - .)
 TAG          ?= v$(VERSION)
 
 RPM_VERSION  := $(shell echo "$(VERSION)" | sed 's/-.*//; s/[^A-Za-z0-9._+~]/./g')
-RPM_TS       := $(shell echo "$(BUILD_TIME)" | sed 's/.*T//; s/://g')
+RPM_TS       := $(shell echo "$(BUILD_TIME)" | sed 's/[-T:]//g')
 RPM_RELEASE  := 1.$(RPM_TS)
 RPM_ARCH     := $(shell rpm --eval '%{_arch}' 2>/dev/null || echo x86_64)
 
@@ -99,7 +105,7 @@ build: vet ## Build the binary into ./bin/
 	GOOS=$(GOOS) GOARCH=$(GOARCH) GOAMD64=$(GOAMD64) CGO_ENABLED=$(CGO_ENABLED) \
 	go build -a \
 		-tags netgo,osusergo \
-		-ldflags "-X 'main.Version=$(shell date +%Y.%m.%d)' -X 'main.BuildTime=$(shell date +%Y-%m-%dT%H:%M:%S)'" \
+		-ldflags "-X 'main.Version=$(RPM_VERSION)' -X 'main.BuildTime=$(BUILD_TIME)Z'" \
 		-o $(BINARY) ./$(MAIN_DIR)
 	@echo "✅ Built: $(BINARY)"
 
