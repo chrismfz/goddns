@@ -318,6 +318,9 @@ function mydns_ClientArea(array $params)
             'mydnsZone' => $domain,
             'mydnsLogin' => mydns_param($params, 'username'),
             'mydnsLoginUrl' => $panel . '/login',
+            // WHMCS's own single sign-on route: it calls mydns_ServiceSingleSignOn
+            // and sends the browser to the one-time link (no password)
+            'mydnsSSOUrl' => 'clientarea.php?action=productdetails&id=' . (int) $params['serviceid'] . '&dosinglesignon=1',
             // the service password is the login's only on the service that made it
             'mydnsReused' => ($reused = mydns_login_reused($params)),
             'mydnsPassword' => $reused ? '' : (string) (isset($params['password']) ? $params['password'] : ''),
