@@ -59,14 +59,15 @@ command, against what path, and how to roll it back.
 ## 1. Hard invariants (from BACKLOG.md — do not break)
 
 - goddns **never changes an existing zone's ownership model**: it never adds an
-  `update-policy` to a zone that exists. (Revised 2026-12-07 with Chris's OK,
-  docs/PROPOSAL-customer-dyn-subzone.md: it may **create** a dynamic CHILD zone —
-  the DynDNS wizard's `<label>.<parent>`, in the managed include, under a static
-  zone edited here, with `update-policy { grant <tsig_name> subdomain <zone>. A
-  AAAA; }` for its own DDNS key only. zonemgr refuses a dynamic zone that isn't
-  inside a zone served here; removing it is a normal managed delete.) Dynamic zone → RFC 2136 UPDATE; goddns-managed,
-  `editable_zones_file` or legacy `editable_zones` static zone → in-place file
-  edit via `goddns-zoned`; anything else → read-only.
+  `update-policy` to a zone that exists. Dynamic zone → RFC 2136 UPDATE;
+  goddns-managed, `editable_zones_file` or legacy `editable_zones` static zone →
+  in-place file edit via `goddns-zoned`; anything else → read-only.
+  *Revised 2026-12-07 with Chris's OK* (docs/PROPOSAL-customer-dyn-subzone.md):
+  goddns may **create** a dynamic CHILD zone — the DynDNS wizard's
+  `<label>.<parent>`, in the managed include, under a static zone edited here —
+  with `update-policy { grant <tsig_name> subdomain <zone>. A AAAA; }` for its
+  own DDNS key only. zonemgr refuses a dynamic zone that isn't inside a zone
+  served here; removing it is a normal managed delete.
 - `editable_zones_file` (`/etc/goddns/editable-zones`) is written only by root
   (`goddns-zoned` for the UI, or the CLI), never by the daemon. Enable always
   re-runs the preflight on the root side.

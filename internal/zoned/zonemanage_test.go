@@ -112,3 +112,32 @@ func TestZonedEditable(t *testing.T) {
 		t.Fatalf("after disable: %v", z)
 	}
 }
+
+// zone-create with dynamic: the helper passes the flag on, and the key in
+// the stanza is the helper's own (its config's tsig_name).
+func TestZonedZoneCreateDynamic(t *testing.T) {
+	dir := t.TempDir()
+	nc, inc := filepath.Join(dir, "named.conf"), filepath.Join(dir, "goddns-zones.conf")
+	os.WriteFile(nc, []byte("include \""+inc+"\";\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "z", "dynamic"), 0o770)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x"}}}
+	cfg := &config.Config{TSIGName: "helper-key."}
+	srv := &Server{
+		Cfg: func() (*config.Config, error) { return cfg, nil },
+		zoneMgr: func(c *config.Config) *zonemgr.Manager {
+			return &zonemgr.Manager{NamedConf: nc, Include: inc, ZoneDir: filepath.Join(dir, "z"), LockDir: filepath.Join(dir, "l"),
+				DynamicKey: c.TSIGName, Inv: func() (*named.Inventory, error) { return inv, nil }, CheckZone: func(string, []byte) error { return nil },
+				CheckConf: func() error { return nil }, Reconfig: func() error { return nil }, Verify: func(string) error { return nil }}
+		},
+	}
+	resp := srv.process(Request{Action: "zone-create", Zone: "dyn.example.com", NS: []string{"ns1.example.com"}, Dynamic: true, Apply: true})
+	if !resp.OK || !strings.Contains(resp.Stanza, "update-policy { grant helper-key. subdomain dyn.example.com. A AAAA; }") ||
+		!strings.Contains(resp.File, filepath.Join("z", "dynamic")) {
+		t.Fatalf("dynamic create: %+v", resp)
+	}
+	// without the flag: a plain static zone
+	resp = srv.process(Request{Action: "zone-create", Zone: "static.example.com", NS: []string{"ns1.example.com"}, Apply: false})
+	if !resp.OK || strings.Contains(resp.Stanza, "update-policy") {
+		t.Fatalf("static: %+v", resp)
+	}
+}
