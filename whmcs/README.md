@@ -42,6 +42,12 @@ Keep the printed token: it goes into WHMCS.
   service's login. The client is sent as `whmcs:<client id>`; goddns only
   reuses a login it made for that same client.
 - Password: the service password, for a new login only.
+- A customer who already has a goddns login (made by hand, before WHMCS):
+  staff link it once — Users page, *customer* column (`whmcs:<client id>`),
+  or `goddns user link <login> whmcs:<id>` — and set that login as the
+  username of the customer's first mydns service in WHMCS (status Active,
+  no Create). Their next orders then add zones to it. goddns never makes
+  this link by itself: a login of the same name may be someone else's.
 - A zone that already exists on goddns and isn't that login's, or a domain
   inside or above a zone served there (`www.myip.gr`, `com.gr`): refused, and
   nothing changes. The zone is checked before the login is made, so a refused

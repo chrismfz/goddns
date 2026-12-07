@@ -45,6 +45,10 @@ func (h *Handler) handleUsers(w http.ResponseWriter, r *http.Request, a service.
 		err = h.svc.Grant(a, name, r.FormValue("zone"))
 	case "revoke":
 		err = h.svc.Revoke(a, name, r.FormValue("zone"))
+	case "link":
+		err = h.svc.ProvisionLink(a, name, r.FormValue("client"))
+	case "unlink":
+		err = h.svc.ProvisionUnlink(a, name)
 	case "del":
 		if r.FormValue("confirm") != "1" {
 			render(w, userDelTmpl, map[string]any{"Version": h.version, "CSRF": h.csrfFor(a.User), "Name": name})
@@ -55,7 +59,7 @@ func (h *Handler) handleUsers(w http.ResponseWriter, r *http.Request, a service.
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if err != nil {
+	if err != nil && !service.IsNoChange(err) {
 		if service.IsForbidden(err) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
@@ -222,13 +226,14 @@ const userPages = `
 <main>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
 <div class="card"><table>
-<tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>zones</th><th></th></tr>
+<tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>zones</th><th title="the billing customer (WHMCS) this login belongs to: their later orders add zones here">customer</th><th></th></tr>
 {{range .Users}}<tr>
 <td><b>{{.Name}}</b></td><td>{{.Role}}</td>
 <td>{{if .Disabled}}<span class="warn">disabled</span>{{else}}enabled{{end}}</td>
 <td>{{if .MFA}}<span class="ok">on</span>{{else}}<span class="muted">off</span>{{end}}</td>
 <td class="muted">{{.Created}}</td>
 <td>{{$u := .Name}}{{range .Zones}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="zone" value="{{.}}"><span>{{.}}</span><button type="submit" title="revoke">×</button></form> {{end}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="grant"><input name="zone" placeholder="zone" size="14"><button type="submit">grant</button></form>{{if and .Zones (eq .Role "admin")}} <span class="muted" title="an admin reaches every zone">(unused while admin)</span>{{end}}</td>
+<td>{{if .Client}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="unlink"><span class="mono">{{.Client}}</span><button type="submit" title="unlink: later orders of this customer no longer reach this login">×</button></form>{{else if eq .Role "user"}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="link"><input name="client" placeholder="whmcs:842" size="11" class="mono"><button type="submit" title="this login is that customer's: their next orders (mydns) add zones to it">link</button></form>{{else}}<span class="muted">—</span>{{end}}</td>
 <td>
 <form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="role">
 <select name="role"><option value="admin" {{if eq .Role "admin"}}selected{{end}}>admin</option><option value="user" {{if eq .Role "user"}}selected{{end}}>user</option></select><button type="submit">set role</button></form>

@@ -68,7 +68,7 @@ func cmdUser(args []string) {
 			fmt.Println("no logins (add one: goddns user add <name> -role admin)")
 			return
 		}
-		fmt.Printf("%-24s %-6s %-9s %-4s %-10s %s\n", "USER", "ROLE", "STATE", "MFA", "CREATED", "ZONES")
+		fmt.Printf("%-24s %-6s %-9s %-4s %-10s %-14s %s\n", "USER", "ROLE", "STATE", "MFA", "CREATED", "CUSTOMER", "ZONES")
 		for _, u := range users {
 			state, mfa := "enabled", "off"
 			if u.Disabled {
@@ -81,7 +81,11 @@ func cmdUser(args []string) {
 			if zones == "" {
 				zones = "-"
 			}
-			fmt.Printf("%-24s %-6s %-9s %-4s %-10s %s\n", u.Name, u.Role, state, mfa, u.Created, zones)
+			client := u.Client
+			if client == "" {
+				client = "-"
+			}
+			fmt.Printf("%-24s %-6s %-9s %-4s %-10s %-14s %s\n", u.Name, u.Role, state, mfa, u.Created, client, zones)
 		}
 	case "add":
 		need(1)
@@ -110,6 +114,14 @@ func cmdUser(args []string) {
 			check(svc.Revoke(a, rest[0], rest[1]))
 			fmt.Printf("revoked %s from %s\n", service.NormZone(rest[1]), rest[0])
 		}
+	case "link":
+		need(2)
+		check(svc.ProvisionLink(a, rest[0], rest[1]))
+		fmt.Printf("%s now belongs to %s: its next orders add zones to this login\n", rest[0], rest[1])
+	case "unlink":
+		need(1)
+		check(svc.ProvisionUnlink(a, rest[0]))
+		fmt.Printf("%s no longer belongs to a billing customer\n", rest[0])
 	case "del":
 		need(1)
 		check(svc.UserDel(a, rest[0]))
@@ -202,6 +214,9 @@ func userUsage() {
   goddns user disable|enable <name>
   goddns user grant <name> <zone>             # the zone must be one named.conf serves
   goddns user revoke <name> <zone>
+  goddns user link <name> <client>          # this user login is a billing customer's (e.g. whmcs:842):
+                                              # their next orders (WHMCS mydns) add zones to it
+  goddns user unlink <name>
   goddns user del <name>
   goddns user mfa-reset <name>                # remove their authenticator / recovery codes / passkeys (lost phone)
   (all take [-config path])

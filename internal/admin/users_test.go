@@ -265,3 +265,26 @@ func TestAccountAPITokens(t *testing.T) {
 		t.Fatalf("revoke: %d", rr.Code)
 	}
 }
+
+func TestUsersPageCustomerLink(t *testing.T) {
+	h, _ := newHandler(t, mkConfig(t, ""))
+	admin := login(t, h)
+	csrf := h.csrfFor("admin")
+	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "add", "name": "kim", "pass": "kimpass123", "role": "user"}, admin)
+	page := do(h, "GET", "/users", "127.0.0.1:1", nil, admin).Body.String()
+	if !strings.Contains(page, `name="op" value="link"`) {
+		t.Fatal("no link form")
+	}
+	if rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "link", "name": "kim", "client": "whmcs:842"}, admin); rr.Code != http.StatusSeeOther {
+		t.Fatalf("link: %d %s", rr.Code, rr.Body.String())
+	}
+	if page := do(h, "GET", "/users", "127.0.0.1:1", nil, admin).Body.String(); !strings.Contains(page, "whmcs:842") || !strings.Contains(page, `value="unlink"`) {
+		t.Fatal("link not shown")
+	}
+	if rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "link", "name": "kim", "client": "bad"}, admin); rr.Code != http.StatusBadRequest {
+		t.Fatalf("bad client: %d", rr.Code)
+	}
+	if rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "unlink", "name": "kim"}, admin); rr.Code != http.StatusSeeOther {
+		t.Fatalf("unlink: %d", rr.Code)
+	}
+}

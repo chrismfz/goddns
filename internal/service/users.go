@@ -118,6 +118,7 @@ type UserInfo struct {
 	MFA      bool
 	Created  string
 	Zones    []string // granted zones (they apply while the role is "user")
+	Client   string   // the billing client it belongs to ("whmcs:842"), "" if none: see ProvisionLink
 }
 
 // Users lists every login.
@@ -137,10 +138,14 @@ func (s *Service) Users(a Actor) ([]UserInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	clients, err := s.store.ProvisionOwners()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]UserInfo, 0, len(list))
 	for _, u := range list {
 		out = append(out, UserInfo{Name: u.Name, Role: u.Role, Disabled: !u.Active, MFA: u.MFA,
-			Created: u.Created.Format("2006-01-02"), Zones: grants[loginKey(u.Name)]})
+			Created: u.Created.Format("2006-01-02"), Zones: grants[loginKey(u.Name)], Client: clients[u.Name]})
 	}
 	return out, nil
 }

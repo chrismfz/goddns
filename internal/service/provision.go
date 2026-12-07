@@ -167,3 +167,61 @@ func (s *Service) checkNewLogin(login, pass string) error {
 	}
 	return nil
 }
+
+// ProvisionLink says, as staff (admin), that an existing user-role login
+// belongs to a billing client (e.g. whmcs:842): a later order of that
+// client then adds its zone to this login instead of being refused.
+// Provisioning never makes this link by itself — a login of the same name
+// may well be someone else's. Changing a link to another client is allowed
+// (audited with the old one).
+func (s *Service) ProvisionLink(a Actor, login, client string) error {
+	if err := s.requireAdmin(a); err != nil {
+		return err
+	}
+	login, client = strings.TrimSpace(login), strings.TrimSpace(client)
+	if !provisionClientRe.MatchString(client) {
+		return invalid("client %q: use <system>:<id>, e.g. whmcs:842", client)
+	}
+	userMu.Lock()
+	defer userMu.Unlock()
+	u, err := s.account(login)
+	if err != nil {
+		return err
+	}
+	if u.Role != RoleUser {
+		return invalid("%s is an admin: only a user-role login can belong to a customer", u.Name)
+	}
+	was, _, err := s.store.ProvisionOwner(u.Name)
+	if err != nil {
+		return err
+	}
+	if was == client {
+		return noChange("%s already belongs to %s", u.Name, client)
+	}
+	if err := s.store.ProvisionOwnerPut(u.Name, client); err != nil {
+		return err
+	}
+	s.Audit(a, "provision-link login=%s client=%s was=%s", u.Name, auditSafe(client), auditSafe(was))
+	return nil
+}
+
+// ProvisionUnlink removes a login's billing client (admin): later orders
+// can no longer add zones to it. Its zones and grants stay as they are.
+func (s *Service) ProvisionUnlink(a Actor, login string) error {
+	if err := s.requireAdmin(a); err != nil {
+		return err
+	}
+	login = strings.TrimSpace(login)
+	was, ok, err := s.store.ProvisionOwner(login)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return noChange("%s isn't linked to a billing client", login)
+	}
+	if err := s.store.ProvisionOwnerDel(login); err != nil {
+		return err
+	}
+	s.Audit(a, "provision-unlink login=%s was=%s", auditSafe(login), auditSafe(was))
+	return nil
+}
