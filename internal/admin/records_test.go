@@ -590,3 +590,43 @@ func TestOverviewInsightsProblems(t *testing.T) {
 		t.Error("the snapshot's mail checks should give way to the Insights result")
 	}
 }
+
+// The Insights page of a zone one may open: "Ignore for this zone" on each
+// error/warning; after it, "ignored here" and "Stop ignoring". Not on the
+// public page, nor for a zone one may not open.
+func TestInsightsIgnoreButtons(t *testing.T) {
+	c := mkConfig(t, "")
+	h, _ := newHandler(t, c)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	h.svc.Checker = func() *insights.Checker { // root answers nothing: one error, "Delegation"
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(context.Context, *dns.Msg, string, bool) (*dns.Msg, error) { return nil, errors.New("offline") }}
+	}
+	cookie := login(t, h)
+	csrf := h.csrfFor("admin")
+	b := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, cookie).Body.String()
+	if !strings.Contains(b, `action="/insights/ignore"`) || !strings.Contains(b, `name="title" value="Delegation"`) || !strings.Contains(b, ">Ignore for this zone</button>") {
+		t.Fatalf("no ignore button:\n%s", b)
+	}
+	if rr := do(h, "POST", "/insights/ignore", "127.0.0.1:1", map[string]string{"zone": "example.com", "title": "Delegation"}, cookie); rr.Code != http.StatusBadRequest {
+		t.Fatalf("no csrf: %d", rr.Code)
+	}
+	rr := do(h, "POST", "/insights/ignore", "127.0.0.1:1", map[string]string{"csrf": csrf, "zone": "example.com", "title": "Delegation"}, cookie)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/insights?d=example.com" {
+		t.Fatalf("ignore: %d %q", rr.Code, rr.Header().Get("Location"))
+	}
+	b = do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, cookie).Body.String()
+	if !strings.Contains(b, "ignored here") || !strings.Contains(b, ">Stop ignoring</button>") {
+		t.Fatal("ignored state not shown")
+	}
+	// a domain not served here: no buttons
+	if b := do(h, "GET", "/insights?d=example.org", "127.0.0.1:1", nil, cookie).Body.String(); strings.Contains(b, "/insights/ignore") {
+		t.Fatal("buttons for a zone not served here")
+	}
+	// the public page never has them
+	c.Insights.Public = true
+	if b := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, nil).Body.String(); strings.Contains(b, "/insights/ignore") || strings.Contains(b, "ignored here") {
+		t.Fatal("buttons on the public page")
+	}
+}

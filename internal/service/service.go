@@ -51,6 +51,9 @@ type Store interface {
 	ZoneInsightPut(z store.ZoneInsight) error
 	ZoneInsights() (map[string]store.ZoneInsight, error)
 	ZoneInsightsPrune(keep map[string]bool) error
+	InsightsIgnore(zone, title, by string) error
+	InsightsUnignore(zone, title string) error
+	InsightsIgnored() (map[string]map[string]bool, error)
 	SnapshotList(zone string, limit int) ([]store.Snapshot, error)
 	SnapshotByID(id int64) (store.Snapshot, bool, error)
 	SnapshotPut(zone string, serial uint32, content string, keep int) (int64, error)

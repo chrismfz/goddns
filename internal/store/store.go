@@ -116,6 +116,17 @@ func Open(path string) (*Store, error) {
 	);`); err != nil {
 		return nil, err
 	}
+	// Insights findings someone chose to ignore for a zone ("by design"):
+	// still in the report, left out of "needs a look".
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS insights_ignore (
+		zone  TEXT NOT NULL,
+		title TEXT NOT NULL,
+		by    TEXT NOT NULL,
+		at    INTEGER NOT NULL,
+		PRIMARY KEY (zone, title)
+	);`); err != nil {
+		return nil, err
+	}
 	if err := migrateUsers(db); err != nil {
 		return nil, err
 	}

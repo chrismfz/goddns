@@ -278,3 +278,39 @@ func TestZoneInsightsRoundUnreachable(t *testing.T) {
 		t.Fatal("an empty zone list pruned the results")
 	}
 }
+
+// Ignoring a finding: only for whoever may open the zone, audited, and the
+// finding leaves "needs a look" (ZoneProblems) but nothing else.
+func TestIgnoreFinding(t *testing.T) {
+	s, st, lines, _ := newSvc(t, "")
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	st.ZoneInsightPut(store.ZoneInsight{Zone: "example.com", CheckedAt: time.Now(), Errors: 1, Warnings: 1,
+		Problems: `[{"state":"err","title":"Number of nameservers"},{"state":"warn","title":"SOA timers"}]`})
+	if err := s.IgnoreFinding(Actor{User: "ann", Role: RoleUser}, "example.com", "SOA timers", true); !IsForbidden(err) {
+		t.Fatalf("ungranted: %v", err)
+	}
+	if err := s.IgnoreFinding(who, "example.com", "", true); !IsMissing(err) {
+		t.Fatalf("no title: %v", err)
+	}
+	if err := s.IgnoreFinding(who, "example.com.", "Number of nameservers", true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), `insights-ignore zone=example.com finding="Number of nameservers"`) {
+		t.Fatalf("audit: %v", *lines)
+	}
+	p := s.ZoneProblems([]string{"example.com"}, time.Hour)
+	if len(p["example.com"]) != 1 || p["example.com"][0].Title != "SOA timers" {
+		t.Fatalf("problems: %+v", p)
+	}
+	if ign, _ := s.IgnoredFindings(who, "example.com"); !ign["Number of nameservers"] {
+		t.Fatalf("ignored: %v", ign)
+	}
+	s.IgnoreFinding(who, "example.com", "Number of nameservers", false)
+	if p := s.ZoneProblems([]string{"example.com"}, time.Hour); len(p["example.com"]) != 2 {
+		t.Fatalf("unignored: %+v", p)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "insights-unignore zone=example.com") {
+		t.Fatalf("audit: %v", *lines)
+	}
+}

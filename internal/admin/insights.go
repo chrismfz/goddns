@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/chrismfz/goddns/internal/insights"
@@ -14,6 +16,7 @@ const insightsTmpl = "insights"
 // shared mail server's certificate can name dozens of domains).
 type certView struct {
 	insights.Cert
+	Key              string // the finding's title, as Problems() names it (ignore)
 	Shown, More      []string
 	Valid, NotBefore string
 }
@@ -35,8 +38,28 @@ func (h *Handler) handleInsights(w http.ResponseWriter, r *http.Request, a servi
 			return
 		}
 		h.fillInsights(data, res, err)
+		if err == nil && res.ServedHere != "" { // may open the zone: may mark findings "by design"
+			if ign, err := h.svc.IgnoredFindings(a, res.ServedHere); err == nil {
+				data["Ignored"], data["CSRF"] = ign, h.csrfFor(a.User)
+			}
+		}
 	}
 	render(w, insightsTmpl, data)
+}
+
+// handleInsightsIgnore marks or unmarks one finding of a zone as ignored
+// (POST zone, title, action=ignore|unignore; CSRF), then shows the report.
+func (h *Handler) handleInsightsIgnore(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	zone := r.FormValue("zone")
+	if err := h.svc.IgnoreFinding(a, zone, r.FormValue("title"), r.FormValue("action") != "unignore"); err != nil {
+		h.renderZoneErr(w, zone, err)
+		return
+	}
+	http.Redirect(w, r, "/insights?d="+url.QueryEscape(service.NormZone(zone)), http.StatusSeeOther)
 }
 
 // handlePublicInsights is the page for someone not signed in ([insights]
@@ -65,7 +88,7 @@ func (h *Handler) fillInsights(data map[string]any, res *service.InsightsResult,
 		data["Ago"] = agoText(res.At)
 		var cv []certView
 		for _, c := range res.Certs {
-			v := certView{Cert: c}
+			v := certView{Cert: c, Key: fmt.Sprintf("%s certificate (:%d)", c.Label, c.Port)}
 			if !c.NotAfter.IsZero() {
 				v.Valid, v.NotBefore = c.NotAfter.Local().Format("2 Jan 2006"), c.NotBefore.Local().Format("2 Jan 2006")
 			}
@@ -89,6 +112,8 @@ func (h *Handler) fillInsights(data map[string]any, res *service.InsightsResult,
 }
 
 const insightsPages = `
+{{define "ignorebtn"}}<form class="inline ign" method="post" action="/insights/ignore"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Zone}}"><input type="hidden" name="title" value="{{.Title}}">{{if .On}}<input type="hidden" name="action" value="unignore"><button type="submit" class="ghost sm" title="show it in needs a look again">Stop ignoring</button>{{else}}<button type="submit" class="ghost sm" title="known and accepted (by design): keep it out of needs a look">Ignore for this zone</button>{{end}}</form>{{end}}
+
 {{define "insights"}}{{template "head" .}}{{if .Public}}<header>
 <a href="/insights" class="logo" aria-label="goddns Insights">goddns</a>
 <nav aria-label="Main"><a href="/insights" class="on" aria-current="page">Insights</a></nav>
@@ -120,11 +145,13 @@ const insightsPages = `
 <div class="kv"><span>Chain</span><span>{{.Chain}}{{if .TLS}} · {{.TLS}}{{end}}</span></div>
 <div class="kv"><span>Covers</span><span class="ins-names">{{range .Shown}}<span class="chip-s mono">{{.}}</span> {{end}}{{if .More}}<details><summary>+{{len .More}} more</summary>{{range .More}}<span class="chip-s mono">{{.}}</span> {{end}}</details>{{end}}</span></div>{{end}}
 {{if .Note}}<div class="muted" style="font-size:13px">{{.Note}}</div>{{end}}
+{{if and $.Ignored (index $.Ignored .Key)}}<span class="badge" style="align-self:flex-start">ignored here</span>{{end}}
+{{if and $.CSRF (or (eq .State "err") (eq .State "warn"))}}{{template "ignorebtn" (ignoreArgs $ .Key)}}{{end}}
 </div>{{end}}</div></section>{{end}}
 
 <div class="ins-groups">
 {{range .Groups}}<section class="card ins-group"><div class="ins-sec-head"><h2 class="label">{{.Name}}</h2><span class="muted">{{if .Errors}}{{.Errors}} error{{if ne .Errors 1}}s{{end}}{{if .Warnings}}, {{end}}{{end}}{{if .Warnings}}{{.Warnings}} warning{{if ne .Warnings 1}}s{{end}}{{end}}{{if not (or .Errors .Warnings)}}ok{{end}}</span></div>
-<ul class="checklist">{{range .Checks}}<li class="{{.State}}"><span class="ic" aria-hidden="true">{{if eq .State "ok"}}✓{{else if eq .State "err"}}✗{{else if eq .State "warn"}}▲{{else}}i{{end}}</span><span><b>{{.Title}}</b><span class="sr"> ({{.State}})</span><br><span class="muted">{{.Detail}}</span>{{if .Fix}}<br><span class="fix">Fix: <span class="mono">{{.Fix}}</span></span>{{end}}</span></li>{{end}}</ul>
+<ul class="checklist">{{range .Checks}}<li class="{{.State}}"><span class="ic" aria-hidden="true">{{if eq .State "ok"}}✓{{else if eq .State "err"}}✗{{else if eq .State "warn"}}▲{{else}}i{{end}}</span><span><b>{{.Title}}</b><span class="sr"> ({{.State}})</span>{{if and $.Ignored (index $.Ignored .Title)}} <span class="badge">ignored here</span>{{end}}<br><span class="muted">{{.Detail}}</span>{{if .Fix}}<br><span class="fix">Fix: <span class="mono">{{.Fix}}</span></span>{{end}}{{if and $.CSRF (or (eq .State "err") (eq .State "warn"))}}{{template "ignorebtn" (ignoreArgs $ .Title)}}{{end}}</span></li>{{end}}</ul>
 </section>{{end}}
 </div>
 {{end}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/chrismfz/goddns/internal/insights"
@@ -116,6 +117,7 @@ func (s *Service) ZoneProblems(zones []string, maxAge time.Duration) map[string]
 	if err != nil {
 		return nil
 	}
+	ignored, _ := s.store.InsightsIgnored() // best-effort: on error, nothing is hidden
 	out := map[string][]insights.Check{}
 	for _, z := range zones {
 		zi, ok := all[NormZone(z)]
@@ -123,9 +125,16 @@ func (s *Service) ZoneProblems(zones []string, maxAge time.Duration) map[string]
 			continue
 		}
 		var probs []insights.Check
-		if json.Unmarshal([]byte(zi.Problems), &probs) == nil {
-			out[NormZone(z)] = probs
+		if json.Unmarshal([]byte(zi.Problems), &probs) != nil {
+			continue
 		}
+		kept := []insights.Check{}
+		for _, p := range probs {
+			if !ignored[NormZone(z)][p.Title] {
+				kept = append(kept, p)
+			}
+		}
+		out[NormZone(z)] = kept
 	}
 	return out
 }
@@ -138,4 +147,44 @@ func (s *Service) ProblemsMaxAge() time.Duration {
 		return 0
 	}
 	return time.Duration(3*h) * time.Hour
+}
+
+// IgnoreFinding marks (ignore) or unmarks one finding of a zone as known and
+// accepted ("by design"): it stays in the Insights report but leaves "needs
+// a look". For whoever may open the zone; audited.
+func (s *Service) IgnoreFinding(a Actor, zone, title string, ignore bool) error {
+	zone, title = NormZone(zone), strings.TrimSpace(title)
+	if zone == "" || title == "" || len(title) > 200 {
+		return missing("zone and finding are needed")
+	}
+	if err := s.authZone(a, zone); err != nil {
+		return err
+	}
+	if ignore {
+		if err := s.store.InsightsIgnore(zone, title, a.User); err != nil {
+			return err
+		}
+		s.Audit(a, "insights-ignore zone=%s finding=%q", zone, title)
+		return nil
+	}
+	if err := s.store.InsightsUnignore(zone, title); err != nil {
+		return err
+	}
+	s.Audit(a, "insights-unignore zone=%s finding=%q", zone, title)
+	return nil
+}
+
+// IgnoredFindings is zone's ignored findings (titles), for whoever may open it.
+func (s *Service) IgnoredFindings(a Actor, zone string) (map[string]bool, error) {
+	if err := s.authZone(a, zone); err != nil {
+		return nil, err
+	}
+	all, err := s.store.InsightsIgnored()
+	if err != nil {
+		return nil, err
+	}
+	if m := all[NormZone(zone)]; m != nil {
+		return m, nil
+	}
+	return map[string]bool{}, nil
 }

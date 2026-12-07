@@ -97,6 +97,48 @@ type Checker struct {
 	CertRoots CertPool
 	Now       func() time.Time
 	Timeout   time.Duration // per query / handshake
+	// LocalNets are the networks this checker runs in (New: the /24 or /64
+	// of each of this host's addresses). A nameserver there that offers
+	// recursion may just be letting its own network in: info, not a warning.
+	LocalNets []*net.IPNet
+}
+
+// isLocal: is addr in one of the checker's own networks?
+func (c *Checker) isLocal(addr string) bool {
+	ip := net.ParseIP(addr)
+	for _, n := range c.LocalNets {
+		if ip != nil && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// localNets is the /24 (IPv4) or /64 (IPv6) of each global address of this host.
+func localNets() []*net.IPNet {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []*net.IPNet
+	for _, a := range addrs {
+		ipn, ok := a.(*net.IPNet)
+		if !ok || !ipn.IP.IsGlobalUnicast() {
+			continue
+		}
+		bits := 64
+		if ipn.IP.To4() != nil {
+			bits = 24
+		}
+		mask := net.CIDRMask(bits, len(ipn.IP)*8)
+		if ipn.IP.To4() != nil {
+			mask = net.CIDRMask(24, 32)
+			out = append(out, &net.IPNet{IP: ipn.IP.To4().Mask(mask), Mask: mask})
+			continue
+		}
+		out = append(out, &net.IPNet{IP: ipn.IP.Mask(mask), Mask: mask})
+	}
+	return out
 }
 
 // New is a Checker on the real network, asking resolver for recursive lookups.
@@ -113,10 +155,11 @@ func New(resolver string) *Checker {
 			r, _, err := c.ExchangeContext(ctx, m, addr)
 			return r, err
 		},
-		Dial:    func(ctx context.Context, addr string) (net.Conn, error) { return d.DialContext(ctx, "tcp", addr) },
-		Allowed: PublicIP,
-		Now:     time.Now,
-		Timeout: 4 * time.Second,
+		Dial:      func(ctx context.Context, addr string) (net.Conn, error) { return d.DialContext(ctx, "tcp", addr) },
+		Allowed:   PublicIP,
+		Now:       time.Now,
+		Timeout:   4 * time.Second,
+		LocalNets: localNets(),
 	}
 }
 
