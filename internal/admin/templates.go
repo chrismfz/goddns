@@ -24,6 +24,7 @@ const (
 	proxyConfirmTmpl   = "proxyconfirm"
 	passwdTmpl         = "passwd"
 	usersTmpl          = "users"
+	userUnassignTmpl   = "user-unassign"
 	userDelTmpl        = "userdel"
 	accountTmpl        = "account"
 	userHomeTmpl       = "userhome"
@@ -36,7 +37,7 @@ const (
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs, "ignoreKey": service.IgnoreKey}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
-	for _, p := range []string{ddnsPages, proxyPages, statsPages, historyPages, insightsPages, zoneImportPages} {
+	for _, p := range []string{ddnsPages, proxyPages, myProxyPage, statsPages, historyPages, insightsPages, zoneImportPages} {
 		template.Must(tmpls.Parse(p))
 	}
 }
@@ -85,6 +86,7 @@ const pages = `
 {{if .Restricted}}<a href="/" {{if eq .Active "home"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
 <a href="/ddns" {{if eq .Active "ddns"}}class="on" aria-current="page"{{end}}>DynDNS</a>
+<a href="/proxy" {{if eq .Active "proxy"}}class="on" aria-current="page"{{end}}>Proxy hosts</a>
 <a href="/insights" {{if eq .Active "insights"}}class="on" aria-current="page"{{end}}>Insights</a>
 {{else}}<a href="/" {{if eq .Active "dash"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
@@ -122,14 +124,14 @@ const pages = `
 {{define "ddnstable"}}<div class="tablebox"><table>
 <thead><tr><th scope="col">Name</th><th scope="col">Points to</th><th scope="col">Last update</th><th scope="col">Router last seen</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
 {{range .Records}}<tr>
-<td><span class="mono">{{.FQDN}}</span>{{if ne .State "enabled"}} <span class="badge warn">{{.State}}</span>{{end}}<div class="muted" style="font-size:12px">{{.Zone}} · TTL {{.TTL}}</div></td>
+<td><span class="mono">{{.FQDN}}</span>{{if ne .State "enabled"}} <span class="badge warn">{{.State}}</span>{{end}}{{if .Assigned}} <span class="badge" title="lent to you by staff: you can set it up and replace its token">assigned to you</span>{{end}}<div class="muted" style="font-size:12px">{{.Zone}} · TTL {{.TTL}}{{if .Holders}} · assigned to {{range $i, $u := .Holders}}{{if $i}}, {{end}}<a href="/users">{{$u}}</a>{{end}}{{end}}</div></td>
 <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td class="muted" title="{{.LastChange}}">{{if .ChangeAgo}}{{.ChangeAgo}}{{else}}never{{end}}</td>
 <td title="{{.LastSeen}}">{{if .Quiet}}<span class="warn">● {{.SeenAgo}}</span><div class="muted" style="font-size:12px">router quiet?</div>{{else if .SeenAgo}}<span class="ok">●</span> {{.SeenAgo}}{{else}}<span class="muted">never</span>{{end}}</td>
 <td class="acts" style="white-space:nowrap;text-align:right">
 <a href="/ddns?name={{.FQDN}}#setup" class="btn ghost sm">Set up</a>
 <form class="inline" method="post" action="/ddns/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button type="submit" class="ghost sm">New token</button></form>
-<form class="inline" method="post" action="/ddns/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button class="danger sm" type="submit" aria-label="Delete {{.FQDN}}">Delete</button></form>
+{{if not .Assigned}}<form class="inline" method="post" action="/ddns/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button class="danger sm" type="submit" aria-label="Delete {{.FQDN}}">Delete</button></form>{{end}}
 </td>
 </tr>{{else}}<tr><td colspan="5" class="muted">No DynDNS names yet.</td></tr>{{end}}
 </tbody></table></div>{{end}}

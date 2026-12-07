@@ -309,7 +309,12 @@ func cmdToken(args []string) {
 		if *fqdnArg == "" {
 			fatal("token del requires -fqdn")
 		}
-		if err := st.Del(*fqdnArg); err != nil {
+		// Through the service: the audit line, and the name grants on it go too.
+		svc := service.New(func() *config.Config { return cfg }, st)
+		logf, closeLog := cliAuditLog(cfg)
+		defer closeLog()
+		svc.Logf = logf
+		if err := svc.DDNSDel(cliActor(), *fqdnArg); err != nil {
 			fatal("del: %v", err)
 		}
 		fmt.Printf("Deleted %s\n", store.FQDN(*fqdnArg))

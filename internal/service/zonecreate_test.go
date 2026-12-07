@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chrismfz/goddns/internal/store"
+
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/named"
 	"github.com/chrismfz/goddns/internal/zonemgr"
@@ -145,5 +147,34 @@ func TestZoneSetEditable(t *testing.T) {
 	}
 	if FileEditor(s.cfg()).CanEdit(&inv.Zones[len(inv.Zones)-1]) {
 		t.Fatal("still editable after disable")
+	}
+}
+
+// Deleting a zone drops the DynDNS name grants of ITS records only: a name
+// in a child zone that is still served keeps its grant.
+func TestZoneDeleteDropsOnlyItsNameGrants(t *testing.T) {
+	s, _, lines := zoneRig(t)
+	s.UserAdd(who, "kim", "kimpass123", RoleUser)
+	if _, err := s.ZoneCreate(who, "kim.example.org", nil, "", true); err != nil {
+		t.Fatal(err)
+	}
+	st := s.store.(*store.Store)
+	st.Add("cam.kim.example.org", "kim.example.org", 60)
+	st.Add("x.ddns.kim.example.org", "ddns.kim.example.org", 60) // a child zone's
+	if err := s.NameGrant(who, "kim", NameKindDDNS, "cam.kim.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NameGrant(who, "kim", NameKindDDNS, "x.ddns.kim.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ZoneDelete(who, "kim.example.org", true); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := st.NameGrantsFor("kim")
+	if len(g) != 1 || g[0].Name != "x.ddns.kim.example.org" {
+		t.Fatalf("grants after zone delete: %+v", g)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "name-grant-drop kind=ddns zone=kim.example.org reason=zone-deleted count=1") {
+		t.Fatalf("audit: %v", *lines)
 	}
 }

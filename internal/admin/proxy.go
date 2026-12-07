@@ -14,7 +14,10 @@ import (
 	"github.com/chrismfz/goddns/internal/service"
 )
 
-const proxyTmpl = "proxy"
+const (
+	proxyTmpl   = "proxy"
+	myProxyTmpl = "proxy-mine"
+)
 
 // proxyRow is one proxy host on the proxy page.
 type proxyRow struct {
@@ -42,7 +45,7 @@ type proxyRow struct {
 // reach?" guide with an SSH tunnel helper for what the proxy can't carry.
 func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a service.Actor) {
 	if a.Role != service.RoleAdmin {
-		h.renderOpErr(w, service.ErrForbidden)
+		h.handleMyProxy(w, r, a)
 		return
 	}
 	cfg := h.cfg()
@@ -305,5 +308,87 @@ const proxyPages = `
 </form>
 {{else}}<div class="note" style="margin-top:28px">Proxy hosts are read-only here: goddns runs without a config path to write proxy.d fragments to. Edit goddns.conf (it is hot-reloaded).</div>{{end}}
 <p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+</main></body></html>{{end}}
+`
+
+// myProxyRow is one proxy host on a user's proxy page.
+type myProxyRow struct {
+	Host, Upstream string
+	Allow          int  // IP ranges
+	Logins         int  // basic-auth logins
+	Managed        bool // goddns owns its fragment: can be switched off/on
+	Disabled       bool
+	Week           int64
+}
+
+// handleMyProxy is a user's proxy page: the hosts assigned to it by name
+// grant, read-only, with an off / on switch (the service checks the grant
+// and that the host is goddns-managed).
+func (h *Handler) handleMyProxy(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	h.renderMyProxy(w, a, 0, "")
+}
+
+// renderMyProxy renders a user's proxy page, with msg in the error box (a
+// failed switch is shown here directly, never carried in the URL).
+func (h *Handler) renderMyProxy(w http.ResponseWriter, a service.Actor, code int, msg string) {
+	entries, err := h.svc.MyVhosts(a)
+	if err != nil {
+		h.renderOpErr(w, err)
+		return
+	}
+	week, err := h.svc.MyVhostTraffic(a)
+	if err != nil {
+		log.Printf("admin: my proxy traffic: %v", err)
+	}
+	rows := make([]myProxyRow, 0, len(entries))
+	for _, e := range entries {
+		key := strings.TrimSuffix(strings.ToLower(e.Host), ".")
+		rows = append(rows, myProxyRow{Host: e.Host, Upstream: e.Rule.Upstream, Allow: len(e.Rule.Allow),
+			Logins: len(e.Rule.BasicAuth), Managed: e.Managed, Disabled: e.Rule.Disabled, Week: week[key]})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Host < rows[j].Host })
+	renderStatus(w, code, myProxyTmpl, map[string]any{
+		"Version": h.version, "User": a.User, "Active": "proxy", "Restricted": true, "CSRF": h.csrfFor(a.User),
+		"Rows": rows, "Error": msg,
+	})
+}
+
+// handleMyProxyToggle turns a user's assigned proxy host off or on. It's
+// reversible, so it applies at once (no preview step, unlike an admin's
+// edit of the whole fragment).
+func (h *Handler) handleMyProxyToggle(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	off := r.FormValue("state") == "off"
+	if _, err := h.svc.VhostSetDisabled(a, r.FormValue("host"), off, true); err != nil {
+		if service.IsForbidden(err) {
+			h.renderOpErr(w, err)
+			return
+		}
+		h.renderMyProxy(w, a, http.StatusBadRequest, err.Error())
+		return
+	}
+	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
+}
+
+const myProxyPage = `
+{{define "proxy-mine"}}{{template "head" .}}{{template "topbar" .}}
+<main>
+<div class="page-head"><div><h1>Proxy hosts</h1><p class="muted">Your inside pages, served at a public name. Ask us to change where one goes or who can open it.</p></div></div>
+{{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
+<div class="tablebox"><table>
+<thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th><th scope="col">Who can open it</th><th scope="col">State</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+{{range .Rows}}<tr>
+<td class="mono">{{.Host}}</td>
+<td class="mono muted" title="only staff can change this">{{.Upstream}}</td>
+<td>{{if .Allow}}<span class="ok">IP ranges · {{.Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}</td>
+<td>{{if .Disabled}}<span class="warn">● off</span>{{else}}<span class="ok">●</span> on{{end}}</td>
+<td style="text-align:right">{{.Week}}</td>
+<td class="acts" style="text-align:right;white-space:nowrap">{{if .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><input type="hidden" name="state" value="{{if .Disabled}}on{{else}}off{{end}}"><button class="ghost sm" type="submit" aria-label="Turn {{if .Disabled}}on{{else}}off{{end}} {{.Host}}">Turn {{if .Disabled}}on{{else}}off{{end}}</button></form>{{else}}<span class="muted" title="defined in the base config">ask us to switch it</span>{{end}}</td>
+</tr>{{else}}<tr><td colspan="6" class="muted">No proxy host is assigned to you. Ask us if you need one.</td></tr>{{end}}
+</tbody></table></div>
+<p class="muted">Turning a host off: its name answers like an unknown host until you turn it back on.</p>
 </main></body></html>{{end}}
 `

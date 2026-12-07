@@ -3,6 +3,7 @@ package admin
 import (
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,32 @@ func (h *Handler) handleUsers(w http.ResponseWriter, r *http.Request, a service.
 		err = h.svc.Grant(a, name, r.FormValue("zone"))
 	case "revoke":
 		err = h.svc.Revoke(a, name, r.FormValue("zone"))
+	case "assign":
+		err = h.svc.NameGrant(a, name, r.FormValue("kind"), r.FormValue("item"))
+	case "unassign":
+		kind, item := r.FormValue("kind"), r.FormValue("item")
+		// A DynDNS name: confirm first, offering (on by default) to
+		// replace its token — the login may know the current one.
+		if kind == service.NameKindDDNS && r.FormValue("confirm") != "1" {
+			var others []string
+			if hs, err := h.svc.NameHolders(a, kind); err == nil {
+				for _, u := range hs[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(item)), ".")] {
+					if u != name {
+						others = append(others, u)
+					}
+				}
+			}
+			render(w, userUnassignTmpl, map[string]any{"Version": h.version, "User": a.User, "Active": "users",
+				"CSRF": h.csrfFor(a.User), "Name": name, "Kind": kind, "Item": item, "Others": others})
+			return
+		}
+		var tok string
+		tok, err = h.svc.NameRevoke(a, name, kind, item, r.FormValue("rotate") == "1")
+		if err == nil && tok != "" {
+			render(w, userUnassignTmpl, map[string]any{"Version": h.version, "User": a.User, "Active": "users",
+				"CSRF": h.csrfFor(a.User), "Name": name, "Kind": kind, "Item": item, "Done": true, "Token": tok})
+			return
+		}
 	case "del":
 		if r.FormValue("confirm") != "1" {
 			render(w, userDelTmpl, map[string]any{"Version": h.version, "CSRF": h.csrfFor(a.User), "Name": name})
@@ -72,9 +99,19 @@ func (h *Handler) renderUsers(w http.ResponseWriter, a service.Actor, code int, 
 		h.renderOpErr(w, err)
 		return
 	}
+	// what can be assigned: every DynDNS name and proxy host configured here
+	var ddnsNames []string
+	if recs, err := h.svc.DDNSList(a); err == nil {
+		for _, r := range recs {
+			ddnsNames = append(ddnsNames, strings.TrimSuffix(r.FQDN, "."))
+		}
+	}
+	cfg := h.cfg()
+	hosts := append(cfg.ProxyHosts(), cfg.DisabledProxyHosts()...)
+	sort.Strings(hosts)
 	renderStatus(w, code, usersTmpl, map[string]any{
 		"Version": h.version, "User": a.User, "Active": "users", "CSRF": h.csrfFor(a.User),
-		"Users": users, "Error": msg,
+		"Users": users, "Error": msg, "DDNSNames": ddnsNames, "ProxyHosts": hosts,
 	})
 }
 
@@ -217,18 +254,35 @@ func (h *Handler) handleUserHome(w http.ResponseWriter, r *http.Request, a servi
 }
 
 const userPages = `
+{{define "user-unassign"}}{{template "head" .}}{{template "topbar" .}}
+<main>
+{{if .Done}}<div class="card"><h2>Revoked <span class="mono">{{.Item}}</span> from {{.Name}}</h2>
+<p>The token was replaced. The new one, shown <b>once</b> — give it to whoever keeps the router:</p>
+<pre class="mono" style="user-select:all">{{.Token}}</pre>
+<p><a href="/users">Back to users</a> · <a href="/ddns?name={{.Item}}#setup">Set-up help</a></p></div>
+{{else}}<div class="card"><h2>Revoke <span class="mono">{{.Item}}</span> from {{.Name}}?</h2>
+<p>{{.Name}} stops seeing this DynDNS name. The name and its address stay.</p>
+<form method="post" action="/users"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="item" value="{{.Item}}"><input type="hidden" name="confirm" value="1">
+<p><label><input type="checkbox" name="rotate" value="1" checked> <b>Also replace the token</b></label><br><span class="muted">{{.Name}} may know the current one. The name's router stops updating until it gets the new token.</span></p>
+{{if .Others}}<p class="warn">▲ Also assigned to {{range $i, $u := .Others}}{{if $i}}, {{end}}<b>{{$u}}</b>{{end}}: a new token stops their router too until they get it. Untick the box to keep it.</p>{{end}}
+<button class="danger" type="submit">Revoke</button> <a class="btn ghost" href="/users">Cancel</a></form></div>{{end}}
+</main></body></html>{{end}}
+
 {{define "users"}}{{template "head" .}}{{template "topbar" .}}
 <div class="subnav"><span class="here">users</span><span class="sp"></span><span class="muted">goddns {{.Version}}</span></div>
 <main>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{end}}
 <div class="card"><table>
-<tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>zones</th><th></th></tr>
+<tr><th>user</th><th>role</th><th>state</th><th>MFA</th><th>created</th><th>zones</th><th>names</th><th></th></tr>
 {{range .Users}}<tr>
 <td><b>{{.Name}}</b></td><td>{{.Role}}</td>
 <td>{{if .Disabled}}<span class="warn">disabled</span>{{else}}enabled{{end}}</td>
 <td>{{if .MFA}}<span class="ok">on</span>{{else}}<span class="muted">off</span>{{end}}</td>
 <td class="muted">{{.Created}}</td>
 <td>{{$u := .Name}}{{range .Zones}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="revoke"><input type="hidden" name="zone" value="{{.}}"><span>{{.}}</span><button type="submit" title="revoke">×</button></form> {{end}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="grant"><input name="zone" placeholder="zone" size="14"><button type="submit">grant</button></form>{{if and .Zones (eq .Role "admin")}} <span class="muted" title="an admin reaches every zone">(unused while admin)</span>{{end}}</td>
+<td>{{$u := .Name}}{{range .Names.DDNS}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="ddns"><input type="hidden" name="item" value="{{.}}"><span class="mono" title="DynDNS name">{{.}}</span><button type="submit" title="revoke" aria-label="Revoke DynDNS name {{.}} from {{$u}}">×</button></form> {{end}}{{range .Names.Proxy}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{$u}}"><input type="hidden" name="op" value="unassign"><input type="hidden" name="kind" value="proxy"><input type="hidden" name="item" value="{{.}}"><span class="mono" title="proxy host">⇄ {{.}}</span><button type="submit" title="revoke" aria-label="Revoke proxy host {{.}} from {{$u}}">×</button></form> {{end}}
+{{if eq .Role "user"}}<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="assign"><input type="hidden" name="kind" value="ddns"><select name="item" aria-label="DynDNS name to assign to {{.Name}}"><option value="">DynDNS name…</option>{{range $.DDNSNames}}<option>{{.}}</option>{{end}}</select><button type="submit">assign</button></form>
+<form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="assign"><input type="hidden" name="kind" value="proxy"><select name="item" aria-label="Proxy host to assign to {{.Name}}"><option value="">proxy host…</option>{{range $.ProxyHosts}}<option>{{.}}</option>{{end}}</select><button type="submit">assign</button></form>{{else if or .Names.DDNS .Names.Proxy}} <span class="muted" title="an admin reaches everything">(unused while admin)</span>{{end}}</td>
 <td>
 <form method="post" action="/users" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="role">
 <select name="role"><option value="admin" {{if eq .Role "admin"}}selected{{end}}>admin</option><option value="user" {{if eq .Role "user"}}selected{{end}}>user</option></select><button type="submit">set role</button></form>

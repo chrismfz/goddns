@@ -23,6 +23,8 @@ import (
 //	goddns user role <name> admin|user
 //	goddns user disable|enable <name>
 //	goddns user grant|revoke <name> <zone>
+//	goddns user assign <name> ddns|proxy <name>
+//	goddns user unassign <name> ddns|proxy <name> [-keep-token]
 //	goddns user del <name>
 //	goddns user mfa-reset <name>
 func cmdUser(args []string) {
@@ -34,6 +36,7 @@ func cmdUser(args []string) {
 	fs := flag.NewFlagSet("user", flag.ExitOnError)
 	cfgPath := fs.String("config", defaultConf, "config file")
 	role := fs.String("role", service.RoleUser, "role for add: user or admin")
+	keepToken := fs.Bool("keep-token", false, "unassign ddns: keep the name's token (default: replace it)")
 	fs.Parse(flagsFirst(args[1:], "-role", "--role", "-config", "--config"))
 	rest := fs.Args()
 
@@ -68,7 +71,7 @@ func cmdUser(args []string) {
 			fmt.Println("no logins (add one: goddns user add <name> -role admin)")
 			return
 		}
-		fmt.Printf("%-24s %-6s %-9s %-4s %-10s %s\n", "USER", "ROLE", "STATE", "MFA", "CREATED", "ZONES")
+		fmt.Printf("%-24s %-6s %-9s %-4s %-10s %s\n", "USER", "ROLE", "STATE", "MFA", "CREATED", "ZONES / NAMES")
 		for _, u := range users {
 			state, mfa := "enabled", "off"
 			if u.Disabled {
@@ -77,7 +80,14 @@ func cmdUser(args []string) {
 			if u.MFA {
 				mfa = "on"
 			}
-			zones := strings.Join(u.Zones, ",")
+			parts := append([]string(nil), u.Zones...)
+			for _, n := range u.Names.DDNS {
+				parts = append(parts, "ddns:"+n)
+			}
+			for _, n := range u.Names.Proxy {
+				parts = append(parts, "proxy:"+n)
+			}
+			zones := strings.Join(parts, ",")
 			if zones == "" {
 				zones = "-"
 			}
@@ -109,6 +119,18 @@ func cmdUser(args []string) {
 		} else {
 			check(svc.Revoke(a, rest[0], rest[1]))
 			fmt.Printf("revoked %s from %s\n", service.NormZone(rest[1]), rest[0])
+		}
+	case "assign":
+		need(3)
+		check(svc.NameGrant(a, rest[0], rest[1], rest[2]))
+		fmt.Printf("%s may now see %s %s\n", rest[0], rest[1], rest[2])
+	case "unassign":
+		need(3)
+		tok, err := svc.NameRevoke(a, rest[0], rest[1], rest[2], rest[1] == service.NameKindDDNS && !*keepToken)
+		check(err)
+		fmt.Printf("revoked %s %s from %s\n", rest[1], rest[2], rest[0])
+		if tok != "" {
+			fmt.Printf("its token was replaced; the new one (shown once): %s\n", tok)
 		}
 	case "del":
 		need(1)
@@ -202,13 +224,17 @@ func userUsage() {
   goddns user disable|enable <name>
   goddns user grant <name> <zone>             # the zone must be one named.conf serves
   goddns user revoke <name> <zone>
+  goddns user assign <name> ddns|proxy <name>   # one DynDNS name or proxy host, not the zone
+  goddns user unassign <name> ddns|proxy <name> [-keep-token]   # ddns: replaces the token unless -keep-token
   goddns user del <name>
   goddns user mfa-reset <name>                # remove their authenticator / recovery codes / passkeys (lost phone)
   (all take [-config path])
 
 An admin can do everything in the admin UI. A user manages only the zones
 granted to it (view, history, record edits, restore, its DDNS tokens) and
-its own password. A grant is one zone, not its subzones.
+its own password. A grant is one zone, not its subzones. An assigned DynDNS
+name: the user sees it and may replace its token; an assigned proxy host:
+the user sees it and may turn it off and on. Neither may be deleted or edited.
 Logins live in goauth (auth.db next to goddns.db); goddns keeps the role,
 zone grants, DDNS records and API tokens.
 `)

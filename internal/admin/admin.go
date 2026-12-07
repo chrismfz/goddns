@@ -159,6 +159,8 @@ var userPaths = map[string]bool{
 	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true, "/zone/import": true, "/zone/export": true,
 	"/insights": true, "/insights/ignore": true,
 	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
+	// proxy hosts assigned by name grant: a user's own page and its off/on switch
+	"/proxy": true, "/proxy/toggle": true,
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -896,6 +898,33 @@ type recordView struct {
 	ChangeAgo, SeenAgo                              string // "4 min ago"; "" = never
 	Quiet                                           bool   // the router hasn't called for quietAfter
 	TTL                                             uint32
+	Assigned                                        bool     // a user's: held only by name grant (lent: no Delete)
+	Holders                                         []string // an admin's: the logins it's assigned to
+}
+
+// markDDNS fills in who a DynDNS name is assigned to (admin) or that it is
+// assigned to you (a user's, then without Delete). Best effort: on an error
+// the table shows without the marks, and the service still enforces.
+func (h *Handler) markDDNS(a service.Actor, rv []recordView) {
+	if a.Role == service.RoleAdmin {
+		holders, err := h.svc.NameHolders(a, service.NameKindDDNS)
+		if err != nil {
+			log.Printf("admin: ddns holders: %v", err)
+			return
+		}
+		for i := range rv {
+			rv[i].Holders = holders[strings.TrimSuffix(strings.ToLower(rv[i].FQDN), ".")]
+		}
+		return
+	}
+	assigned, err := h.svc.DDNSAssigned(a)
+	if err != nil {
+		log.Printf("admin: ddns assigned: %v", err)
+		return
+	}
+	for i := range rv {
+		rv[i].Assigned = assigned[strings.TrimSuffix(strings.ToLower(rv[i].FQDN), ".")]
+	}
 }
 
 // quietAfter is how long a DynDNS name's router may stay silent before the
@@ -947,6 +976,7 @@ func (h *Handler) overview(a service.Actor, recs []store.Record, data map[string
 		return out
 	}
 	rv := recordViews(recs)
+	h.markDDNS(a, rv)
 	quiet := 0
 	for _, r := range rv {
 		if r.Quiet {
@@ -1156,6 +1186,10 @@ func (h *Handler) handleProxyEdit(w http.ResponseWriter, r *http.Request, a serv
 // handleProxyToggle disables or enables a managed vhost: the rule as it is,
 // with disabled flipped, through the usual preview → confirm of /proxy/set.
 func (h *Handler) handleProxyToggle(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if a.Role != service.RoleAdmin {
+		h.handleMyProxyToggle(w, r, a)
+		return
+	}
 	user := a.User
 	if r.Method != http.MethodPost || !h.csrfOK(user, r.FormValue("csrf")) || !h.svc.VhostEditing() {
 		http.Error(w, "bad request", http.StatusBadRequest)
