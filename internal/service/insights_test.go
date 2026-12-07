@@ -95,3 +95,29 @@ func TestInsightsOnce(t *testing.T) {
 		t.Fatalf("runs: %d", runs)
 	}
 }
+
+// A check that panics releases its waiters; the next request checks again.
+func TestInsightsPanicReleases(t *testing.T) {
+	s, _, _, _ := newSvc(t, "")
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil }
+	s.Checker = func() *insights.Checker {
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(context.Context, *dns.Msg, string, bool) (*dns.Msg, error) { panic("boom") }}
+	}
+	func() {
+		defer func() { recover() }()
+		s.Insights(who, "example.net", false)
+	}()
+	runs := 0
+	s.Checker = offline(&runs)
+	done := make(chan struct{})
+	go func() { s.Insights(who, "example.net", false); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a request after a panicked check hangs")
+	}
+	if runs != 1 {
+		t.Fatalf("runs: %d", runs)
+	}
+}

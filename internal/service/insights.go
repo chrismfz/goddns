@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -69,6 +70,9 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 	case call != nil:
 		c.mu.Unlock()
 		<-call.done
+		if call.r == nil {
+			return nil, fmt.Errorf("the check of %s failed; try again", d)
+		}
 		out.Report = call.r
 	default:
 		call := &insightsCall{done: make(chan struct{})}
@@ -77,6 +81,20 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 			c.fresh[key] = time.Now()
 		}
 		c.mu.Unlock()
+		// whatever happens, the waiters are released and the next request
+		// starts a new check (call.r stays nil if Run panicked)
+		defer func() {
+			c.mu.Lock()
+			if c.inflight[d] == call {
+				delete(c.inflight, d)
+			}
+			c.mu.Unlock()
+			select {
+			case <-call.done:
+			default:
+				close(call.done)
+			}
+		}()
 
 		ch := s.Checker
 		if ch == nil {
@@ -104,9 +122,7 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 		}
 		c.m[d] = r
 		call.r = r
-		delete(c.inflight, d)
 		c.mu.Unlock()
-		close(call.done)
 		out.Report = r
 	}
 	// served here? (only said to someone who may open the zone)

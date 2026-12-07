@@ -110,9 +110,13 @@ func (c *Checker) mailChecks(ctx context.Context, domain string) ([]Check, strin
 	case len(spf) > 1:
 		add(Err, "SPF", fmt.Sprintf("%d SPF records: receivers fail SPF altogether", len(spf)), "merge them into one")
 	default:
-		n, nested := c.spfLookups(ctx, spf[0], map[string]bool{domain: true}, 0)
+		budget := spfFetchMax
+		n, nested := c.spfLookups(ctx, spf[0], map[string]bool{domain: true}, 0, &budget)
 		all := spfAll(spf[0])
 		detail := fmt.Sprintf("%s · %d of 10 DNS lookups", spf[0], n)
+		if n > 10 {
+			detail = spf[0] + " · more than 10 DNS lookups"
+		}
 		if nested {
 			detail += " (includes counted)"
 		}
@@ -188,9 +192,15 @@ func (c *Checker) ptr(ctx context.Context, ip string) string {
 	return ""
 }
 
+// spfFetchMax caps the SPF records one check fetches: enough for any record
+// within the limit of 10 lookups, and a crafted include tree can't turn one
+// check into thousands of queries. Past it the count is "more than 10" anyway.
+const spfFetchMax = 25
+
 // spfLookups counts the DNS lookups an SPF record costs a receiver, following
-// include: and redirect= (RFC 7208 §4.6.4 caps them at 10).
-func (c *Checker) spfLookups(ctx context.Context, rec string, seen map[string]bool, depth int) (int, bool) {
+// include: and redirect= (RFC 7208 §4.6.4 caps them at 10), fetching at most
+// *budget records in all.
+func (c *Checker) spfLookups(ctx context.Context, rec string, seen map[string]bool, depth int, budget *int) (int, bool) {
 	n, nested := 0, false
 	for _, term := range strings.Fields(strings.ToLower(rec))[1:] {
 		term = strings.TrimLeft(term, "+-~?")
@@ -207,13 +217,18 @@ func (c *Checker) spfLookups(ctx context.Context, rec string, seen map[string]bo
 			strings.HasPrefix(term, "exists:"), term == "ptr" || strings.HasPrefix(term, "ptr:"):
 			n++
 		}
-		if target == "" || seen[target] || depth >= 10 || strings.Contains(target, "%{") {
+		if target == "" || seen[target] || depth >= 10 || strings.Contains(target, "%{") || n > 10 {
 			continue
 		}
+		if *budget <= 0 {
+			n += 11 // more records than any record within the limit needs: over it
+			continue
+		}
+		*budget--
 		seen[target] = true
 		for _, t := range c.txt(ctx, target) {
 			if strings.HasPrefix(strings.ToLower(t), "v=spf1") {
-				m, _ := c.spfLookups(ctx, t, seen, depth+1)
+				m, _ := c.spfLookups(ctx, t, seen, depth+1, budget)
 				n += m
 				nested = true
 				break

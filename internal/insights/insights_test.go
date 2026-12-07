@@ -324,3 +324,29 @@ func TestPrivateNameserver(t *testing.T) {
 		t.Fatalf("default guard: %+v", r.Groups)
 	}
 }
+
+// A wide include tree: one check fetches at most spfFetchMax SPF records,
+// and says "more than 10".
+func TestSPFFetchCap(t *testing.T) {
+	recs := map[string][]string{}
+	var inc []string
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("i%d.evil.test", i)
+		inc = append(inc, "include:"+name)
+		recs[name+"./TXT"] = []string{name + `. 300 IN TXT "v=spf1 -all"`}
+	}
+	c := checker(world(recs))
+	txt := 0
+	inner := c.Exchange
+	c.Exchange = func(ctx context.Context, m *dns.Msg, addr string, tcp bool) (*dns.Msg, error) {
+		if m.Question[0].Qtype == dns.TypeTXT && strings.HasSuffix(m.Question[0].Name, ".evil.test.") {
+			txt++
+		}
+		return inner(ctx, m, addr, tcp)
+	}
+	budget := spfFetchMax
+	n, _ := c.spfLookups(context.Background(), "v=spf1 "+strings.Join(inc, " ")+" -all", map[string]bool{}, 0, &budget)
+	if n <= 10 || txt > spfFetchMax {
+		t.Fatalf("n=%d fetched=%d", n, txt)
+	}
+}
