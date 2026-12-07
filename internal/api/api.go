@@ -103,6 +103,16 @@ func (h *Handler) Mux() http.Handler {
 	route("GET /api/v1/users", service.ScopeUsersAdmin, h.users)
 	route("PUT /api/v1/users/{user}/zones/{zone}", service.ScopeUsersAdmin, h.grant)
 	route("DELETE /api/v1/users/{user}/zones/{zone}", service.ScopeUsersAdmin, h.revoke)
+	// Insights: any token; without one, only when [insights] public is on
+	insightsAuth := h.auth("", true, h.insights)
+	mux.HandleFunc("GET /api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
+		h.insightsCORS(w, r)
+		if _, ok := bearer(r); ok {
+			insightsAuth(w, r)
+			return
+		}
+		h.publicInsights(w, r)
+	})
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such endpoint")
 	})

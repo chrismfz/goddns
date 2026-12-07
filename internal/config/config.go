@@ -132,6 +132,9 @@ type Config struct {
 	// allow + optional HTTP Basic + a login session.
 	Admin AdminConfig `toml:"admin"`
 
+	// Insights (/insights, /api/v1/insights): who may check domains.
+	Insights InsightsConfig `toml:"insights"`
+
 	trustedNets []*net.IPNet
 	tsigKeys    []tsig.Key
 }
@@ -177,6 +180,16 @@ func (a *AdminConfig) IsAllowed(ip net.IP) bool {
 	return false
 }
 
+// InsightsConfig: Insights is always there for signed-in logins; public
+// opens it (the page and the JSON) to anyone, within these limits. The admin
+// UI's own gates (allow, basic_auth) still apply to the page.
+type InsightsConfig struct {
+	Public       bool     `toml:"public"`         // anyone may check, without signing in
+	PerHour      int      `toml:"per_hour"`       // public checks per client address per hour (a cached report is free); 0 = no public checks
+	TotalPerHour int      `toml:"total_per_hour"` // all public checks together per hour; 0 = no public checks
+	CORS         []string `toml:"cors"`           // origins whose pages may read /api/v1/insights (e.g. "https://myip.gr")
+}
+
 // ProxyRule routes one public hostname to one internal upstream.
 type ProxyRule struct {
 	Upstream       string   `toml:"upstream"`        // http(s)://ip-or-host[:port]
@@ -203,6 +216,7 @@ func defaults() Config {
 		NamedConf:       "/etc/named.conf",
 		HistoryInterval: 300,
 		HistoryKeep:     50,
+		Insights:        InsightsConfig{PerHour: 20, TotalPerHour: 300},
 		UpdateLog:       UpdateLogUpdates,
 		ManagedInclude:  "/etc/named/goddns-zones.conf",
 		ManagedZoneDir:  "/var/named",
@@ -409,6 +423,14 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
+	if c.Insights.PerHour < 0 || c.Insights.TotalPerHour < 0 {
+		return nil, fmt.Errorf("insights: per_hour and total_per_hour can't be negative")
+	}
+	for _, o := range c.Insights.CORS {
+		if u, err := url.Parse(o); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+			return nil, fmt.Errorf("insights: cors %q must be an origin like https://www.example.com", o)
+		}
+	}
 	if c.Admin.Enabled {
 		if !c.ProxyEnabled {
 			return nil, fmt.Errorf("admin requires proxy_enabled = true (it is served as a vhost on proxy_listen)")

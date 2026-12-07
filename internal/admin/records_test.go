@@ -537,3 +537,34 @@ func TestInsightsPage(t *testing.T) {
 		t.Error("bad name")
 	}
 }
+
+// Without signing in: the login page, unless [insights] public is on.
+func TestPublicInsightsPage(t *testing.T) {
+	c := mkConfig(t, "")
+	h, _ := newHandler(t, c)
+	h.svc.Checker = func() *insights.Checker {
+		return &insights.Checker{Resolver: "x:53", Roots: []string{"r:53"},
+			Exchange: func(context.Context, *dns.Msg, string, bool) (*dns.Msg, error) { return nil, errors.New("offline") }}
+	}
+	if rr := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, nil); rr.Code != http.StatusSeeOther {
+		t.Fatalf("public off: %d", rr.Code)
+	}
+	c.Insights.Public, c.Insights.PerHour, c.Insights.TotalPerHour = true, 1, 10
+	rr := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, nil)
+	b := rr.Body.String()
+	if rr.Code != 200 || !strings.Contains(b, `href="/login">Sign in</a>`) || !strings.Contains(b, "Delegation") ||
+		strings.Contains(b, "Check again") || strings.Contains(b, "Served by") || strings.Contains(b, "/zones") {
+		t.Fatalf("public page: %d\n%s", rr.Code, b)
+	}
+	if rr := do(h, "GET", "/insights?d=example.org", "127.0.0.1:1", nil, nil); rr.Code != http.StatusTooManyRequests || !strings.Contains(rr.Body.String(), "an hour from one address") {
+		t.Fatalf("quota: %d", rr.Code)
+	}
+	// other pages still need a login
+	if rr := do(h, "GET", "/zones", "127.0.0.1:1", nil, nil); rr.Code != http.StatusSeeOther {
+		t.Fatalf("zones: %d", rr.Code)
+	}
+	// an admin sees that it's public
+	if b := do(h, "GET", "/insights", "127.0.0.1:1", nil, login(t, h)).Body.String(); !strings.Contains(b, "public · 1 an hour per address") {
+		t.Fatal("admin badge")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"sync"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 // InsightsResult is a report plus what goddns knows about the domain itself.
 type InsightsResult struct {
 	*insights.Report
-	ServedHere string // the zone, when it's served here and the actor may open it
-	Cached     bool   // from the last few minutes, not checked just now
+	ServedHere string `json:"served_here,omitempty"` // the zone, when it's served here and the actor may open it
+	Cached     bool   `json:"cached"`                // from the last few minutes, not checked just now
 }
 
 // insightsTTL is how long a report is reused: a domain checked again within
@@ -26,6 +27,8 @@ type insightsCache struct {
 	m        map[string]*insights.Report
 	inflight map[string]*insightsCall // a check running now, per domain
 	fresh    map[string]time.Time     // login|domain → its last fresh check
+	byAddr   map[string][]time.Time   // public checks in the last hour, per client address
+	all      []time.Time              // all public checks in the last hour
 }
 
 type insightsCall struct {
@@ -46,14 +49,78 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 	if a.Role != RoleAdmin && a.Role != RoleUser {
 		return nil, ErrForbidden
 	}
+	return s.insightsCheck(a, domain, fresh, nil)
+}
+
+// PublicInsights is Insights for someone not signed in, when [insights]
+// public is on: no fresh re-checks, never "served by us", and each NEW check
+// (a cached report is free) counts against per_hour for the client's address
+// (an IPv6 /64 as one) and total_per_hour for everyone.
+func (s *Service) PublicInsights(peer net.IP, domain string) (*InsightsResult, error) {
+	cfg := s.cfg()
+	if !cfg.Insights.Public {
+		return nil, ErrForbidden
+	}
+	if peer == nil {
+		return nil, invalid("no client address")
+	}
+	key := peer.String()
+	if peer.To4() == nil {
+		key = peer.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	a := Actor{User: "public", Peer: peer.String(), Via: "public"}
+	return s.insightsCheck(a, domain, false, func() error { return s.publicQuota(key, cfg.Insights.PerHour, cfg.Insights.TotalPerHour) })
+}
+
+// publicQuota takes one public check from key's hourly quota and the total.
+func (s *Service) publicQuota(key string, perHour, total int) error {
+	s.insightsOnce.Do(s.initInsights)
+	c := s.insights
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	keep := func(ts []time.Time) []time.Time {
+		out := ts[:0]
+		for _, t := range ts {
+			if now.Sub(t) < time.Hour {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	c.all = keep(c.all)
+	for k, ts := range c.byAddr {
+		if ts = keep(ts); len(ts) == 0 {
+			delete(c.byAddr, k)
+		} else {
+			c.byAddr[k] = ts
+		}
+	}
+	if len(c.byAddr[key]) >= perHour {
+		return rateLimited("%d checks an hour from one address: try again later, or sign in", perHour)
+	}
+	if len(c.all) >= total {
+		return rateLimited("too many checks right now: try again later")
+	}
+	c.byAddr[key] = append(c.byAddr[key], now)
+	c.all = append(c.all, now)
+	return nil
+}
+
+func (s *Service) initInsights() {
+	s.insights = &insightsCache{m: map[string]*insights.Report{}, inflight: map[string]*insightsCall{},
+		fresh: map[string]time.Time{}, byAddr: map[string][]time.Time{}}
+}
+
+// insightsCheck is the shared part: the cache, one check per domain at a
+// time, and quota (nil for signed-in logins) taken before a NEW check runs.
+func (s *Service) insightsCheck(a Actor, domain string, fresh bool, quota func() error) (*InsightsResult, error) {
 	d, err := insights.NormDomain(domain)
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
 	cfg := s.cfg()
-	s.insightsOnce.Do(func() {
-		s.insights = &insightsCache{m: map[string]*insights.Report{}, inflight: map[string]*insightsCall{}, fresh: map[string]time.Time{}}
-	})
+	s.insightsOnce.Do(s.initInsights)
 	c := s.insights
 	key := a.User + "|" + d
 	out := &InsightsResult{}
@@ -75,6 +142,22 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 		}
 		out.Report = call.r
 	default:
+		if quota != nil {
+			c.mu.Unlock()
+			if err := quota(); err != nil {
+				return nil, err
+			}
+			c.mu.Lock()
+			if call := c.inflight[d]; call != nil { // started meanwhile: wait for it
+				c.mu.Unlock()
+				<-call.done
+				if call.r == nil {
+					return nil, fmt.Errorf("the check of %s failed; try again", d)
+				}
+				out.Report = call.r
+				break
+			}
+		}
 		call := &insightsCall{done: make(chan struct{})}
 		c.inflight[d] = call
 		if fresh {
@@ -126,7 +209,7 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 		out.Report = r
 	}
 	// served here? (only said to someone who may open the zone)
-	if inv, err := s.inventory(cfg); err == nil {
+	if inv, err := s.inventory(cfg); err == nil && a.Role != "" {
 		for _, z := range inv.UserZones() {
 			if NormZone(z.Name) == d && s.authZone(a, d) == nil {
 				out.ServedHere = d
@@ -134,4 +217,11 @@ func (s *Service) Insights(a Actor, domain string, fresh bool) (*InsightsResult,
 		}
 	}
 	return out, nil
+}
+
+// InsightsPublic reports whether [insights] public is on, and the origins
+// allowed to read the JSON from a browser.
+func (s *Service) InsightsPublic() (public bool, cors []string) {
+	c := s.cfg().Insights
+	return c.Public, c.CORS
 }

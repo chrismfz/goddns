@@ -24,61 +24,92 @@ type certView struct {
 func (h *Handler) handleInsights(w http.ResponseWriter, r *http.Request, a service.Actor) {
 	q := strings.TrimSpace(r.URL.Query().Get("d"))
 	data := map[string]any{"Version": h.version, "User": a.User, "Active": "insights", "Restricted": a.Role != service.RoleAdmin, "Q": q}
+	if a.Role == service.RoleAdmin {
+		data["PublicOn"], _ = h.svc.InsightsPublic()
+		data["PerHour"], data["TotalPerHour"] = h.cfg().Insights.PerHour, h.cfg().Insights.TotalPerHour
+	}
 	if q != "" {
 		res, err := h.svc.Insights(a, q, r.URL.Query().Get("fresh") == "1")
-		switch {
-		case service.IsForbidden(err):
+		if service.IsForbidden(err) {
 			h.renderOpErr(w, err)
 			return
-		case err != nil:
-			data["Error"] = err.Error()
-		default:
-			data["R"] = res
-			data["Ago"] = agoText(res.At)
-			var cv []certView
-			for _, c := range res.Certs {
-				v := certView{Cert: c}
-				if !c.NotAfter.IsZero() {
-					v.Valid, v.NotBefore = c.NotAfter.Local().Format("2 Jan 2006"), c.NotBefore.Local().Format("2 Jan 2006")
-				}
-				v.Shown = c.Names
-				if len(c.Names) > 4 {
-					v.Shown, v.More = c.Names[:4], c.Names[4:]
-				}
-				cv = append(cv, v)
-			}
-			data["Certs"] = cv
-			var errs, warns []string
-			for _, p := range res.Problems() {
-				if p.State == insights.Err {
-					errs = append(errs, p.Title)
-				} else {
-					warns = append(warns, p.Title)
-				}
-			}
-			data["ErrList"], data["WarnList"] = strings.Join(errs, " · "), strings.Join(warns, " · ")
+		}
+		h.fillInsights(data, res, err)
+	}
+	render(w, insightsTmpl, data)
+}
+
+// handlePublicInsights is the page for someone not signed in ([insights]
+// public): the same report, no menu, no re-check, quotas per address.
+func (h *Handler) handlePublicInsights(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("d"))
+	data := map[string]any{"Version": h.version, "Public": true, "Q": q}
+	if q != "" {
+		res, err := h.svc.PublicInsights(clientIP(r), q)
+		h.fillInsights(data, res, err)
+		if service.IsRateLimited(err) {
+			renderStatus(w, http.StatusTooManyRequests, insightsTmpl, data)
+			return
 		}
 	}
 	render(w, insightsTmpl, data)
 }
 
+// fillInsights puts a report (or its error) into the page's data.
+func (h *Handler) fillInsights(data map[string]any, res *service.InsightsResult, err error) {
+	switch {
+	case err != nil:
+		data["Error"] = err.Error()
+	default:
+		data["R"] = res
+		data["Ago"] = agoText(res.At)
+		var cv []certView
+		for _, c := range res.Certs {
+			v := certView{Cert: c}
+			if !c.NotAfter.IsZero() {
+				v.Valid, v.NotBefore = c.NotAfter.Local().Format("2 Jan 2006"), c.NotBefore.Local().Format("2 Jan 2006")
+			}
+			v.Shown = c.Names
+			if len(c.Names) > 4 {
+				v.Shown, v.More = c.Names[:4], c.Names[4:]
+			}
+			cv = append(cv, v)
+		}
+		data["Certs"] = cv
+		var errs, warns []string
+		for _, p := range res.Problems() {
+			if p.State == insights.Err {
+				errs = append(errs, p.Title)
+			} else {
+				warns = append(warns, p.Title)
+			}
+		}
+		data["ErrList"], data["WarnList"] = strings.Join(errs, " · "), strings.Join(warns, " · ")
+	}
+}
+
 const insightsPages = `
-{{define "insights"}}{{template "head" .}}{{template "topbar" .}}
+{{define "insights"}}{{template "head" .}}{{if .Public}}<header>
+<a href="/insights" class="logo" aria-label="goddns Insights">goddns</a>
+<nav aria-label="Main"><a href="/insights" class="on" aria-current="page">Insights</a></nav>
+<span class="grow"></span>
+<div class="who"><a href="/login">Sign in</a></div>
+</header>{{else}}{{template "topbar" .}}{{end}}
 <main>
 <div class="page-head"><div>
 <h1>Insights</h1>
 <div class="muted">DNS and certificates of any domain, the way the rest of the internet sees them: from the root servers down, and over TLS.</div>
-</div></div>
+</div>{{if not .Public}}{{if .Restricted}}{{else}}<div class="actions"><span class="badge {{if .PublicOn}}warn{{end}}" title="[insights] public in goddns.conf">{{if .PublicOn}}public · {{.PerHour}} an hour per address, {{.TotalPerHour}} in all{{else}}signed-in only{{end}}</span></div>{{end}}{{end}}</div>
 <form method="get" action="/insights" class="ins-form"><input name="d" value="{{.Q}}" placeholder="example.com" aria-label="Domain" class="mono" autocomplete="off" autofocus><button type="submit">Check</button></form>
 {{if .Error}}<div class="note warn" style="margin-top:16px">{{.Error}}</div>{{end}}
 {{with .R}}
-<div class="muted ins-meta">{{if .Cached}}checked {{$.Ago}} (results are kept 10 minutes) · <a href="/insights?d={{.Domain}}&amp;fresh=1">Check again</a>{{else}}checked just now{{end}} · <span class="mono">/insights?d={{.Domain}}</span></div>
+<div class="muted ins-meta">{{if .Cached}}checked {{$.Ago}} (results are kept 10 minutes){{if not $.Public}} · <a href="/insights?d={{.Domain}}&amp;fresh=1">Check again</a>{{end}}{{else}}checked just now{{end}} · <span class="mono">/insights?d={{.Domain}}</span></div>
 
 <div class="tiles" style="margin-top:16px">
 <div class="tile"><span class="t-k">Errors</span><span class="t-v {{if .Errors}}err{{end}}">{{if .Errors}}✗ {{end}}{{.Errors}}</span><span class="t-s">{{if $.ErrList}}{{$.ErrList}}{{else}}none{{end}}</span></div>
 <div class="tile"><span class="t-k">Warnings</span><span class="t-v {{if .Warnings}}warn{{end}}">{{if .Warnings}}▲ {{end}}{{.Warnings}}</span><span class="t-s">{{if $.WarnList}}{{$.WarnList}}{{else}}none{{end}}</span></div>
 <div class="tile"><span class="t-k">Passed</span><span class="t-v ok">✓ {{.Passed}}</span><span class="t-s">of {{.Total}} checks</span></div>
-<div class="tile"><span class="t-k">Served by</span>{{if .ServedHere}}<span class="t-v" style="font-size:18px;margin-top:6px">us (goddns)</span><span class="t-s"><a href="/zone?name={{.ServedHere}}">the zone {{.ServedHere}} →</a></span>{{else}}<span class="t-v" style="font-size:18px;margin-top:6px">elsewhere</span><span class="t-s">not a zone you have here</span>{{end}}</div>
+{{if not $.Public}}<div class="tile"><span class="t-k">Served by</span>{{if .ServedHere}}<span class="t-v" style="font-size:18px;margin-top:6px">us (goddns)</span><span class="t-s"><a href="/zone?name={{.ServedHere}}">the zone {{.ServedHere}} →</a></span>{{else}}<span class="t-v" style="font-size:18px;margin-top:6px">elsewhere</span><span class="t-s">not a zone you have here</span>{{end}}</div>{{end}}
 </div>
 
 {{if $.Certs}}<section class="card ins-certs"><div class="ins-sec-head"><h2 class="label">Certificates</h2><span class="muted">443 on the web host · 25, 465, 587, 993 on the first MX (those that answer)</span></div>

@@ -735,3 +735,19 @@ disabled      = true
 		t.Error("ha in two different fragments must fail")
 	}
 }
+
+func TestInsightsConfig(t *testing.T) {
+	c, err := loadString(t, "cert_file = \"/tmp/c\"\nkey_file = \"/tmp/k\"\n")
+	if err != nil || c.Insights.Public || c.Insights.PerHour != 20 || c.Insights.TotalPerHour != 300 {
+		t.Fatalf("defaults: %+v %v", c.Insights, err)
+	}
+	c, err = loadString(t, "cert_file = \"/tmp/c\"\nkey_file = \"/tmp/k\"\n[insights]\npublic = true\nper_hour = 5\ncors = [\"https://myip.example\"]\n")
+	if err != nil || !c.Insights.Public || c.Insights.PerHour != 5 || c.Insights.TotalPerHour != 300 {
+		t.Fatalf("set: %+v %v", c.Insights, err)
+	}
+	for _, bad := range []string{"cors = [\"myip.example\"]", "cors = [\"https://x.example/path\"]", "per_hour = -1"} {
+		if _, err := loadString(t, "cert_file = \"/tmp/c\"\nkey_file = \"/tmp/k\"\n[insights]\n"+bad+"\n"); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
