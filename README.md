@@ -608,6 +608,37 @@ sees it, because what exists is always read back from BIND
 DDNS needs a **dynamic** zone (RFC 2136 updates): goddns refuses a DDNS
 token in a static one, since it could never update anything.
 
+## Importing and exporting zones
+
+**Import** brings a zone over from where it is served now — a cPanel / BIND
+zone file, or `dig AXFR` output — in the admin UI:
+
+- **New zone from a zone file** (zones page, admins): the zone is created like
+  any other (`zone create`, its own SOA and NS), then the file's records go in
+  as one checked write.
+- **Import into a zone** (zone page): *Add what's missing* (any login that may
+  edit the zone; deletes nothing, safe to run twice) or *Replace the zone*
+  (admins; records the file doesn't have are deleted).
+
+Before anything is written the file is checked and every record listed with a
+box to untick: SOA, apex NS and DNSSEC are never imported (goddns and BIND set
+their own), names outside the zone or `$INCLUDE` refuse the file, a CNAME
+clash is shown, and **cPanel leftovers are flagged** — the panel's own names
+(`cpanel`, `webmail`, `whm`, `_cpanel-dcv-test-record`, …) come unticked, and
+records that point at the old server (the address the panel names use: the
+site, MX, SPF `ip4:`, cPanel's DKIM key) are marked so they can be changed once
+the new hosts are ready. Limits: 2,000 records / 512 KB.
+The import is snapshotted first, so it shows in the zone's history and Undo
+takes it back. A new zone still has to be served by the public secondaries:
+the zone page's nameserver check shows when they have its serial — only then
+delete the old hosting account (in WHM with *Keep DNS zones*, or a DNS cluster
+removes the zone everywhere).
+
+**Export** (zone page, any login that may open the zone): the zone as served
+(AXFR), or any version from its history, as a BIND zone file, CSV or JSON;
+optionally without SOA and NS for another provider. DNSSEC signatures are left
+out. On the console, `goddns zone <name> -export` does the same.
+
 ## Zones (read-only BIND introspection)
 
 A read-only view of the BIND config — what zones exist, which are dynamic,

@@ -291,3 +291,33 @@ pre.tl-diff { margin: 0; white-space: pre-wrap; word-break: break-all; }
 .ins-group .fix { font-size: 13px; color: var(--text); }
 .ins-group .fix .mono { overflow-wrap: anywhere; }
 form.ign { display: block; margin-top: 6px; }
+
+/* zone import / export */
+.steps { display: flex; flex-wrap: wrap; gap: 24px; list-style: none; padding: 0; margin: 0 0 18px; counter-reset: st; color: var(--muted); }
+.steps li { counter-increment: st; display: flex; align-items: center; gap: 10px; }
+.steps li::before { content: counter(st); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; border: 1px solid var(--line-2); }
+.steps li.on { color: var(--text); font-weight: 500; }
+.steps li.on::before { background: var(--accent); border-color: var(--accent); color: #06202E; }
+.imp-form, .imp-check, .exp-form { display: flex; flex-direction: column; gap: 16px; }
+.imp-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.imp-col { display: flex; flex-direction: column; gap: 14px; }
+.imp-col label, .exp-form > label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.imp-col textarea { width: 100%; box-sizing: border-box; }
+.imp-mode { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.imp-mode label { display: block; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); }
+table.imp { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.imp th { text-align: left; font-size: 12px; color: var(--muted); padding: 9px 10px; }
+table.imp td { padding: 8px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+table.imp tr.flag td { background: #1A1712; }
+table.imp tr.off td { opacity: .6; }
+.imp-data { word-break: break-all; max-width: 420px; }
+.imp-next { display: flex; flex-direction: column; gap: 12px; }
+.imp-cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; font-size: 13.5px; line-height: 1.55; }
+.imp-cols3 > div { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.imp-cols3 > div.warnbox { background: #1A1712; }
+.imp-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.exp-cols { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 22px; align-items: start; }
+.exp-form > label.exp-opt { flex-direction: row; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); }
+.exp-form > label:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 10px; color: var(--text); }
+.exp-pre { max-height: 640px; overflow: auto; white-space: pre; }
+@media (max-width: 900px) { .imp-cols, .imp-cols3, .exp-cols { grid-template-columns: 1fr; } }
