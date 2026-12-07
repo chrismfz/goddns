@@ -212,18 +212,17 @@ func (s *Store) scan(row interface{ Scan(...any) error }) (Record, error) {
 const cols = `id, fqdn, zone, ttl, token_hash, last_ip, last_update, last_seen, disabled, owner`
 
 // Lookup finds an enabled record by plaintext token (matched on its hash).
+// It does NOT authorize: a record a user login owns comes back even if that
+// login was disabled, deleted or lost the zone. A caller that acts on the
+// token must also ask service.DDNSTokenAllowed (the DDNS server does, in
+// lookupToken).
 func (s *Store) Lookup(tok string) (Record, error) {
-	// A user-owned token is honoured only while its owner is an enabled
-	// login that is an admin or still holds the record's zone: revoking a
-	// grant, disabling or deleting the user stops the token at once, and
-	// re-granting restores it (authorization decided when it's used, not
-	// copied onto the token).
-	row := s.db.QueryRow(`SELECT `+cols+` FROM records WHERE token_hash=? AND disabled=0 AND (
-		owner = '' OR EXISTS (
-			SELECT 1 FROM users u WHERE u.name = records.owner AND u.disabled = 0 AND (
-				u.role = 'admin' OR EXISTS (
-					SELECT 1 FROM zone_grants g WHERE g.user = u.name AND g.zone || '.' = records.zone))))`,
-		hashToken(tok))
+	// Only the token and the record's own switch are checked here. Whether
+	// a login-owned record's token may still be used (owner enabled, admin
+	// or holding the zone) is the service's call — logins live in goauth,
+	// not in this database: see service.DDNSTokenAllowed. The DDNS server
+	// asks it after every Lookup.
+	row := s.db.QueryRow(`SELECT `+cols+` FROM records WHERE token_hash=? AND disabled=0`, hashToken(tok))
 	r, err := s.scan(row)
 	if err == sql.ErrNoRows {
 		return Record{}, ErrNotFound

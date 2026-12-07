@@ -39,6 +39,13 @@ type Server struct {
 	// API, when set, serves /api/v1/ on this listener (internal/api).
 	API http.Handler
 
+	// TokenAllowed decides whether a looked-up record's token may still be
+	// used (service.DDNSTokenAllowed: a login-owned record needs its owner
+	// active and holding the zone). false = refused (answered like a wrong
+	// token); an error = couldn't decide (a server error). When TokenAllowed
+	// is nil only records with no owner (admin/CLI) are accepted: fail closed.
+	TokenAllowed func(store.Record) (bool, error)
+
 	// Logf receives the per-request update-result lines (nil ⇒ log.Printf).
 	Logf func(format string, a ...any)
 
@@ -311,6 +318,35 @@ func (s *Server) doUpdate(rec store.Record, ip net.IP) (changed bool, err error)
 	return true, nil
 }
 
+// errTokenRefused marks a token that matched a record whose use is refused
+// (its owner was disabled, deleted or lost the zone). Callers answer it
+// exactly like a wrong token.
+var errTokenRefused = errors.New("token refused")
+
+// lookupToken finds the record a token updates and checks it may still be
+// used. It returns store.ErrNotFound for a wrong token, errTokenRefused for
+// a refused one, and any other error for a failure to decide.
+func (s *Server) lookupToken(tok string) (store.Record, error) {
+	rec, err := s.Store.Lookup(tok)
+	if err != nil {
+		return store.Record{}, err
+	}
+	if s.TokenAllowed == nil {
+		if rec.Owner != "" {
+			return store.Record{}, errTokenRefused
+		}
+		return rec, nil
+	}
+	ok, err := s.TokenAllowed(rec)
+	if err != nil {
+		return store.Record{}, err
+	}
+	if !ok {
+		return store.Record{}, errTokenRefused
+	}
+	return rec, nil
+}
+
 func (s *Server) handleSimple(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/update/")
 	rest = strings.Trim(rest, "/")
@@ -329,8 +365,8 @@ func (s *Server) handleSimple(w http.ResponseWriter, r *http.Request) {
 		override = segs[1]
 	}
 
-	rec, err := s.Store.Lookup(token)
-	if errors.Is(err, store.ErrNotFound) {
+	rec, err := s.lookupToken(token)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, errTokenRefused) {
 		s.logResult(r, "simple", "badauth", nil, "", "")
 		http.Error(w, "badauth", http.StatusForbidden)
 		return
@@ -380,10 +416,15 @@ func (s *Server) handleDynDNS2(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "badauth")
 		return
 	}
-	rec, err := s.Store.Lookup(token)
+	rec, err := s.lookupToken(token)
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
+		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, errTokenRefused) {
+			// Couldn't decide (the account store failed): a temporary
+			// server error, not "badauth" — a router told badauth may stop
+			// retrying, and the token isn't wrong.
 			s.logf("lookup error: %v", err)
+			fmt.Fprintln(w, "911")
+			return
 		}
 		s.logResult(r, "dyndns2", "badauth", nil, "", "")
 		fmt.Fprintln(w, "badauth")

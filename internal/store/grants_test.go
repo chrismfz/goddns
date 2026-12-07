@@ -38,42 +38,23 @@ func TestGrants(t *testing.T) {
 	}
 }
 
-// A user-owned DDNS token works only while its owner is enabled and holds
-// the zone (or is an admin); revoke/disable stop it, re-grant restores it,
-// deleting the user deletes it. Admin tokens ignore grants.
-func TestOwnedTokenFollowsGrant(t *testing.T) {
+// Lookup matches the token alone: whether a login-owned record's token may
+// still be used is decided by the service against goauth (logins no longer
+// live in this database), so grants and the old users table don't matter
+// here. Deleting the login still deletes its records.
+func TestLookupIgnoresOwner(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "o.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.UserAdd("alice", "h", "user")
-	st.GrantAdd("alice", "example.com")
-	_, tok, _ := st.AddFor("alice", "cam.example.com", "example.com", 60)
-	_, adminTok, _ := st.Add("gw.example.com", "example.com", 60)
-	works := func(tk string) bool { _, err := st.Lookup(tk); return err == nil }
-	if !works(tok) || !works(adminTok) {
-		t.Fatal("tokens should work")
+	_, tok, _ := st.AddFor("alice", "cam.example.com", "example.com", 60) // no users row, no grant
+	if r, err := st.Lookup(tok); err != nil || r.Owner != "alice" {
+		t.Fatalf("owned token: %+v %v", r, err)
 	}
-	st.GrantDel("alice", "example.com")
-	if works(tok) || !works(adminTok) {
-		t.Fatal("revoke: owned token must stop, admin token must not")
+	if err := st.PurgeUser("alice"); err != nil {
+		t.Fatal(err)
 	}
-	st.GrantAdd("alice", "example.com")
-	st.UserSetDisabled("alice", true)
-	if works(tok) {
-		t.Fatal("disabled owner's token still works")
-	}
-	st.UserSetDisabled("alice", false)
-	if !works(tok) {
-		t.Fatal("re-enabled + granted owner's token should work again")
-	}
-	st.GrantDel("alice", "example.com")
-	st.UserSetRole("alice", "admin")
-	if !works(tok) {
-		t.Fatal("an admin owner reaches every zone")
-	}
-	st.UserDel("alice")
 	if r, err := st.Get("cam.example.com"); err == nil {
 		t.Fatalf("deleting the user must delete their records: %+v", r)
 	}
