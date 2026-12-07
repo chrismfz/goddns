@@ -153,18 +153,24 @@ func (s *Store) UserDel(name string) error {
 // if one is left from before goauth — in one transaction, so nothing comes
 // back to life for a later login of the same name. A name with nothing to
 // remove is not an error (the login itself lives in goauth).
+//
+// The name matches in any letter case: goauth compares login names with
+// COLLATE NOCASE, so a row left under "Bob" would belong to a later "bob".
 func (s *Store) PurgeUser(name string) error {
+	if name == "" {
+		return errors.New("purge: empty login name") // owner '' = admin/CLI records
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
-		`DELETE FROM zone_grants WHERE user = ?`,
-		`DELETE FROM records WHERE owner = ?`,
-		`DELETE FROM api_tokens WHERE user = ?`,
-		`DELETE FROM users WHERE name = ?`,
-		`DELETE FROM provision_logins WHERE login = ?`,
+		`DELETE FROM zone_grants WHERE user = ? COLLATE NOCASE`,
+		`DELETE FROM records WHERE owner = ? COLLATE NOCASE`,
+		`DELETE FROM api_tokens WHERE user = ? COLLATE NOCASE`,
+		`DELETE FROM users WHERE name = ? COLLATE NOCASE`,
+		`DELETE FROM provision_logins WHERE login = ? COLLATE NOCASE`,
 	} {
 		if _, err := tx.Exec(q, name); err != nil {
 			return err

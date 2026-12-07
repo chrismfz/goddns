@@ -23,16 +23,22 @@ func migrateGrants(db *sql.DB) error {
 	return err
 }
 
-// GrantAdd grants zone to user. Granting twice is a no-op.
+// Login names match in any letter case here, as in goauth (COLLATE NOCASE):
+// a grant stored under "Bob" is the grant of the login "bob".
+
+// GrantAdd grants zone to user. Granting twice (in any letter case) is a no-op.
 func (s *Store) GrantAdd(user, zone string) error {
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO zone_grants (user, zone, created_at) VALUES (?, ?, ?)`,
-		user, normGrantZone(zone), time.Now().Unix())
+	z := normGrantZone(zone)
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO zone_grants (user, zone, created_at)
+		SELECT ?, ?, ? WHERE NOT EXISTS (
+			SELECT 1 FROM zone_grants WHERE user = ? COLLATE NOCASE AND zone = ?)`,
+		user, z, time.Now().Unix(), user, z)
 	return err
 }
 
 // GrantDel revokes one grant (ErrNoGrant if it wasn't there).
 func (s *Store) GrantDel(user, zone string) error {
-	res, err := s.db.Exec(`DELETE FROM zone_grants WHERE user = ? AND zone = ?`, user, normGrantZone(zone))
+	res, err := s.db.Exec(`DELETE FROM zone_grants WHERE user = ? COLLATE NOCASE AND zone = ?`, user, normGrantZone(zone))
 	if err != nil {
 		return err
 	}
@@ -50,7 +56,7 @@ func (s *Store) GrantsDelZone(zone string) error {
 
 // GrantsFor returns the zones granted to user, sorted.
 func (s *Store) GrantsFor(user string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT zone FROM zone_grants WHERE user = ? ORDER BY zone`, user)
+	rows, err := s.db.Query(`SELECT DISTINCT zone FROM zone_grants WHERE user = ? COLLATE NOCASE ORDER BY zone`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -66,9 +72,10 @@ func (s *Store) GrantsFor(user string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// GrantsAll returns every grant as user → sorted zones.
+// GrantsAll returns every grant as user → sorted zones, keyed by the
+// lowercase login name (grants match logins in any letter case).
 func (s *Store) GrantsAll() (map[string][]string, error) {
-	rows, err := s.db.Query(`SELECT user, zone FROM zone_grants ORDER BY user, zone`)
+	rows, err := s.db.Query(`SELECT DISTINCT lower(user), zone FROM zone_grants ORDER BY 1, zone`)
 	if err != nil {
 		return nil, err
 	}

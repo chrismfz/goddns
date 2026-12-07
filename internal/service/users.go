@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -40,6 +41,23 @@ func (s *Service) requireAdmin(a Actor) error {
 	}
 	return nil
 }
+
+// loginKey is the form login names compare in: ASCII letters lowercased,
+// exactly like goauth's (and SQLite's) COLLATE NOCASE. goddns.db keeps a
+// login's name as it was spelled (grants, record owners, API tokens), so
+// every comparison with a login goes through here or COLLATE NOCASE.
+func loginKey(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// sameLogin reports whether two names are the same login.
+func sameLogin(a, b string) bool { return loginKey(a) == loginKey(b) }
 
 // usernameRe: lowercase, starts with a letter or digit, at most 32 chars, and
 // none of ':' (the user:hash separator), '|' (the session separator) or space.
@@ -122,7 +140,7 @@ func (s *Service) Users(a Actor) ([]UserInfo, error) {
 	out := make([]UserInfo, 0, len(list))
 	for _, u := range list {
 		out = append(out, UserInfo{Name: u.Name, Role: u.Role, Disabled: !u.Active, MFA: u.MFA,
-			Created: u.Created.Format("2006-01-02"), Zones: grants[u.Name]})
+			Created: u.Created.Format("2006-01-02"), Zones: grants[loginKey(u.Name)]})
 	}
 	return out, nil
 }
@@ -170,7 +188,7 @@ func (s *Service) guardAdminLoss(a Actor, u accounts.Account, verb string) error
 	if u.Role != RoleAdmin || !u.Active {
 		return nil
 	}
-	if a.User == u.Name {
+	if sameLogin(a.User, u.Name) {
 		return invalid("you can't %s your own account", verb)
 	}
 	what := map[string]string{"demote": "demoting", "disable": "disabling", "delete": "deleting"}[verb]
@@ -325,6 +343,14 @@ func (s *Service) UserResetMFA(a Actor, name string) error {
 
 // UserDel removes a login and everything goddns keeps for it: its zone
 // grants, its DDNS records and its API tokens.
+//
+// goddns.db is purged first, in one transaction, and the goauth login is
+// deleted only after that succeeded. The other way round, a failed purge
+// left the grants, records and tokens of a login that no longer existed,
+// out of sight of the users page — and a later login of the same name (in
+// any letter case: goauth matches names case-insensitively) would inherit
+// them. Now a failure leaves the login in place, still listed, and running
+// UserDel again finishes the job (the purge is idempotent).
 func (s *Service) UserDel(a Actor, name string) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
@@ -338,11 +364,14 @@ func (s *Service) UserDel(a Actor, name string) error {
 	if err := s.guardAdminLoss(a, u, "delete"); err != nil {
 		return err
 	}
-	if err := s.Accounts.Delete(u.Name); err != nil {
-		return err
-	}
 	if err := s.store.PurgeUser(u.Name); err != nil {
-		return err
+		return fmt.Errorf("user %q not deleted: removing its grants, DDNS records and API tokens failed: %w", u.Name, err)
+	}
+	if err := s.Accounts.Delete(u.Name); err != nil {
+		// its goddns data is gone already: the login is left with nothing,
+		// and deleting it again finishes the job
+		s.Audit(a, "user-del-incomplete name=%s err=%q", u.Name, err.Error())
+		return fmt.Errorf("user %q: its grants, DDNS records and API tokens were removed, but deleting the login failed (run the delete again): %w", u.Name, err)
 	}
 	s.Audit(a, "user-del name=%s", u.Name)
 	return nil

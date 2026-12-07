@@ -82,7 +82,7 @@ func tokenInfo(t store.APIToken) APITokenInfo {
 
 // canManageTokensOf: an admin manages anyone's tokens, a user only its own.
 func canManageTokensOf(a Actor, owner string) error {
-	if a.Role == RoleAdmin || (a.Role == RoleUser && a.User == owner) {
+	if a.Role == RoleAdmin || (a.Role == RoleUser && a.User != "" && sameLogin(a.User, owner)) {
 		return nil
 	}
 	return ErrForbidden
