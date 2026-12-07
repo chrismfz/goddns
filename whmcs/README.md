@@ -29,9 +29,12 @@ Keep the printed token: it goes into WHMCS.
 
 1. Copy `modules/servers/mydns/` to `<whmcs>/modules/servers/mydns/`.
 2. System Settings → Servers → Add New Server: module **mydns**, hostname
-   `sdns.myip.gr:8245` (the API's port; the UI on 443 doesn't serve
-   /api/v1), Access Hash = the token. *Test Connection* checks the token and
-   its scope. The client-area links go to the UI on 443.
+   `sdns.myip.gr`, Access Hash = the token, *Secure* on. The module talks to
+   the API on **8245** (goddns serves `/api/v1` on its DDNS listener; the UI
+   on 443 answers it with a redirect to its login), unless the hostname or the
+   Server's port field names another (443/80 there are ignored). *Test
+   Connection* checks the token and its scope. Client-area links go to the UI
+   on 443.
 3. A product (type Other) with module **mydns**, *Require domain* on, set up
    to run on order acceptance (not on payment), so staff approve every order.
 

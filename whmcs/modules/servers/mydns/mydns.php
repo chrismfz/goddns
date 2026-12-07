@@ -36,8 +36,9 @@ function mydns_MetaData()
         'DisplayName' => 'mydns (goddns DNS hosting)',
         'APIVersion' => '1.1',
         'RequiresServer' => true,
-        'DefaultNonSSLPort' => '80',
-        'DefaultSSLPort' => '443',
+        // the goddns API listens with DDNS on 8245, not on the UI's 443
+        'DefaultNonSSLPort' => '8245',
+        'DefaultSSLPort' => '8245',
     );
 }
 
@@ -81,6 +82,25 @@ function mydns_panel_url(array $params)
     return 'https://' . $host;
 }
 
+/**
+ * The API's host:port. The goddns API is on the DDNS listener (8245); the
+ * UI on 443 answers /api/v1 with a redirect to its login. A port in the
+ * hostname wins, then the Server's port field, then 8245.
+ */
+function mydns_api_host(array $params)
+{
+    $h = mydns_host($params);
+    $p = parse_url(Api::origin($h));
+    if ($h === '' || $p === false || isset($p['port'])) {
+        return $h;
+    }
+    $port = (int) mydns_param($params, 'serverport');
+    if ($port <= 0 || $port === 443 || $port === 80) {
+        $port = 8245;
+    }
+    return rtrim(preg_replace('#/+$#', '', $h), '/') . ':' . $port;
+}
+
 function mydns_client(array $params, $timeout = 30)
 {
     $token = '';
@@ -89,7 +109,7 @@ function mydns_client(array $params, $timeout = 30)
     } elseif (!empty($params['serverpassword'])) {
         $token = $params['serverpassword'];
     }
-    return new Api(mydns_host($params), $token, $timeout);
+    return new Api(mydns_api_host($params), $token, $timeout);
 }
 
 function mydns_param(array $params, $key)
