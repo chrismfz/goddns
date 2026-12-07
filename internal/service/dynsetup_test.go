@@ -103,9 +103,15 @@ func TestDynSetupAndRemove(t *testing.T) {
 	if c, _ := s.DynChild(kim, "shop.example.org"); c != "dyn.shop.example.org" {
 		t.Fatalf("child: %q", c)
 	}
-	b, _ := os.ReadFile(parentFile)
-	if strings.Count(string(b), "dyn.shop.example.org.") < 2 && strings.Count(string(b), "dyn\t") < 2 {
-		t.Fatalf("delegation missing:\n%s", b)
+	var nsAt []string
+	pr, _ := s.zoneRecords("shop.example.org")
+	for _, rr := range pr {
+		if ns, ok := rr.(*dns.NS); ok && ns.Hdr.Name == "dyn.shop.example.org." {
+			nsAt = append(nsAt, ns.Ns)
+		}
+	}
+	if strings.Join(nsAt, ",") != "ns1.example.com.,ns2.example.com." {
+		t.Fatalf("delegation: %v", nsAt)
 	}
 	if g, _ := s.store.GrantsFor("kim"); !containsStr(g, "dyn.shop.example.org") {
 		t.Fatalf("grant: %v", g)
@@ -125,6 +131,10 @@ func TestDynSetupAndRemove(t *testing.T) {
 	rm, err := s.DynRemove(kim, "dyn.shop.example.org", false)
 	if err != nil || len(rm.Names) != 1 || len(rm.Delegation) != 2 {
 		t.Fatalf("remove preview: %+v %v", rm, err)
+	}
+	// the DynDNS form offers the dynamic zone, not the static parent
+	if zs, _ := s.DDNSZones(kim); strings.Join(zs, ",") != "dyn.shop.example.org" {
+		t.Fatalf("DDNSZones: %v", zs)
 	}
 	if _, err := s.DynRemove(kim, "dyn.shop.example.org", true); err != nil {
 		t.Fatal(err)
@@ -166,6 +176,22 @@ func TestDynSetupRefusals(t *testing.T) {
 	s.PublicNS = func(string) ([]string, error) { return []string{"ns1.example.com", "ns2.example.com"}, nil }
 	if res, err := s.DynSetup(kim, "shop.example.org", "dyn", false); err != nil || !res.PublicHere {
 		t.Fatalf("ours: %+v %v", res, err)
+	}
+	// a zone served deeper below the chosen name
+	s.ZoneCreate(who, "x.deep.shop.example.org", nil, "", true)
+	if _, err := s.DynSetup(kim, "shop.example.org", "deep", false); err == nil || !strings.Contains(err.Error(), "below") {
+		t.Fatalf("deeper zone: %v", err)
+	}
+	// revoking the parent revokes its DynDNS zone
+	s.PublicNS = func(string) ([]string, error) { return nil, nil }
+	if _, err := s.DynSetup(kim, "shop.example.org", "dyn2", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revoke(who, "kim", "shop.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.store.GrantsFor("kim"); len(g) != 0 {
+		t.Fatalf("grants left: %v", g)
 	}
 	// not a DynDNS zone: refused
 	if _, err := s.DynRemove(who, "shop.example.org", false); !IsInvalid(err) {

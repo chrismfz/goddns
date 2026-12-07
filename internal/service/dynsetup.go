@@ -73,6 +73,11 @@ func (s *Service) DynSetup(a Actor, parent, label string, apply bool) (_ *DynSet
 	if c := dynChildOf(inv, parent); c != "" {
 		return nil, invalid("%s already has a zone below it (%s) — one DynDNS zone per domain", parent, c)
 	}
+	for _, z := range inv.UserZones() { // a deeper zone below the chosen name
+		if zn := NormZone(z.Name); zn != child && dns.IsSubDomain(dns.Fqdn(child), dns.Fqdn(zn)) {
+			return nil, invalid("%s is served here below %s — pick another name", zn, child)
+		}
+	}
 	live, err := s.zoneRecords(parent)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", parent, err)
@@ -290,7 +295,7 @@ func (s *Service) publicNS(cfg *config.Config, out *DynSetupResult) {
 	lookup := s.PublicNS
 	if lookup == nil {
 		lookup = func(domain string) ([]string, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			return insights.New(server(cfg)).PublicNS(ctx, domain)
 		}
