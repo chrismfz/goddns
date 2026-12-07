@@ -1,0 +1,19 @@
+{
+    "schema": "1.0",
+    "type": "whmcs-servers",
+    "name": "mydns",
+    "license": "proprietary",
+    "category": "other",
+    "description": {
+        "name": "mydns (goddns DNS hosting)",
+        "tagline": "Create a customer's DNS zone on goddns from a WHMCS order",
+        "long": "Server module for goddns. On order acceptance it creates the customer's goddns login (once per WHMCS client) and the zone of the ordered domain, assigned to that login. It never suspends, terminates, renames or deletes anything: those stay with staff. Authenticates with one goddns API token holding only the `provision` scope, stored in the Server 'Access Hash' field."
+    },
+    "logoUrl": "",
+    "supportUrl": "",
+    "authors": [
+        {
+            "name": "myip.gr"
+        }
+    ]
+}

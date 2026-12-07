@@ -127,6 +127,16 @@ func Open(path string) (*Store, error) {
 	);`); err != nil {
 		return nil, err
 	}
+	// Logins made by a provisioning client (WHMCS), and for which of its
+	// customers: a later order of the same customer may add a zone to that
+	// login, never to a login someone else made.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS provision_logins (
+		login  TEXT PRIMARY KEY,
+		client TEXT NOT NULL,
+		at     INTEGER NOT NULL
+	);`); err != nil {
+		return nil, err
+	}
 	if err := migrateUsers(db); err != nil {
 		return nil, err
 	}
