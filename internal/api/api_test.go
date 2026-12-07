@@ -488,6 +488,13 @@ func TestAPIProvision(t *testing.T) {
 	if code, out := f.do(t, "POST", "/api/v1/provision", newTok("c"), `{"login":"kim","password":"x","client":"whmcs:9","domain":"k2.gr"}`); code != 409 {
 		t.Fatalf("other client: %d %v", code, out)
 	}
+	// a sign-on link for that customer's login; not for another customer
+	if code, out := f.do(t, "POST", "/api/v1/sso", newTok("s1"), `{"login":"kim","client":"whmcs:842"}`); code != 200 || !strings.HasPrefix(fmt.Sprint(out["path"]), "/sso?t=") {
+		t.Fatalf("sso: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/sso", newTok("s2"), `{"login":"kim","client":"whmcs:9"}`); code != 409 {
+		t.Fatalf("sso other client: %d %v", code, out)
+	}
 	// the provision scope reaches nothing else
 	tok := newTok("d")
 	if code, _ := f.do(t, "DELETE", "/api/v1/zones/kim.gr", tok, ""); code != 403 {

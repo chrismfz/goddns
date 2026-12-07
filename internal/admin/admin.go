@@ -231,6 +231,10 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	if r.URL.Path == "/sso" { // a one-time link from the billing system
+		h.handleSSO(w, r, peerStr)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/me/security/") {
 		h.serveSecurity(w, r, peerStr)
 		return

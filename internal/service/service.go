@@ -89,6 +89,9 @@ type Store interface {
 	ProvisionOwnerPut(login, client string) error
 	ProvisionOwnerDel(login string) error
 	ProvisionOwners() (map[string]string, error)
+
+	SSOPut(hash, login string, expires time.Time) error
+	SSOTake(hash string, now time.Time) (string, bool, error)
 }
 
 // Actor is who performs a call: the audit line names them and their Role
