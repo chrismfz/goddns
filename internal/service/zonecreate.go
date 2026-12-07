@@ -125,11 +125,11 @@ func (s *Service) ZoneCreate(a Actor, zone string, ns []string, assignTo string,
 		out.Warning = "created, but clearing old grants on it failed: " + err.Error()
 	}
 	if assignTo != "" {
-		if err := s.store.GrantAdd(assignTo, p.Zone); err != nil {
+		if name, err := s.grantToLogin(assignTo, p.Zone); err != nil {
 			out.Warning = "created, but assigning it to " + assignTo + " failed: " + err.Error() + " — grant it from the users page"
 		} else {
-			s.Audit(a, "grant-add user=%s zone=%s", assignTo, p.Zone)
-			out.AssignedTo = assignTo
+			s.Audit(a, "grant-add user=%s zone=%s", name, p.Zone)
+			out.AssignedTo = name
 		}
 	}
 	return out, nil

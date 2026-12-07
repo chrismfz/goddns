@@ -33,7 +33,7 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 		}
 		var out []store.Record
 		for _, r := range all {
-			if r.Owner == a.User && g[NormZone(r.Zone)] {
+			if r.Owner != "" && sameLogin(r.Owner, a.User) && g[NormZone(r.Zone)] {
 				out = append(out, r)
 			}
 		}
@@ -113,7 +113,7 @@ func (s *Service) ddnsRecord(a Actor, fqdn string) (store.Record, error) {
 	if err := s.authZone(a, rec.Zone); err != nil {
 		return store.Record{}, err
 	}
-	if a.Role != RoleAdmin && rec.Owner != a.User {
+	if a.Role != RoleAdmin && (rec.Owner == "" || !sameLogin(rec.Owner, a.User)) {
 		return store.Record{}, ErrForbidden
 	}
 	return rec, nil

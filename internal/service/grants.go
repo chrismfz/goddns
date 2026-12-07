@@ -118,6 +118,20 @@ func ownerZone(inv *named.Inventory, name string) string {
 	return NormZone(best)
 }
 
+// grantToLogin stores a grant of zone to the login user, under userMu and
+// only while the login exists: a UserDel running at the same time can't
+// purge first and have the grant land after it, left for a later login of
+// that name. It returns the login's stored spelling.
+func (s *Service) grantToLogin(user, zone string) (string, error) {
+	userMu.Lock()
+	defer userMu.Unlock()
+	u, err := s.account(user)
+	if err != nil {
+		return "", err
+	}
+	return u.Name, s.store.GrantAdd(u.Name, zone)
+}
+
 // Grant gives a database user one zone. The zone must be a zone named.conf
 // serves (not a built-in): a typo, or "arpa", must not become a grant.
 func (s *Service) Grant(a Actor, user, zone string) error {
@@ -128,8 +142,7 @@ func (s *Service) Grant(a Actor, user, zone string) error {
 	if user == "" || zone == "" {
 		return missing("user and zone are required")
 	}
-	u, err := s.account(user)
-	if err != nil {
+	if _, err := s.account(user); err != nil {
 		return err
 	}
 	inv, err := s.inventory(s.cfg())
@@ -146,10 +159,11 @@ func (s *Service) Grant(a Actor, user, zone string) error {
 	if !found {
 		return invalid("zone %q is not served by this BIND (see the zones page)", zone)
 	}
-	if err := s.store.GrantAdd(u.Name, zone); err != nil {
+	name, err := s.grantToLogin(user, zone)
+	if err != nil {
 		return err
 	}
-	s.Audit(a, "grant-add user=%s zone=%s", u.Name, zone)
+	s.Audit(a, "grant-add user=%s zone=%s", name, zone)
 	return nil
 }
 

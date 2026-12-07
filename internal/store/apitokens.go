@@ -113,7 +113,7 @@ func (s *Store) APITokenGet(id int64) (APIToken, error) {
 func (s *Store) APITokenList(user string) ([]APIToken, error) {
 	q, args := `SELECT `+apiCols+` FROM api_tokens ORDER BY user, name`, []any{}
 	if user != "" {
-		q, args = `SELECT `+apiCols+` FROM api_tokens WHERE user = ? ORDER BY name`, []any{user}
+		q, args = `SELECT `+apiCols+` FROM api_tokens WHERE user = ? COLLATE NOCASE ORDER BY name`, []any{user}
 	}
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
