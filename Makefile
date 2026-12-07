@@ -105,7 +105,7 @@ build: vet ## Build the binary into ./bin/
 	GOOS=$(GOOS) GOARCH=$(GOARCH) GOAMD64=$(GOAMD64) CGO_ENABLED=$(CGO_ENABLED) \
 	go build -a \
 		-tags netgo,osusergo \
-		-ldflags "-X 'main.Version=$(shell date +%Y.%m.%d)' -X 'main.BuildTime=$(shell date +%Y-%m-%dT%H:%M:%S)'" \
+		-ldflags "-X 'main.Version=$(RPM_VERSION)' -X 'main.BuildTime=$(BUILD_TIME)Z'" \
 		-o $(BINARY) ./$(MAIN_DIR)
 	@echo "✅ Built: $(BINARY)"
 
