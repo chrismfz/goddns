@@ -166,3 +166,63 @@ var errBadZone = errorString("checkzone: bad")
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+// Staff link an existing login to a customer: the customer's next order
+// adds its zone there; unlinking stops that; admins can't be linked.
+func TestProvisionLink(t *testing.T) {
+	s, lines := provRig(t)
+	if err := s.UserAdd(who, "syscode", provPass, RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Provision(who, "syscode", "", "whmcs:12", "second.gr", false); !IsConflict(err) {
+		t.Fatalf("before the link: %v", err)
+	}
+	*lines = nil
+	if err := s.ProvisionLink(who, "syscode", "whmcs:12"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "provision-link login=syscode client=whmcs:12 was=") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	if err := s.ProvisionLink(who, "syscode", "whmcs:12"); !IsNoChange(err) {
+		t.Fatalf("again: %v", err)
+	}
+	res, err := s.Provision(who, "syscode", "", "whmcs:12", "second.gr", false)
+	if err != nil || res.LoginCreated || !res.ZoneCreated {
+		t.Fatalf("after the link: %+v %v", res, err)
+	}
+	if _, err := s.Provision(who, "syscode", "", "whmcs:13", "third.gr", false); !IsConflict(err) {
+		t.Fatalf("another customer: %v", err)
+	}
+	us, _ := s.Users(who)
+	found := false
+	for _, u := range us {
+		found = found || (u.Name == "syscode" && u.Client == "whmcs:12")
+	}
+	if !found {
+		t.Fatalf("Users: %+v", us)
+	}
+	if err := s.ProvisionUnlink(who, "syscode"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Provision(who, "syscode", "", "whmcs:12", "fourth.gr", false); !IsConflict(err) {
+		t.Fatalf("after unlink: %v", err)
+	}
+	if err := s.ProvisionUnlink(who, "syscode"); !IsNoChange(err) {
+		t.Fatalf("unlink twice: %v", err)
+	}
+	// refusals
+	s.UserAdd(who, "boss2", provPass, RoleAdmin)
+	if err := s.ProvisionLink(who, "boss2", "whmcs:1"); !IsInvalid(err) {
+		t.Fatalf("admin: %v", err)
+	}
+	if err := s.ProvisionLink(who, "nobody", "whmcs:1"); !IsInvalid(err) {
+		t.Fatalf("no login: %v", err)
+	}
+	if err := s.ProvisionLink(who, "syscode", "842"); !IsInvalid(err) {
+		t.Fatalf("bad client: %v", err)
+	}
+	if err := s.ProvisionLink(Actor{User: "syscode", Role: RoleUser}, "syscode", "whmcs:1"); !IsForbidden(err) {
+		t.Fatalf("user: %v", err)
+	}
+}

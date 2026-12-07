@@ -41,3 +41,21 @@ func (s *Store) ProvisionOwnerDel(login string) error {
 	_, err := s.db.Exec(`DELETE FROM provision_logins WHERE login = ? COLLATE NOCASE`, login)
 	return err
 }
+
+// ProvisionOwners is every provisioned login's client, by login.
+func (s *Store) ProvisionOwners() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT login, client FROM provision_logins`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var l, c string
+		if err := rows.Scan(&l, &c); err != nil {
+			return nil, err
+		}
+		out[l] = c
+	}
+	return out, rows.Err()
+}

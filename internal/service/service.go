@@ -88,6 +88,7 @@ type Store interface {
 	ProvisionOwner(login string) (string, bool, error)
 	ProvisionOwnerPut(login, client string) error
 	ProvisionOwnerDel(login string) error
+	ProvisionOwners() (map[string]string, error)
 }
 
 // Actor is who performs a call: the audit line names them and their Role
