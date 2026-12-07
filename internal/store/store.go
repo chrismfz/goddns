@@ -137,6 +137,15 @@ func Open(path string) (*Store, error) {
 	);`); err != nil {
 		return nil, err
 	}
+	// One-time single sign-on tokens (WHMCS → the admin UI): only a hash is
+	// kept; a token is taken (deleted) on its one use.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS sso_tokens (
+		hash    TEXT PRIMARY KEY,
+		login   TEXT NOT NULL,
+		expires INTEGER NOT NULL
+	);`); err != nil {
+		return nil, err
+	}
 	if err := migrateUsers(db); err != nil {
 		return nil, err
 	}

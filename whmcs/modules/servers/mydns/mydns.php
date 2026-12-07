@@ -38,6 +38,8 @@ function mydns_MetaData()
         'RequiresServer' => true,
         'DefaultNonSSLPort' => '80',
         'DefaultSSLPort' => '443',
+        // the client-area button (mydns_ServiceSingleSignOn)
+        'ServiceSingleSignOnLabel' => 'Log in to the DNS panel',
     );
 }
 
@@ -295,4 +297,39 @@ function mydns_ClientArea(array $params)
             'mydnsInsightsUrl' => $panel . '/insights?d=' . rawurlencode($domain),
         ),
     );
+}
+
+/**
+ * ServiceSingleSignOn: the client-area "Log in to the DNS panel" button.
+ * goddns gives a one-time link (a minute, once) for this customer's login
+ * — never an admin's, never another customer's — and WHMCS sends the
+ * browser there. Only for a live service.
+ */
+function mydns_ServiceSingleSignOn(array $params)
+{
+    try {
+        if (!in_array(mydns_param($params, 'status'), array('Active', 'Suspended'), true)) {
+            return array('success' => false, 'errorMsg' => 'The service is not active.');
+        }
+        $login = mydns_param($params, 'username');
+        if ($login === '') {
+            return array('success' => false, 'errorMsg' => 'The service has no login yet.');
+        }
+        list($status, $data) = mydns_client($params, 15)->post('/sso', array(
+            'login' => $login,
+            'client' => 'whmcs:' . (int) $params['userid'],
+        ));
+        if ($status === 200 && !empty($data['path']) && strpos((string) $data['path'], '/sso?t=') === 0) {
+            $panel = mydns_panel_url($params);
+            if ($panel === '') {
+                return array('success' => false, 'errorMsg' => 'The DNS panel address is not configured.');
+            }
+            return array('success' => true, 'redirectTo' => $panel . $data['path']);
+        }
+        mydns_log($params, 'ServiceSingleSignOn', array('login' => $login), array('status' => $status, 'data' => $data));
+        return array('success' => false, 'errorMsg' => 'The DNS panel sign-on is not available right now. Please sign in with your username and password.');
+    } catch (\Throwable $e) {
+        mydns_log($params, 'ServiceSingleSignOn', '', $e->getMessage(), $e->getTraceAsString());
+        return array('success' => false, 'errorMsg' => 'The DNS panel sign-on is not available right now. Please sign in with your username and password.');
+    }
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/named"
@@ -224,5 +225,57 @@ func TestProvisionLink(t *testing.T) {
 	}
 	if err := s.ProvisionLink(Actor{User: "syscode", Role: RoleUser}, "syscode", "whmcs:1"); !IsForbidden(err) {
 		t.Fatalf("user: %v", err)
+	}
+}
+
+func TestSSO(t *testing.T) {
+	s, lines := provRig(t)
+	if _, err := s.Provision(who, "kim", provPass, "whmcs:842", "kim-shop.gr", false); err != nil {
+		t.Fatal(err)
+	}
+	*lines = nil
+	tok, err := s.SSOIssue(who, "kim", "whmcs:842")
+	if err != nil || len(tok) < 40 {
+		t.Fatalf("issue: %q %v", tok, err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "sso-issue login=kim client=whmcs:842") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	if l, err := s.SSOTake(tok); err != nil || l != "kim" {
+		t.Fatalf("take: %q %v", l, err)
+	}
+	if _, err := s.SSOTake(tok); !IsInvalid(err) {
+		t.Fatalf("second use: %v", err)
+	}
+	// another customer, an admin, an unlinked login, a user-role caller: no token
+	if _, err := s.SSOIssue(who, "kim", "whmcs:9"); !IsConflict(err) {
+		t.Fatalf("other client: %v", err)
+	}
+	s.UserAdd(who, "boss", provPass, RoleAdmin)
+	s.store.ProvisionOwnerPut("boss", "whmcs:842")
+	if _, err := s.SSOIssue(who, "boss", "whmcs:842"); err == nil {
+		t.Fatal("an admin got a sign-on token")
+	}
+	s.UserAdd(who, "ann", provPass, RoleUser)
+	if _, err := s.SSOIssue(who, "ann", "whmcs:842"); !IsConflict(err) {
+		t.Fatalf("unlinked: %v", err)
+	}
+	if _, err := s.SSOIssue(Actor{User: "kim", Role: RoleUser}, "kim", "whmcs:842"); !IsForbidden(err) {
+		t.Fatalf("user caller: %v", err)
+	}
+	// a token whose login was disabled meanwhile: refused (and spent)
+	tok, _ = s.SSOIssue(who, "kim", "whmcs:842")
+	s.UserSetDisabled(who, "kim", true)
+	if _, err := s.SSOTake(tok); !IsInvalid(err) {
+		t.Fatalf("disabled: %v", err)
+	}
+	// expired
+	s.UserSetDisabled(who, "kim", false)
+	s.store.SSOPut(ssoHash("old"), "kim", time.Now().Add(-time.Second))
+	if _, err := s.SSOTake("old"); !IsInvalid(err) {
+		t.Fatalf("expired: %v", err)
+	}
+	if _, err := s.SSOTake(""); !IsInvalid(err) {
+		t.Fatal("empty token")
 	}
 }

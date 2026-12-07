@@ -106,6 +106,7 @@ const pages = `
 {{define "login"}}{{template "head" .}}
 <main style="max-width:340px;margin-top:12vh">
 <div style="display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:22px;font-weight:500;margin-bottom:1rem"><span aria-hidden="true" style="width:12px;height:12px;border-radius:50%;background:var(--accent)"></span>goddns</div>
+{{if .Note}}<div class="card" style="border-color:#5a4a22;color:#F5D08B">{{.Note}}</div>{{end}}
 <div id="msg" class="card" style="border-color:#5a2230;color:#ff8aa6;display:none"></div>
 <form id="pw-form" class="card" method="post" action="/auth/login" autocomplete="on">
 <div><label for="login-username">user</label><input id="login-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required style="width:100%"></div>

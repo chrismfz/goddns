@@ -106,6 +106,7 @@ func (h *Handler) Mux() http.Handler {
 	route("PUT /api/v1/users/{user}/names/{kind}/{name}", service.ScopeUsersAdmin, h.nameGrant)
 	route("DELETE /api/v1/users/{user}/names/{kind}/{name}", service.ScopeUsersAdmin, h.nameRevoke)
 	route("POST /api/v1/provision", service.ScopeProvision, h.provision, heavy)
+	route("POST /api/v1/sso", service.ScopeProvision, h.sso)
 	// Insights: any token; without one, only when [insights] public is on
 	insightsAuth := h.auth("", true, h.insights)
 	mux.HandleFunc("GET /api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
@@ -406,6 +407,25 @@ func (h *Handler) provision(w http.ResponseWriter, r *http.Request, c ctxActor) 
 	}
 	writeJSON(w, code, map[string]any{"login": res.Login, "zone": res.Zone, "login_created": res.LoginCreated,
 		"zone_created": res.ZoneCreated, "applied": !in.DryRun, "warning": res.Warning})
+}
+
+// sso: POST /api/v1/sso {login, client} — a one-time sign-on link for a
+// customer's login (the billing system's own customer only): the browser
+// opens path on the admin UI's host within a minute, once.
+func (h *Handler) sso(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	var in struct {
+		Login  string `json:"login"`
+		Client string `json:"client"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	tok, err := h.svc.SSOIssue(c.a, in.Login, in.Client)
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": "/sso?t=" + tok, "expires_in": int(service.SSOTTL.Seconds())})
 }
 
 // zoneDelete: DELETE /api/v1/zones/{zone}[?dry_run=1] — managed zones only.
