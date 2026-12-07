@@ -629,10 +629,12 @@ records that point at the old server (the address the panel names use: the
 site, MX, SPF `ip4:`, cPanel's DKIM key) are marked so they can be changed once
 the new hosts are ready. Limits: 2,000 records / 512 KB.
 The import is snapshotted first, so it shows in the zone's history and Undo
-takes it back. A new zone still has to be served by the public secondaries:
-the zone page's nameserver check shows when they have its serial — only then
-delete the old hosting account (in WHM with *Keep DNS zones*, or a DNS cluster
-removes the zone everywhere).
+takes it back. Moving a domain off cPanel hosting: while the account exists,
+the public secondaries keep serving the cPanel copy (the DNS cluster treats
+the new zone as a duplicate), so edits made here don't show outside yet.
+Once the imported zone looks right, terminate the cPanel account *without*
+"Keep DNS zones": its copy leaves the cluster and this zone takes over — the
+zone page's nameserver check shows when the secondaries serve its serial.
 
 **Export** (zone page, any login that may open the zone): the zone as served
 (AXFR), or any version from its history, as a BIND zone file, CSV or JSON;
