@@ -13,7 +13,8 @@ import (
 func provRig(t *testing.T) (*Service, *[]string) {
 	t.Helper()
 	s, inv, lines := zoneRig(t)
-	base := append([]named.Zone(nil), inv.Zones...)
+	// as on a real BIND: the root hints are a zone too
+	base := append([]named.Zone{{Name: ".", Type: "hint", Path: "named.ca"}}, inv.Zones...)
 	s.Inv = func(c *config.Config) (*named.Inventory, error) {
 		out := &named.Inventory{Zones: append([]named.Zone(nil), base...)}
 		if mz, err := zonemgr.ManagedZones(c.ManagedInclude); err == nil {

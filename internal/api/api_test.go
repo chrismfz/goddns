@@ -505,3 +505,34 @@ func TestAPIProvision(t *testing.T) {
 		t.Fatalf("provision for a user: %v", err)
 	}
 }
+
+// Name grants over the API: assign, listed on /users, revoke (the DynDNS
+// token is replaced and returned unless keep_token=1).
+func TestAPINameGrants(t *testing.T) {
+	f := newFixture(t)
+	f.svc.UserAdd(admin, "root3", "rootpass12", service.RoleAdmin)
+	_, tok, err := f.svc.APITokenCreate(admin, "root3", "ops", []string{service.ScopeUsersAdmin}, nil, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.UserAdd(admin, "erin", "erinpass12", service.RoleUser)
+	f.st.Add("erin.ddns.example", "ddns.example", 60)
+	if code, _ := f.do(t, "PUT", "/api/v1/users/erin/names/ddns/erin.ddns.example", tok, ""); code != 204 {
+		t.Fatalf("assign: %d", code)
+	}
+	if code, _ := f.do(t, "PUT", "/api/v1/users/erin/names/ddns/missing.ddns.example", tok, ""); code != 400 {
+		t.Fatalf("assign missing name: %d", code)
+	}
+	code, us := f.do(t, "GET", "/api/v1/users", tok, "")
+	if code != 200 || !strings.Contains(fmt.Sprint(us), "erin.ddns.example") {
+		t.Fatalf("users: %d %v", code, us)
+	}
+	code, body := f.do(t, "DELETE", "/api/v1/users/erin/names/ddns/erin.ddns.example", tok, "")
+	if code != 200 || !strings.Contains(fmt.Sprint(body), "token") {
+		t.Fatalf("revoke: %d %v", code, body)
+	}
+	f.svc.NameGrant(admin, "erin", service.NameKindDDNS, "erin.ddns.example")
+	if code, _ := f.do(t, "DELETE", "/api/v1/users/erin/names/ddns/erin.ddns.example?keep_token=1", tok, ""); code != 204 {
+		t.Fatalf("revoke keeping the token: %d", code)
+	}
+}

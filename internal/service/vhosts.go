@@ -72,14 +72,8 @@ func (s *Service) VhostSet(a Actor, host string, rule config.ProxyRule, apply bo
 		return nil, errVhostOff
 	}
 	host = normHost(host)
-	// Reject a console port that collides with the proxy listener up front, so
-	// a caller can't silently write a fragment that then breaks every reload.
-	if _, plPort, e := net.SplitHostPort(s.cfg().ProxyListen); e == nil && plPort != "" {
-		for _, p := range rule.ConsolePorts {
-			if strconv.Itoa(p) == plPort {
-				return nil, invalid("console_ports %d collides with proxy_listen (%s)", p, plPort)
-			}
-		}
+	if err := s.checkConsolePorts(rule); err != nil {
+		return nil, err
 	}
 	ed := s.vhostEditor()
 	res, err := ed.PreviewSet(host, rule)
@@ -90,6 +84,11 @@ func (s *Service) VhostSet(a Actor, host string, rule config.ProxyRule, apply bo
 		return nil, err
 	}
 	s.Audit(a, "vhost-%s host=%s upstream=%s disabled=%t", res.Action, res.Host, rule.Upstream, rule.Disabled)
+	if res.Action == "add" {
+		// a new host starts with no grants (one left by a hand removal of
+		// its fragment must not come back to life)
+		s.dropNameGrants(a, NameKindProxy, res.Host, "host-created")
+	}
 	s.reload()
 	return res, nil
 }
@@ -113,8 +112,23 @@ func (s *Service) VhostRemove(a Actor, host string, apply bool) (*vhostmut.Resul
 		return nil, err
 	}
 	s.Audit(a, "vhost-remove host=%s", res.Host)
+	s.dropNameGrants(a, NameKindProxy, res.Host, "host-removed")
 	s.reload()
 	return res, nil
+}
+
+// checkConsolePorts rejects a console port that collides with the proxy
+// listener up front, so a caller can't silently write a fragment that then
+// breaks every reload.
+func (s *Service) checkConsolePorts(rule config.ProxyRule) error {
+	if _, plPort, e := net.SplitHostPort(s.cfg().ProxyListen); e == nil && plPort != "" {
+		for _, p := range rule.ConsolePorts {
+			if strconv.Itoa(p) == plPort {
+				return invalid("console_ports %d collides with proxy_listen (%s)", p, plPort)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) reload() {

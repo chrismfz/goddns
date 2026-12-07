@@ -77,6 +77,14 @@ type Store interface {
 	GrantsAll() (map[string][]string, error)
 	GrantsDelZone(zone string) error
 
+	NameGrantAdd(user, kind, name, by string) error
+	NameGrantDel(user, kind, name string) error
+	HasNameGrant(user, kind, name string) (bool, error)
+	NameGrantsFor(user string) ([]store.NameGrant, error)
+	NameGrantsAll() ([]store.NameGrant, error)
+	NameGrantsDropName(kind, name string) (int64, error)
+	NameGrantsDropDDNSInZone(zone string) (int64, error)
+
 	ProvisionOwner(login string) (string, bool, error)
 	ProvisionOwnerPut(login, client string) error
 	ProvisionOwnerDel(login string) error

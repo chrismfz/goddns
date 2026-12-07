@@ -59,3 +59,49 @@ func TestLookupIgnoresOwner(t *testing.T) {
 		t.Fatalf("deleting the user must delete their records: %+v", r)
 	}
 }
+
+// Name grants: several logins per name, exact names only, and the
+// clean-up paths (name deleted, zone deleted, login deleted).
+func TestNameGrants(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "n.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.NameGrantAdd("alice", NameKindDDNS, "Cam.DDNS.example.", "chris")
+	st.NameGrantAdd("alice", NameKindDDNS, "cam.ddns.example", "chris") // same, no-op
+	st.NameGrantAdd("bob", NameKindDDNS, "cam.ddns.example", "chris")
+	st.Add("x.example", "example", 60)           // a record of the zone example
+	st.Add("y.ddns.example", "ddns.example", 60) // of the child zone ddns.example
+	st.NameGrantAdd("alice", NameKindDDNS, "x.example", "chris")
+	st.NameGrantAdd("alice", NameKindDDNS, "y.ddns.example", "chris")
+	st.NameGrantAdd("alice", NameKindProxy, "nas.example", "chris")
+	if ok, _ := st.HasNameGrant("alice", NameKindDDNS, "CAM.ddns.example."); !ok {
+		t.Fatal("HasNameGrant must normalise")
+	}
+	if ok, _ := st.HasNameGrant("alice", NameKindDDNS, "x.cam.ddns.example"); ok {
+		t.Fatal("a grant never covers sub-names")
+	}
+	if g, _ := st.NameGrantsFor("alice"); len(g) != 4 || g[0].CreatedBy != "chris" {
+		t.Fatalf("alice: %+v", g)
+	}
+	if err := st.NameGrantDel("alice", NameKindProxy, "nope"); err != ErrNoGrant {
+		t.Fatalf("del missing: %v", err)
+	}
+	if n, _ := st.NameGrantsDropName(NameKindDDNS, "cam.ddns.example."); n != 2 {
+		t.Fatalf("drop name: %d", n)
+	}
+	// deleting zone "example" drops x.example's grant, not the child zone's
+	if n, _ := st.NameGrantsDropDDNSInZone("Example."); n != 1 {
+		t.Fatalf("drop in zone: %d", n)
+	}
+	if ok, _ := st.HasNameGrant("alice", NameKindDDNS, "y.ddns.example"); !ok {
+		t.Fatal("a child zone's name lost its grant")
+	}
+	if err := st.PurgeUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := st.NameGrantsAll(); len(g) != 0 {
+		t.Fatalf("purge left: %+v", g)
+	}
+}

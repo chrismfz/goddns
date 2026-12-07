@@ -103,6 +103,8 @@ func (h *Handler) Mux() http.Handler {
 	route("GET /api/v1/users", service.ScopeUsersAdmin, h.users)
 	route("PUT /api/v1/users/{user}/zones/{zone}", service.ScopeUsersAdmin, h.grant)
 	route("DELETE /api/v1/users/{user}/zones/{zone}", service.ScopeUsersAdmin, h.revoke)
+	route("PUT /api/v1/users/{user}/names/{kind}/{name}", service.ScopeUsersAdmin, h.nameGrant)
+	route("DELETE /api/v1/users/{user}/names/{kind}/{name}", service.ScopeUsersAdmin, h.nameRevoke)
 	route("POST /api/v1/provision", service.ScopeProvision, h.provision, heavy)
 	// Insights: any token; without one, only when [insights] public is on
 	insightsAuth := h.auth("", true, h.insights)
@@ -622,10 +624,13 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, c ctxActor) {
 		MFA      bool     `json:"mfa"`
 		Source   string   `json:"source"` // always "db" now (goddns.conf logins are gone); kept for API compatibility
 		Zones    []string `json:"zones"`
+		DDNS     []string `json:"ddns_names"`  // assigned by name grant
+		Proxy    []string `json:"proxy_hosts"` // assigned by name grant
 	}
 	out := make([]userJSON, 0, len(us))
 	for _, u := range us {
-		out = append(out, userJSON{Name: u.Name, Role: u.Role, Disabled: u.Disabled, MFA: u.MFA, Source: "db", Zones: u.Zones})
+		out = append(out, userJSON{Name: u.Name, Role: u.Role, Disabled: u.Disabled, MFA: u.MFA, Source: "db", Zones: u.Zones,
+			DDNS: nonNil(u.Names.DDNS), Proxy: nonNil(u.Names.Proxy)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }
@@ -644,6 +649,39 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, c ctxActor) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// nameGrant assigns one DynDNS name or proxy host to a login.
+func (h *Handler) nameGrant(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	if err := h.svc.NameGrant(c.a, r.PathValue("user"), r.PathValue("kind"), r.PathValue("name")); err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// nameRevoke takes one back. For a DynDNS name the token is replaced unless
+// ?keep_token=1; the new one is in the answer, the only time it's shown.
+func (h *Handler) nameRevoke(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	kind := r.PathValue("kind")
+	rotate := kind == service.NameKindDDNS && r.URL.Query().Get("keep_token") != "1"
+	tok, err := h.svc.NameRevoke(c.a, r.PathValue("user"), kind, r.PathValue("name"), rotate)
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	if tok == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok})
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func nonEpoch(t time.Time) time.Time {
