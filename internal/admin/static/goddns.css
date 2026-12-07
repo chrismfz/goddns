@@ -321,3 +321,26 @@ table.imp tr.off td { opacity: .6; }
 .exp-form > label:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 10px; color: var(--text); }
 .exp-pre { max-height: 640px; overflow: auto; white-space: pre; }
 @media (max-width: 900px) { .imp-cols, .imp-cols3, .exp-cols { grid-template-columns: 1fr; } }
+
+/* the users page: facts in the row (chips with a small ×), changes in an Actions menu */
+.users-card { padding: 4px 8px; }
+table.users td { vertical-align: middle; }
+table.users .nowrap { white-space: nowrap; }
+table.users td.acts { text-align: right; white-space: nowrap; }
+table.users details.menu { display: inline-block; text-align: left; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+form.chip { display: inline-flex; align-items: center; gap: 2px; margin: 0; padding: 2px 3px 2px 9px; border-radius: 999px;
+            background: var(--raised); font-family: var(--mono); font-size: 12.5px; max-width: 100%; }
+form.chip > span { overflow-wrap: anywhere; min-width: 0; }
+form.chip.ddns { background: #10283A; }
+form.chip.proxy { background: var(--warn-bg); }
+form.chip button.x { width: 20px; height: 20px; padding: 0; justify-content: center; border: 0; border-radius: 50%;
+                     background: transparent; color: var(--faint); font-weight: 400; font-size: 14px; line-height: 1; }
+form.chip button.x:hover { background: var(--line-2); color: var(--text); filter: none; }
+.umenu { width: 340px; gap: 10px; white-space: normal; }
+.umenu hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
+.umenu .hint { font-size: 12px; }
+.mrow { display: flex; gap: 6px; align-items: center; margin: 0; }
+.mrow input, .mrow select { flex: 1; min-width: 0; padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+.mrow > button { min-width: 82px; justify-content: center; }
+.mrow.spread { justify-content: space-between; }

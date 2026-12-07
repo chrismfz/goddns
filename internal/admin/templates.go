@@ -282,7 +282,7 @@ read-only view, add it to the named group:<br>
 <td>{{if .File}}{{.File}}{{if .Status}} <span class="{{if eq .Status "missing"}}err{{else if eq .Status "no journal yet"}}warn{{else}}muted{{end}}">({{.Status}})</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td>{{if .Keys}}{{.Keys}}{{else}}<span class="muted">—</span>{{end}}</td>
 {{if $.Checked}}<td>{{if .NS}}<span class="{{.NSClass}}">{{.NS}}</span>{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
-{{if not $.Restricted}}<td>{{if .Managed}}<form method="post" action="/zones/delete" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><span class="muted" title="in the managed include">goddns</span> <button class="danger" type="submit">delete</button></form>{{end}}</td>{{end}}
+{{if not $.Restricted}}<td>{{if .Managed}}<form method="post" action="/zones/delete" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><span class="muted" title="in the managed include">goddns</span> <button class="danger sm" type="submit">delete</button></form>{{end}}</td>{{end}}
 </tr>{{else}}<tr><td class="muted">(no zones)</td></tr>{{end}}
 </tbody></table>
 {{if .Checked}}<div class="muted" style="font-size:.72rem;margin-top:.3rem">live NS check: <span class="ok">✓ serial</span> = all nameservers agree · <span class="err">✗ mismatch</span> = a secondary is out of sync · <a href="/zones?check=1">re-check</a> · <a href="/zones">clear</a></div>

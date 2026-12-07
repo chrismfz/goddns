@@ -292,3 +292,30 @@ func TestUsersPageCustomerLink(t *testing.T) {
 		t.Fatalf("unlink: %d", rr.Code)
 	}
 }
+
+// The users page keeps a row to its facts and puts every change in one
+// Actions menu per login: each op the handler takes is still there, the
+// menus are exclusive <details> (no script), and the page stays usable for
+// an admin row too (no name/customer forms for an admin).
+func TestUsersPageActionsMenu(t *testing.T) {
+	h, _ := newHandler(t, mkConfig(t, ""))
+	admin := login(t, h)
+	csrf := h.csrfFor("admin")
+	do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "add", "name": "kim", "pass": "kimpass123", "role": "user"}, admin)
+	page := do(h, "GET", "/users", "127.0.0.1:1", nil, admin).Body.String()
+	for _, op := range []string{"grant", "assign", "link", "role", "disable", "passwd", "del", "add"} {
+		if !strings.Contains(page, `name="op" value="`+op+`"`) {
+			t.Errorf("op %s missing from the users page", op)
+		}
+	}
+	// one menu per login: admin + kim
+	if n := strings.Count(page, `<details class="menu" name="user-actions">`); n != 2 {
+		t.Errorf("menus: %d, want 2", n)
+	}
+	if strings.Count(page, `name="op" value="link"`) != 1 {
+		t.Error("the link form is for a user login only")
+	}
+	if strings.Count(page, "<script") != strings.Count(page, `<script src="/static/`) {
+		t.Error("inline script on the users page")
+	}
+}
