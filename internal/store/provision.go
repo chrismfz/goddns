@@ -17,10 +17,12 @@ func (s *Store) ProvisionOwner(login string) (string, bool, error) {
 	return c, err == nil, err
 }
 
-// ProvisionOwnerPut records that login was made for client. It never moves
-// a login to another client.
+// ProvisionOwnerPut records that login is being made for client. Called only
+// for a login that doesn't exist, so a leftover row (a crash between this
+// and the login's creation) is replaced: nobody owns a login that isn't there.
 func (s *Store) ProvisionOwnerPut(login, client string) error {
-	_, err := s.db.Exec(`INSERT INTO provision_logins (login, client, at) VALUES (?,?,?)`, login, client, time.Now().Unix())
+	_, err := s.db.Exec(`INSERT INTO provision_logins (login, client, at) VALUES (?,?,?)
+		ON CONFLICT(login) DO UPDATE SET client=excluded.client, at=excluded.at`, login, client, time.Now().Unix())
 	return err
 }
 
