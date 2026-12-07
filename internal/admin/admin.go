@@ -949,7 +949,11 @@ func (h *Handler) overview(a service.Actor, recs []store.Record, data map[string
 			quietNames = append(quietNames, r.FQDN)
 		}
 	}
-	data["Attention"] = service.Attention(cards, quietNames)
+	names := make([]string, len(cards))
+	for i, c := range cards {
+		names[i] = c.Name
+	}
+	data["Attention"] = service.Attention(cards, quietNames, h.svc.ZoneProblems(names, h.svc.ProblemsMaxAge()))
 	data["CanDDNS"] = a.Role == service.RoleAdmin || len(cards) > 0
 	switch len(cards) {
 	case 0:

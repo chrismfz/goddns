@@ -195,7 +195,7 @@ func (c *Checker) Run(ctx context.Context, domain string) *Report {
 	}
 	if del != nil {
 		run(func() []Check {
-			cs, mx := c.mailChecks(ctx, domain)
+			cs, mx := c.mailChecks(ctx, domain, del.Parent)
 			mu.Lock()
 			mxHost = mx
 			mu.Unlock()

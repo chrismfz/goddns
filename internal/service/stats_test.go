@@ -17,6 +17,7 @@ import (
 
 	"github.com/chrismfz/goddns/internal/backup"
 	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/insights"
 	"github.com/chrismfz/goddns/internal/named"
 )
 
@@ -147,7 +148,7 @@ func TestAttention(t *testing.T) {
 		{Name: "mail.org.example", Mail: MailSetup{MX: 1, SPF: true, SPFCount: 1}}, // inherits org.example's DMARC
 	}
 	var lines []string
-	for _, c := range Attention(cards, []string{"cam.example.org."}) {
+	for _, c := range Attention(cards, []string{"cam.example.org."}, nil) {
 		lines = append(lines, c.State+" "+c.Title)
 	}
 	want := []string{
@@ -160,5 +161,32 @@ func TestAttention(t *testing.T) {
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// With an automatic Insights result, a zone's problems come from it, in
+// place of the snapshot's mail checks.
+func TestAttentionInsights(t *testing.T) {
+	cards := []ZoneCard{
+		{Name: "a.example", Mail: MailSetup{MX: 1}}, // no SPF/DMARC by the snapshot
+		{Name: "b.example", Mail: MailSetup{MX: 1}},
+	}
+	probs := map[string][]insights.Check{
+		"a.example": {{State: insights.Err, Title: "NS at the zone vs the parent", Detail: "the parent lists ns3", Fix: "add NS ns3"}},
+	}
+	var got []string
+	for _, c := range Attention(cards, nil, probs) {
+		got = append(got, c.State+" "+c.Title+" | "+c.Href)
+	}
+	want := []string{
+		"err a.example: NS at the zone vs the parent | /insights?d=a.example",
+		"warn b.example receives mail but has no SPF | /zone?name=b.example&t=mail",
+		"warn b.example has no DMARC record | /zone?name=b.example&t=mail",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s", strings.Join(got, "\n"))
+	}
+	if cs := Attention(cards[:1], nil, map[string][]insights.Check{"a.example": nil}); len(cs) != 0 {
+		t.Fatalf("a clean Insights result: %+v", cs)
 	}
 }

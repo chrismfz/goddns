@@ -105,6 +105,17 @@ func Open(path string) (*Store, error) {
 	);`); err != nil {
 		return nil, err
 	}
+	// The latest automatic Insights check of each zone served here: what it
+	// found wrong (JSON), for the overview's "needs a look".
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS zone_insights (
+		zone       TEXT PRIMARY KEY,
+		checked_at INTEGER NOT NULL,
+		errors     INTEGER NOT NULL,
+		warnings   INTEGER NOT NULL,
+		problems   TEXT NOT NULL
+	);`); err != nil {
+		return nil, err
+	}
 	if err := migrateUsers(db); err != nil {
 		return nil, err
 	}

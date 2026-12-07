@@ -13,6 +13,7 @@ import (
 
 	"github.com/chrismfz/goddns/internal/backup"
 	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/insights"
 	"github.com/chrismfz/goddns/internal/named"
 )
 
@@ -241,7 +242,12 @@ func plural(n int, word string) string {
 // Attention is the overview's "needs a look": mail set-ups that receivers
 // will reject or misread, and DynDNS routers that went quiet. Built from the
 // zone cards and the quiet names the page already has (admin and user alike).
-func Attention(cards []ZoneCard, quiet []string) []Check {
+//
+// probs is the latest automatic Insights result per zone (ZoneProblems):
+// for a zone that has one, its errors and warnings stand in for the mail
+// checks read from the snapshot (Insights covers SPF/DMARC as receivers see
+// them, and more: delegation, nameservers, certificates).
+func Attention(cards []ZoneCard, quiet []string, probs map[string][]insights.Check) []Check {
 	var out []Check
 	// a sub-zone without _dmarc inherits its organizational domain's policy:
 	// receivers look one level up, so a parent here with DMARC covers it
@@ -254,6 +260,20 @@ func Attention(cards []ZoneCard, quiet []string) []Check {
 		return false
 	}
 	for _, c := range cards {
+		if ps, ok := probs[c.Name]; ok {
+			for _, p := range ps {
+				state := "warn"
+				if p.State == insights.Err {
+					state = "err"
+				}
+				detail := p.Detail
+				if p.Fix != "" {
+					detail += " · fix: " + p.Fix
+				}
+				out = append(out, Check{state, c.Name + ": " + p.Title, detail, "/insights?d=" + c.Name})
+			}
+			continue
+		}
 		m := c.Mail
 		href := "/zone?name=" + c.Name + "&t=mail"
 		switch {

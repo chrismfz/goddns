@@ -26,7 +26,9 @@ var dkimSelectors = []string{"default", "selector1", "selector2", "google", "k1"
 
 // mailChecks: MX, the MX hosts' addresses and PTRs, SPF, DMARC, DKIM. It
 // returns the preferred MX host for the certificate checks ("" if none).
-func (c *Checker) mailChecks(ctx context.Context, domain string) ([]Check, string) {
+// parent is the zone that delegates domain: for a sub-zone (its parent is
+// itself a domain, not a TLD), receivers fall back to the parent's DMARC.
+func (c *Checker) mailChecks(ctx context.Context, domain, parent string) ([]Check, string) {
 	var out []Check
 	add := func(s State, title, detail, fix string) {
 		out = append(out, Check{Group: GMail, State: s, Title: title, Detail: detail, Fix: fix})
@@ -141,7 +143,17 @@ func (c *Checker) mailChecks(ctx context.Context, domain string) ([]Check, strin
 			dmarc = t
 		}
 	}
+	inherited := ""
+	if p := strings.TrimSuffix(parent, "."); dmarc == "" && strings.Count(p, ".") >= 1 {
+		for _, t := range c.txt(ctx, "_dmarc."+p) {
+			if strings.HasPrefix(strings.ToLower(t), "v=dmarc1") {
+				inherited = p
+			}
+		}
+	}
 	switch {
+	case inherited != "":
+		add(Info, "DMARC", "none of its own: receivers use "+inherited+"'s policy", "")
 	case dmarc == "" && hasMail:
 		add(Warn, "DMARC", "none: receivers can't tell forged @"+domain+" mail from real, and you get no reports", "_dmarc."+domain+". TXT \"v=DMARC1; p=none; rua=mailto:…\" to start")
 	case dmarc == "":

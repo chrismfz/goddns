@@ -350,3 +350,21 @@ func TestSPFFetchCap(t *testing.T) {
 		t.Fatalf("n=%d fetched=%d", n, txt)
 	}
 }
+
+// A sub-zone without DMARC of its own inherits the parent's.
+func TestDMARCInherited(t *testing.T) {
+	recs := map[string][]string{
+		"sub.example.com./MX":     {"sub.example.com. 300 IN MX 10 mail.example.com."},
+		"_dmarc.example.com./TXT": {`_dmarc.example.com. 300 IN TXT "v=DMARC1; p=reject"`},
+	}
+	cs, _ := checker(world(recs)).mailChecks(context.Background(), "sub.example.com", "example.com.")
+	for _, ch := range cs {
+		if ch.Title == "DMARC" {
+			if ch.State != Info || !strings.Contains(ch.Detail, "example.com's policy") {
+				t.Fatalf("%+v", ch)
+			}
+			return
+		}
+	}
+	t.Fatal("no DMARC line")
+}

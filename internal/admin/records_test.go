@@ -568,3 +568,25 @@ func TestPublicInsightsPage(t *testing.T) {
 		t.Fatal("admin badge")
 	}
 }
+
+// A customer's "needs a look" shows the automatic Insights result of their zone.
+func TestOverviewInsightsProblems(t *testing.T) {
+	h, st := newHandler(t, mkConfig(t, ""))
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	st.SnapshotPut("example.com", 1, "example.com. 60 IN SOA ns. h. 1 1 2 3 4\nexample.com. 60 IN MX 10 mx.example.com.\n", 50)
+	st.ZoneInsightPut(store.ZoneInsight{Zone: "example.com", CheckedAt: time.Now(), Errors: 1,
+		Problems: `[{"group":"Parent & nameservers","state":"err","title":"NS at the zone vs the parent","detail":"the parent lists ns3.example.net","fix":"add example.com. NS ns3.example.net."}]`})
+	admin := service.Actor{User: "admin", Role: service.RoleAdmin}
+	h.svc.UserAdd(admin, "ann", "annpass1234", service.RoleUser)
+	h.svc.Grant(admin, "ann", "example.com")
+	page := do(h, "GET", "/", "127.0.0.1:1", nil, loginAs(t, h, "ann", "annpass1234")).Body.String()
+	for _, want := range []string{"example.com: NS at the zone vs the parent", "fix: add example.com. NS ns3.example.net.", `href="/insights?d=example.com"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("overview lacks %s", want)
+		}
+	}
+	if strings.Contains(page, "receives mail but has no SPF") {
+		t.Error("the snapshot's mail checks should give way to the Insights result")
+	}
+}
