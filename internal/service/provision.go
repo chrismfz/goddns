@@ -92,6 +92,9 @@ func (s *Service) Provision(a Actor, login, pass, client, domain string, dry boo
 	exists := false
 	for _, z := range inv.UserZones() {
 		zn := NormZone(z.Name)
+		if zn == "" || z.Type == "hint" {
+			continue // the root hints ("."): everything is "inside" them
+		}
 		switch {
 		case zn == zone:
 			exists = true
