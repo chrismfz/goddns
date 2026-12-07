@@ -133,6 +133,14 @@ func TestProvisionRefusals(t *testing.T) {
 	if _, ok, _ := s.store.ProvisionOwner("dee"); ok {
 		t.Fatal("tag survived the login")
 	}
+	// a leftover tag (crash between tag and login) doesn't block the order
+	s.store.ProvisionOwnerPut("eve", "whmcs:8")
+	if res, err := s.Provision(who, "eve", provPass, "whmcs:9", "eve.gr", false); err != nil || !res.LoginCreated {
+		t.Fatalf("stale tag: %+v %v", res, err)
+	}
+	if c, _, _ := s.store.ProvisionOwner("eve"); c != "whmcs:9" {
+		t.Fatalf("tag: %q", c)
+	}
 }
 
 // A zone its own checks refuse leaves no login behind.

@@ -150,6 +150,23 @@ function mydns_client_login(array $params)
     }
 }
 
+/**
+ * The domain in ASCII (an IDN as xn--…, as goddns and the DNS want it),
+ * lower case; '' when empty, false when it can't be converted.
+ */
+function mydns_ascii_domain($d)
+{
+    $d = strtolower(trim((string) $d));
+    if ($d === '' || !preg_match('/[^\x20-\x7e]/', $d)) {
+        return $d;
+    }
+    if (!function_exists('idn_to_ascii')) {
+        return false;
+    }
+    $a = idn_to_ascii($d, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+    return ($a === false || $a === '') ? false : strtolower($a);
+}
+
 /** Store the login on the service (after a success only). */
 function mydns_store_login(array $params, $login)
 {
@@ -198,9 +215,12 @@ function mydns_TestConnection(array $params)
 function mydns_CreateAccount(array $params)
 {
     try {
-        $domain = strtolower(mydns_param($params, 'domain'));
+        $domain = mydns_ascii_domain(mydns_param($params, 'domain'));
         if ($domain === '') {
             return 'mydns: the service has no domain — the product must require one';
+        }
+        if ($domain === false) {
+            return 'mydns: the domain is not ASCII and could not be converted (PHP intl / idn_to_ascii missing?)';
         }
         $login = mydns_client_login($params);
         $reused = $login !== '';
@@ -251,7 +271,10 @@ function mydns_ClientArea(array $params)
         return array();
     }
     $panel = mydns_panel_url($params);
-    $domain = strtolower(mydns_param($params, 'domain'));
+    $domain = mydns_ascii_domain(mydns_param($params, 'domain'));
+    if ($domain === false) {
+        $domain = strtolower(mydns_param($params, 'domain'));
+    }
     return array(
         'tabOverviewReplacementTemplate' => 'templates/overview.tpl',
         'templateVariables' => array(
