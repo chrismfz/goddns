@@ -229,6 +229,13 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.serveSecurity(w, r, peerStr)
 		return
 	}
+	// Insights without signing in, when [insights] public is on.
+	if r.URL.Path == "/insights" && !h.auth.IsAuthenticated(r) {
+		if public, _ := h.svc.InsightsPublic(); public {
+			h.handlePublicInsights(w, r)
+			return
+		}
+	}
 	// Not signed in: always the login page (goauth's own Require answers
 	// 401 to a non-browser request; this UI is browser-only).
 	if !h.auth.IsAuthenticated(r) {

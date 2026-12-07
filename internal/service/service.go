@@ -143,6 +143,22 @@ func invalid(format string, a ...any) error { return &InvalidError{Msg: fmt.Spri
 
 func missing(msg string) error { return &InvalidError{Msg: msg, Missing: true} }
 
+// RateLimitError: the caller has used up a quota (public Insights); try
+// later. Front-ends map it to 429.
+type RateLimitError struct{ Msg string }
+
+func (e *RateLimitError) Error() string { return e.Msg }
+
+func rateLimited(format string, a ...any) error {
+	return &RateLimitError{Msg: fmt.Sprintf(format, a...)}
+}
+
+// IsRateLimited reports whether err is (or wraps) a RateLimitError.
+func IsRateLimited(err error) bool {
+	var re *RateLimitError
+	return errors.As(err, &re)
+}
+
 func noChange(format string, a ...any) error {
 	return &InvalidError{Msg: fmt.Sprintf(format, a...), NoChange: true}
 }

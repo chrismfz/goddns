@@ -33,46 +33,49 @@ const (
 
 // Check is one line of the report.
 type Check struct {
-	Group  string // "Parent & nameservers", "SOA", "Mail", "CAA & DNSSEC", "Web"
-	State  State
-	Title  string
-	Detail string
-	Fix    string // what to change, when there is something to change
+	Group  string `json:"group"` // "Parent & nameservers", "SOA", "Mail", "CAA & DNSSEC", "Web"
+	State  State  `json:"state"`
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix"` // what to change, when there is something to change
 }
 
 // Cert is what one port's TLS handshake showed.
 type Cert struct {
-	Host      string
-	Port      int
-	Label     string // "Web", "Mail (STARTTLS)", …
-	State     State
-	Issuer    string
-	Trusted   bool   // verifies against the system roots, for Host
-	Chain     string // "complete", "incomplete (intermediate missing)", "self-signed", …
-	NameOK    bool
-	TLS       string // "TLS 1.3"
-	NotBefore time.Time
-	NotAfter  time.Time
-	DaysLeft  int
-	Names     []string
-	Note      string
+	Host      string    `json:"host"`
+	Port      int       `json:"port"`
+	Label     string    `json:"label"` // "Web", "Mail (STARTTLS)", …
+	State     State     `json:"state"`
+	Issuer    string    `json:"issuer"`
+	Trusted   bool      `json:"trusted"` // verifies against the system roots, for Host
+	Chain     string    `json:"chain"`   // "complete", "incomplete (intermediate missing)", "self-signed", …
+	NameOK    bool      `json:"name_ok"`
+	TLS       string    `json:"tls"` // "TLS 1.3"
+	NotBefore time.Time `json:"not_before"`
+	NotAfter  time.Time `json:"not_after"`
+	DaysLeft  int       `json:"days_left"`
+	Names     []string  `json:"names"`
+	Note      string    `json:"note"`
 }
 
 // Group is the checks of one section, in report order.
 type Group struct {
-	Name             string
-	Checks           []Check
-	Errors, Warnings int
+	Name     string  `json:"name"`
+	Checks   []Check `json:"checks"`
+	Errors   int     `json:"errors"`
+	Warnings int     `json:"warnings"`
 }
 
 // Report is everything Run found.
 type Report struct {
-	Domain                   string
-	At                       time.Time
-	Groups                   []Group
-	Certs                    []Cert
-	Errors, Warnings, Passed int
-	Total                    int
+	Domain   string    `json:"domain"`
+	At       time.Time `json:"at"`
+	Groups   []Group   `json:"groups"`
+	Certs    []Cert    `json:"certs"`
+	Errors   int       `json:"errors"`
+	Warnings int       `json:"warnings"`
+	Passed   int       `json:"passed"`
+	Total    int       `json:"total"`
 }
 
 // Checker runs the checks. The zero value isn't usable: New sets the real

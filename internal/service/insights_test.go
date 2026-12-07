@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -118,6 +119,44 @@ func TestInsightsPanicReleases(t *testing.T) {
 		t.Fatal("a request after a panicked check hangs")
 	}
 	if runs != 1 {
+		t.Fatalf("runs: %d", runs)
+	}
+}
+
+// Public checks: only with [insights] public; each new check counts against
+// the address's hourly quota (an IPv6 /64 as one) and the total; a cached
+// report is free; "served here" is never said.
+func TestPublicInsights(t *testing.T) {
+	s, _, _, _ := newSvc(t, "")
+	runs := 0
+	s.Checker = offline(&runs)
+	inv := &named.Inventory{Zones: []named.Zone{{Name: "example.com", Type: "master", Path: "/x/a"}}}
+	s.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
+	ip := net.ParseIP("203.0.113.7")
+	if _, err := s.PublicInsights(ip, "example.com"); !IsForbidden(err) {
+		t.Fatalf("public off: %v", err)
+	}
+	cfg := s.cfg()
+	cfg.Insights.Public, cfg.Insights.PerHour, cfg.Insights.TotalPerHour = true, 2, 3
+	if r, err := s.PublicInsights(ip, "example.com"); err != nil || r.ServedHere != "" {
+		t.Fatalf("first: %+v %v", r, err)
+	}
+	if _, err := s.PublicInsights(ip, "example.com"); err != nil { // cached
+		t.Fatal(err)
+	}
+	if _, err := s.PublicInsights(ip, "example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PublicInsights(ip, "example.net"); !IsRateLimited(err) {
+		t.Fatalf("over the address quota: %v", err)
+	}
+	// two addresses in one IPv6 /64 share a quota
+	a, b := net.ParseIP("2001:db8:1:2::1"), net.ParseIP("2001:db8:1:2::99")
+	s.PublicInsights(a, "example.info")
+	if _, err := s.PublicInsights(b, "example.biz"); !IsRateLimited(err) || !strings.Contains(err.Error(), "too many checks") {
+		t.Fatalf("the total (3) is used up: %v", err)
+	}
+	if runs != 3 {
 		t.Fatalf("runs: %d", runs)
 	}
 }
