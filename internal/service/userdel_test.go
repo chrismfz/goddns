@@ -124,3 +124,81 @@ func TestUserDelPurgesEverySpelling(t *testing.T) {
 		t.Fatalf("the new bob inherited records: %+v", recs)
 	}
 }
+
+// purgeTwice is a Store whose second PurgeUser first runs before (a
+// request that wrote meanwhile) and then fails if fail is set.
+type purgeTwice struct {
+	Store
+	calls  int
+	before func()
+	fail   bool
+}
+
+func (p *purgeTwice) PurgeUser(name string) error {
+	p.calls++
+	if p.calls == 2 {
+		p.before()
+		if p.fail {
+			return errors.New("disk I/O error")
+		}
+	}
+	return p.Store.PurgeUser(name)
+}
+
+// A record a request wrote after the first purge is caught by the second
+// one; if that fails, deleting the (now gone) name again clears it.
+func TestUserDelRepurgesAfterTheLogin(t *testing.T) {
+	s, st, lines, _ := newSvc(t, "")
+	if err := s.UserAdd(who, "dee", "deepass123", RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	// the second purge sees the late record (it works this time)
+	late := func() { st.AddFor("dee", "late.example.com", "example.com", 60) }
+	s.store = &purgeTwice{Store: st, before: late}
+	if err := s.UserDel(who, "dee"); err != nil {
+		t.Fatal(err)
+	}
+	if recs, _ := st.List(); len(recs) != 0 {
+		t.Fatalf("a late record survived: %+v", recs)
+	}
+
+	// the second purge fails: the delete reports it, a retry clears it
+	if err := s.UserAdd(who, "eve", "evepass123", RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	s.store = &purgeTwice{Store: st, fail: true, before: func() { st.AddFor("eve", "late.example.com", "example.com", 60) }}
+	if err := s.UserDel(who, "eve"); err == nil || !strings.Contains(err.Error(), "again") {
+		t.Fatalf("failed re-purge: %v", err)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "user-del-incomplete name=eve step=repurge") {
+		t.Fatalf("not audited: %v", *lines)
+	}
+	s.store = st
+	if err := s.UserDel(who, "eve"); !IsInvalid(err) {
+		t.Fatalf("delete of a gone login: %v", err)
+	}
+	if recs, _ := st.List(); len(recs) != 0 {
+		t.Fatalf("leftover survived the retry: %+v", recs)
+	}
+}
+
+// A grant is stored only while its login exists, under the login's own
+// spelling: one for a login deleted meanwhile is refused, not left behind.
+func TestGrantNeedsTheLogin(t *testing.T) {
+	s, st, _, _ := newSvc(t, "")
+	if err := s.Accounts.Create("Bob", "bobpass1234", RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := s.grantToLogin("bob", "example.com"); err != nil || name != "Bob" {
+		t.Fatalf("grant: %q %v", name, err)
+	}
+	if err := s.UserDel(who, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.grantToLogin("bob", "example.com"); !IsInvalid(err) {
+		t.Fatalf("grant to a deleted login: %v", err)
+	}
+	if all, _ := st.GrantsAll(); len(all) != 0 {
+		t.Fatalf("grants: %v", all)
+	}
+}

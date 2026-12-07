@@ -360,6 +360,9 @@ func (s *Service) UserDel(a Actor, name string) error {
 	defer userMu.Unlock()
 	u, err := s.account(name)
 	if err != nil {
+		if IsInvalid(err) { // no such login: still clear what a half-done delete left
+			s.purgeLeftovers(a, strings.TrimSpace(name))
+		}
 		return err
 	}
 	if err := s.guardAdminLoss(a, u, "delete"); err != nil {
@@ -383,8 +386,27 @@ func (s *Service) UserDel(a Actor, name string) error {
 		s.Audit(a, "user-del-incomplete name=%s step=login err=%q", u.Name, err.Error())
 		return fmt.Errorf("user %q: its grants, DDNS records and API tokens were removed, but deleting the login failed (run the delete again): %w", u.Name, err)
 	}
+	// once more: a request the login started before it was disabled may
+	// have written a record or token after the first purge
+	if err := s.store.PurgeUser(u.Name); err != nil {
+		s.Audit(a, "user-del-incomplete name=%s step=repurge err=%q", u.Name, err.Error())
+		return fmt.Errorf("user %q deleted, but clearing what it added meanwhile failed (delete %q again to retry): %w", u.Name, u.Name, err)
+	}
 	s.Audit(a, "user-del name=%s", u.Name)
 	return nil
+}
+
+// purgeLeftovers clears goddns.db rows kept for a name goauth has no login
+// for (a delete whose last purge failed). Nothing in them is usable — a
+// token's owner is resolved in goauth — but a later login of that name
+// would inherit them.
+func (s *Service) purgeLeftovers(a Actor, name string) {
+	if name == "" {
+		return
+	}
+	if err := s.store.PurgeUser(name); err != nil {
+		s.Audit(a, "user-del-incomplete name=%s step=leftovers err=%q", auditSafe(name), err.Error())
+	}
 }
 
 // ChangeOwnPassword lets any login change its own password after proving the
