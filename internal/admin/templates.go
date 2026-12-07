@@ -36,7 +36,7 @@ const (
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs, "ignoreKey": service.IgnoreKey}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
-	for _, p := range []string{ddnsPages, proxyPages, statsPages, historyPages, insightsPages} {
+	for _, p := range []string{ddnsPages, proxyPages, statsPages, historyPages, insightsPages, zoneImportPages} {
 		template.Must(tmpls.Parse(p))
 	}
 }
@@ -291,6 +291,7 @@ read-only view, add it to the named group:<br>
 <label>NS</label> <input name="ns" value="{{.ZoneNS}}" placeholder="ns1.example.com, ns2.example.com" size="34">
 {{if .Assignable}}<label>assign to</label> <select name="assign"><option value="">—</option>{{range .Assignable}}<option>{{.}}</option>{{end}}</select>{{end}}
 <button type="submit">create…</button>
+ <a href="/zones/import" style="margin-left:.6rem">or from a zone file (cPanel, BIND) →</a>
 <div class="muted" style="font-size:.72rem;margin-top:.4rem">A static master zone in <code>{{.ManagedInclude}}</code> (include it once from named.conf). You see the file and what it changes before it is created; zones defined elsewhere in named.conf are never created or deleted here. For a reverse zone give the prefix (<code>192.0.2.0/24</code>, <code>2001:db8:1::/48</code>): it becomes the in-addr.arpa / ip6.arpa name.</div>
 </form></div>{{end}}
 {{if and .Builtin (not .Restricted)}}<div class="muted" style="font-size:.72rem;margin-top:.3rem">(+ {{.Builtin}} built-in empty zones hidden; <code>goddns zones -all</code> on the CLI to show)</div>{{end}}
@@ -352,6 +353,8 @@ This page never edits BIND — it only reads.</div>
 </div>
 <div class="actions">
 <a class="btn ghost" href="/zone?name={{.Name}}&amp;history=1">History</a>
+<a class="btn ghost" href="/zone/export?name={{.Name}}">Export</a>
+{{if .Editable}}<a class="btn ghost" href="/zone/import?name={{.Name}}">Import…</a>{{end}}
 {{if .Editable}}<details class="menu"><summary class="btn">+ Add record</summary>
 <div class="menu-body">
 <div class="label">Record</div>
@@ -362,6 +365,7 @@ This page never edits BIND — it only reads.</div>
 </div>
 </div>
 
+{{if .Imported}}<div class="note" style="margin-bottom:16px">✓ Imported: {{.Imported}} record change{{if ne .Imported 1}}s{{end}} written. It's in the zone's history (Undo takes it back).{{if .Checked}} The nameservers on the right should show the new serial{{if not .Agree}} — not all of them do yet: they transfer it within a minute or two; <a href="/zone?name={{.Name}}&amp;check=1&amp;imported={{.Imported}}">check again</a>{{end}}.{{end}}</div>{{end}}
 <div class="layout">
 <section class="main-col" aria-label="Records">
 <form method="get" action="/zone" class="toolbar">

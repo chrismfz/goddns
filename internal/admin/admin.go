@@ -156,7 +156,7 @@ func (h *Handler) renderOpErr(w http.ResponseWriter, err error) {
 var userPaths = map[string]bool{
 	"/": true, "/account": true, "/account/apitoken": true,
 	// zone pages: the service scopes every one of these to the user's grants
-	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true,
+	"/zones": true, "/zone": true, "/zone/record": true, "/zone/record/form": true, "/ptr": true, "/zone/restore": true, "/zone/undo": true, "/zone/import": true, "/zone/export": true,
 	"/insights": true, "/insights/ignore": true,
 	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 }
@@ -318,6 +318,12 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleRestore(w, r, a)
 	case "/zone/undo":
 		h.handleUndo(w, r, a)
+	case "/zone/import":
+		h.handleZoneImport(w, r, a)
+	case "/zone/export":
+		h.handleZoneExport(w, r, a)
+	case "/zones/import":
+		h.handleZoneImportNew(w, r, a)
 	case "/passwd":
 		h.handlePasswd(w, r, a)
 	case "/insights":
@@ -610,6 +616,9 @@ func (h *Handler) handleZone(w http.ResponseWriter, r *http.Request, a service.A
 		data["NS"] = nsr
 		data["Agree"] = v.Agree
 		data["NoAuth"] = v.NoAuth
+	}
+	if n, err := strconv.Atoi(r.URL.Query().Get("imported")); err == nil {
+		data["Imported"] = n
 	}
 	render(w, zoneViewTmpl, data)
 }
