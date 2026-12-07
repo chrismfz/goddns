@@ -281,8 +281,8 @@ const zoneImportPages = `
 <div class="label">Create, then switch</div>
 <div class="imp-cols3">
 <div><b>This server</b><br><span class="muted">the zone <span class="mono">{{.Zone}}</span> is created ({{.R.Create.File}}, NS {{.NS}}), then the ticked records go in as one checked write. The import is in the zone's history.</span></div>
-<div><b>The public nameservers</b><br><span class="muted">while the domain is still on cPanel hosting, they keep answering with the cPanel copy (the cluster marks this one a duplicate), so edits here don't show outside yet. Check the copy here first: it is what they'll serve.</span></div>
-<div class="warnbox"><b>The old hosting</b><br><span class="muted">then terminate the cPanel account <b>without</b> "Keep DNS zones": its copy leaves the cluster and this one takes over. The zone page's nameserver check shows when they serve this zone's serial.</span></div>
+<div><b>The public nameservers</b><br><span class="muted">a domain new to us: they must transfer the zone from here (the zone page checks each one for its serial). A domain still on cPanel hosting: they keep answering with the cPanel copy (the cluster marks this one a duplicate), so edits here don't show outside yet — check the copy here first: it is what they'll serve.</span></div>
+<div class="warnbox"><b>The old hosting</b><br><span class="muted">moving off cPanel: terminate the account <b>without</b> "Keep DNS zones": its copy leaves the cluster and this one takes over. The zone page's nameserver check shows when they serve this zone's serial.</span></div>
 </div>
 {{if .R.Create.Parent}}<div class="note warn">This zone is inside <b>{{.R.Create.Parent}}</b>, served here too: its records under {{.Zone}} stop being answered.</div>{{end}}
 </section>{{end}}
