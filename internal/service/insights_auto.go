@@ -1,0 +1,141 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"time"
+
+	"github.com/chrismfz/goddns/internal/insights"
+	"github.com/chrismfz/goddns/internal/store"
+)
+
+// RunZoneInsights checks every zone served here every [insights] auto_hours
+// (0: off; read each round, so a reload applies), a pause between zones so
+// a round is a trickle, not a burst. The results feed "needs a look" and the
+// Insights cache. Blocks until ctx ends; serve runs it in a goroutine.
+func (s *Service) RunZoneInsights(ctx context.Context) {
+	if !sleepCtx(ctx, 2*time.Minute) { // let the daemon settle after a start
+		return
+	}
+	for {
+		every := time.Duration(s.cfg().Insights.AutoHours) * time.Hour
+		if every > 0 {
+			s.ZoneInsightsRound(ctx, 20*time.Second)
+		} else {
+			every = time.Hour // off: look again later, in case it's turned on
+		}
+		if !sleepCtx(ctx, every) {
+			return
+		}
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// ZoneInsightsRound checks each zone served here (the ones with a record
+// set of their own: masters, as the history keeps) once, stores what it found
+// wrong per zone, and forgets zones no longer served. It returns how many it
+// checked.
+func (s *Service) ZoneInsightsRound(ctx context.Context, pause time.Duration) int {
+	logf := s.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	cfg := s.cfg()
+	inv, err := s.inventory(cfg)
+	if err != nil {
+		logf("insights auto: zone list: %v", err)
+		return 0
+	}
+	served := map[string]bool{}
+	var zones []string
+	for _, z := range inv.UserZones() {
+		if n := NormZone(z.Name); hasHistory(z) && !served[n] {
+			served[n] = true
+			zones = append(zones, n)
+		}
+	}
+	ch := s.Checker
+	if ch == nil {
+		ch = func() *insights.Checker { return insights.New(server(cfg)) }
+	}
+	s.insightsOnce.Do(s.initInsights)
+	withErr, withWarn := 0, 0
+	for i, z := range zones {
+		if i > 0 && !sleepCtx(ctx, pause) {
+			return i
+		}
+		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		r := ch().Run(rctx, z)
+		cancel()
+		if ctx.Err() != nil {
+			return i
+		}
+		if r.Unreachable { // this host's network, not the zone: keep the last result
+			logf("insights auto: %s not checked (the DNS servers didn't answer); its last result stays", z)
+			continue
+		}
+		c := s.insights
+		c.mu.Lock()
+		c.m[z] = r // the page shows the same report
+		c.mu.Unlock()
+		probs, _ := json.Marshal(r.Problems())
+		if err := s.store.ZoneInsightPut(store.ZoneInsight{Zone: z, CheckedAt: r.At, Errors: r.Errors, Warnings: r.Warnings, Problems: string(probs)}); err != nil {
+			logf("insights auto: store %s: %v", z, err)
+		}
+		if r.Errors > 0 {
+			withErr++
+		} else if r.Warnings > 0 {
+			withWarn++
+		}
+	}
+	if len(zones) > 0 { // an empty list is more likely a hiccup than "nothing served"
+		if err := s.store.ZoneInsightsPrune(served); err != nil {
+			logf("insights auto: prune: %v", err)
+		}
+	}
+	logf("insights auto: %d zones checked, %d with errors, %d with warnings only", len(zones), withErr, withWarn)
+	return len(zones)
+}
+
+// ZoneProblems is what the latest automatic check found wrong in each of
+// zones: an entry (maybe empty) for every zone with a result younger than
+// maxAge. A zone without one is absent.
+func (s *Service) ZoneProblems(zones []string, maxAge time.Duration) map[string][]insights.Check {
+	all, err := s.store.ZoneInsights()
+	if err != nil {
+		return nil
+	}
+	out := map[string][]insights.Check{}
+	for _, z := range zones {
+		zi, ok := all[NormZone(z)]
+		if !ok || time.Since(zi.CheckedAt) > maxAge {
+			continue
+		}
+		var probs []insights.Check
+		if json.Unmarshal([]byte(zi.Problems), &probs) == nil {
+			out[NormZone(z)] = probs
+		}
+	}
+	return out
+}
+
+// ProblemsMaxAge: results older than this are too old to show (three
+// rounds missed, or the automatic checks turned off).
+func (s *Service) ProblemsMaxAge() time.Duration {
+	h := s.cfg().Insights.AutoHours
+	if h <= 0 {
+		return 0
+	}
+	return time.Duration(3*h) * time.Hour
+}

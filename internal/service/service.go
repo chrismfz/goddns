@@ -48,6 +48,9 @@ type Store interface {
 	DDNSChangesDaily(days int) (map[string]int64, error)
 	ZoneChangesDaily(days int) (map[string]int64, error)
 	RequestsDaily(days int) (map[string]int64, error)
+	ZoneInsightPut(z store.ZoneInsight) error
+	ZoneInsights() (map[string]store.ZoneInsight, error)
+	ZoneInsightsPrune(keep map[string]bool) error
 	SnapshotList(zone string, limit int) ([]store.Snapshot, error)
 	SnapshotByID(id int64) (store.Snapshot, bool, error)
 	SnapshotPut(zone string, serial uint32, content string, keep int) (int64, error)

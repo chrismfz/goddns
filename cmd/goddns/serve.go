@@ -175,6 +175,9 @@ func cmdServe(args []string) {
 	apiSvc.Accounts = acct
 	insightsState := service.NewInsightsState() // the page and the API share it
 	apiSvc.ShareInsights(insightsState)
+	// Automatic Insights checks of the zones served here ([insights]
+	// auto_hours), for "needs a look"; they fill the shared cache too.
+	go apiSvc.RunZoneInsights(context.Background())
 	if cfg.ProxyEnabled { // vhost endpoints only where the proxy (and so proxy.d/) is in use
 		apiSvc.ConfPath = *cfgPath
 		apiSvc.Reload = func() { _ = syscall.Kill(os.Getpid(), syscall.SIGHUP) }

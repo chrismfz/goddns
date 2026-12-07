@@ -50,7 +50,11 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request, a serv
 		rc[i] = zoneCardView{ZoneCard: c, Ago: agoText(c.Changed)}
 	}
 	data["Recent"] = rc
-	attention := service.Attention(cards, quiet)
+	names := make([]string, len(cards))
+	for i, c := range cards {
+		names[i] = c.Name
+	}
+	attention := service.Attention(cards, quiet, h.svc.ZoneProblems(names, h.svc.ProblemsMaxAge()))
 	data["Attention"] = attention
 
 	st, err := h.svc.Stats(a, cards, cardsErr)

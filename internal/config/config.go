@@ -188,6 +188,7 @@ type InsightsConfig struct {
 	PerHour      int      `toml:"per_hour"`       // public checks per client address per hour (a cached report is free); 0 = no public checks
 	TotalPerHour int      `toml:"total_per_hour"` // all public checks together per hour; 0 = no public checks
 	CORS         []string `toml:"cors"`           // origins whose pages may read /api/v1/insights (e.g. "https://myip.gr")
+	AutoHours    int      `toml:"auto_hours"`     // check every zone served here this often, for "needs a look"; 0 = off
 }
 
 // ProxyRule routes one public hostname to one internal upstream.
@@ -216,7 +217,7 @@ func defaults() Config {
 		NamedConf:       "/etc/named.conf",
 		HistoryInterval: 300,
 		HistoryKeep:     50,
-		Insights:        InsightsConfig{PerHour: 20, TotalPerHour: 300},
+		Insights:        InsightsConfig{PerHour: 20, TotalPerHour: 300, AutoHours: 6},
 		UpdateLog:       UpdateLogUpdates,
 		ManagedInclude:  "/etc/named/goddns-zones.conf",
 		ManagedZoneDir:  "/var/named",
@@ -423,8 +424,8 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	if c.Insights.PerHour < 0 || c.Insights.TotalPerHour < 0 {
-		return nil, fmt.Errorf("insights: per_hour and total_per_hour can't be negative")
+	if c.Insights.PerHour < 0 || c.Insights.TotalPerHour < 0 || c.Insights.AutoHours < 0 {
+		return nil, fmt.Errorf("insights: per_hour, total_per_hour and auto_hours can't be negative")
 	}
 	for _, o := range c.Insights.CORS {
 		if u, err := url.Parse(o); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
