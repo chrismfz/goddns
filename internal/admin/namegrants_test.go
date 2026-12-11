@@ -30,6 +30,12 @@ func TestNameGrantsUI(t *testing.T) {
 	if _, err := h.svc.VhostSet(adminActor, "nas.example", config.ProxyRule{Upstream: "http://10.0.0.5:80"}, true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := h.svc.VhostSet(adminActor, "parked.example", config.ProxyRule{Redirect: "https://www.example.org"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "assign", "name": "liakos", "kind": "proxy", "item": "parked.example"}, admin); rr.Code != http.StatusSeeOther {
+		t.Fatalf("assign redirect: %d", rr.Code)
+	}
 
 	for kind, item := range map[string]string{"ddns": "liakos.ddns.example", "proxy": "nas.example"} {
 		rr := do(h, "POST", "/users", "127.0.0.1:1", map[string]string{"csrf": csrf, "op": "assign", "name": "liakos", "kind": kind, "item": item}, admin)
@@ -59,7 +65,8 @@ func TestNameGrantsUI(t *testing.T) {
 	}
 
 	p := do(h, "GET", "/proxy", "127.0.0.1:1", nil, user).Body.String()
-	if !strings.Contains(p, "nas.example") || !strings.Contains(p, "Turn off") {
+	if !strings.Contains(p, "nas.example") || !strings.Contains(p, "Turn off") ||
+		!strings.Contains(p, "301 → https://www.example.org") || !strings.Contains(p, "anyone (redirect)") {
 		t.Fatalf("user proxy page:\n%s", p)
 	}
 	if rr := do(h, "POST", "/proxy/toggle", "127.0.0.1:1", map[string]string{"csrf": ucsrf, "host": "nas.example", "state": "off"}, user); rr.Code != http.StatusSeeOther {

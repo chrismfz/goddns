@@ -375,6 +375,7 @@ type myProxyRow struct {
 	Logins         int  // basic-auth logins
 	Managed        bool // goddns owns its fragment: can be switched off/on
 	Disabled       bool
+	Redirect       bool // a redirect host: open to anyone is the normal case
 	Week           int64
 }
 
@@ -405,7 +406,7 @@ func (h *Handler) renderMyProxy(w http.ResponseWriter, a service.Actor, code int
 			up = fmt.Sprintf("%d → %s", e.Rule.Code(), e.Rule.Redirect)
 		}
 		rows = append(rows, myProxyRow{Host: e.Host, Upstream: up, Allow: len(e.Rule.Allow),
-			Logins: len(e.Rule.BasicAuth), Managed: e.Managed, Disabled: e.Rule.Disabled, Week: week[key]})
+			Logins: len(e.Rule.BasicAuth), Managed: e.Managed, Disabled: e.Rule.Disabled, Redirect: e.Rule.Redirect != "", Week: week[key]})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Host < rows[j].Host })
 	renderStatus(w, code, myProxyTmpl, map[string]any{
@@ -444,7 +445,7 @@ const myProxyPage = `
 {{range .Rows}}<tr>
 <td class="mono">{{.Host}}</td>
 <td class="mono muted" title="only staff can change this">{{.Upstream}}</td>
-<td>{{if .Allow}}<span class="ok">IP ranges · {{.Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}</td>
+<td>{{if .Allow}}<span class="ok">IP ranges · {{.Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}{{if .Redirect}}<span class="muted">anyone (redirect)</span>{{else}}<span class="warn">▲ anyone</span>{{end}}{{end}}</td>
 <td>{{if .Disabled}}<span class="warn">● off</span>{{else}}<span class="ok">●</span> on{{end}}</td>
 <td style="text-align:right">{{.Week}}</td>
 <td class="acts" style="text-align:right;white-space:nowrap">{{if .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><input type="hidden" name="state" value="{{if .Disabled}}on{{else}}off{{end}}"><button class="ghost sm" type="submit" aria-label="Turn {{if .Disabled}}on{{else}}off{{end}} {{.Host}}">Turn {{if .Disabled}}on{{else}}off{{end}}</button></form>{{else}}<span class="muted" title="defined in the base config">ask us to switch it</span>{{end}}</td>
