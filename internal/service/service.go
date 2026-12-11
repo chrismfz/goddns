@@ -13,6 +13,7 @@
 package service
 
 import (
+	"context"
 	"sync"
 
 	"errors"
@@ -130,6 +131,9 @@ type Service struct {
 	// PublicNS is who answers for a domain on the internet (the DynDNS
 	// wizard); nil = a walk from the root servers. Tests stand one in.
 	PublicNS func(domain string) ([]string, error)
+	// LookupHost resolves a name's addresses (the proxy form's "does it
+	// point here?"); nil = the system resolver. Tests stand one in.
+	LookupHost func(ctx context.Context, name string) ([]string, error)
 	// ZoneRecords overrides how a zone's live records are read for
 	// CheckRecord (tests inject them); nil ⇒ AXFR from dns_server.
 	ZoneRecords func(cfg *config.Config, zone string) ([]dns.RR, error)

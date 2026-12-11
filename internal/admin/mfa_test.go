@@ -41,6 +41,7 @@ func mfaHandler(t *testing.T, requireMFA bool) *Handler {
 		[]byte("0123456789abcdef0123456789abcdef"), "test")
 	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil }        // never AXFR the live BIND
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil } // never the live named.conf
+	h.svc.LookupHost = fakeLookup                                                                 // never the real resolver
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}

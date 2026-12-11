@@ -83,7 +83,11 @@ func (s *Service) VhostSet(a Actor, host string, rule config.ProxyRule, apply bo
 	if _, err := ed.Set(host, rule); err != nil {
 		return nil, err
 	}
-	s.Audit(a, "vhost-%s host=%s upstream=%s disabled=%t", res.Action, res.Host, rule.Upstream, rule.Disabled)
+	if rule.Redirect != "" {
+		s.Audit(a, "vhost-%s host=%s redirect=%s code=%d keep_path=%t disabled=%t", res.Action, res.Host, rule.Redirect, rule.Code(), rule.KeepPath, rule.Disabled)
+	} else {
+		s.Audit(a, "vhost-%s host=%s upstream=%s disabled=%t", res.Action, res.Host, rule.Upstream, rule.Disabled)
+	}
 	if res.Action == "add" {
 		// a new host starts with no grants (one left by a hand removal of
 		// its fragment must not come back to life)

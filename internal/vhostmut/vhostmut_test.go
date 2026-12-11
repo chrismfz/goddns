@@ -334,3 +334,23 @@ func TestDisabledRoundTrips(t *testing.T) {
 		t.Fatalf("remove a disabled host: %v", err)
 	}
 }
+
+func TestRedirectRoundTrips(t *testing.T) {
+	e := newEditor(t, "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n")
+	r := config.ProxyRule{Redirect: " https://www.example.net ", RedirectCode: 302, KeepPath: true}
+	res, err := e.Set("parked.example.net", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Fragment, "upstream") || !strings.Contains(res.Fragment, `redirect        = "https://www.example.net"`) {
+		t.Fatalf("fragment:\n%s", res.Fragment)
+	}
+	cfg, err := config.Load(e.ConfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Proxy["parked.example.net"]
+	if got.Redirect != "https://www.example.net" || got.Code() != 302 || !got.KeepPath {
+		t.Fatalf("%+v", got)
+	}
+}

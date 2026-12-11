@@ -601,6 +601,10 @@ type vhostJSON struct {
 	Host           string   `json:"host,omitempty"`
 	Managed        bool     `json:"managed"`
 	Upstream       string   `json:"upstream"`
+	Redirect       string   `json:"redirect,omitempty"`      // a redirect host's target (then upstream is "")
+	RedirectCode   int      `json:"redirect_code,omitempty"` // 301 (default), 302, 307, 308
+	KeepPath       bool     `json:"keep_path,omitempty"`
+	Disabled       *bool    `json:"disabled,omitempty"` // PUT without it keeps the host's current state
 	UpstreamVerify bool     `json:"upstream_verify,omitempty"`
 	PreserveHost   bool     `json:"preserve_host,omitempty"`
 	BMCCompat      bool     `json:"bmc_compat,omitempty"`
@@ -611,8 +615,13 @@ type vhostJSON struct {
 }
 
 func (v vhostJSON) rule() config.ProxyRule {
-	return config.ProxyRule{Upstream: v.Upstream, UpstreamVerify: v.UpstreamVerify, PreserveHost: v.PreserveHost,
-		BMCCompat: v.BMCCompat, ConsolePorts: v.ConsolePorts, Allow: v.Allow, RateLimit: v.RateLimit, BasicAuth: v.BasicAuth}
+	r := config.ProxyRule{Upstream: v.Upstream, UpstreamVerify: v.UpstreamVerify, PreserveHost: v.PreserveHost,
+		BMCCompat: v.BMCCompat, ConsolePorts: v.ConsolePorts, Allow: v.Allow, RateLimit: v.RateLimit, BasicAuth: v.BasicAuth,
+		Redirect: v.Redirect, RedirectCode: v.RedirectCode, KeepPath: v.KeepPath}
+	if v.Disabled != nil {
+		r.Disabled = *v.Disabled
+	}
+	return r
 }
 
 func (h *Handler) vhosts(w http.ResponseWriter, r *http.Request, c ctxActor) {
@@ -624,9 +633,13 @@ func (h *Handler) vhosts(w http.ResponseWriter, r *http.Request, c ctxActor) {
 	out := make([]vhostJSON, 0, len(es))
 	for _, e := range es {
 		ru := e.Rule
-		out = append(out, vhostJSON{Host: e.Host, Managed: e.Managed, Upstream: ru.Upstream, UpstreamVerify: ru.UpstreamVerify,
+		v := vhostJSON{Host: e.Host, Managed: e.Managed, Upstream: ru.Upstream, UpstreamVerify: ru.UpstreamVerify,
 			PreserveHost: ru.PreserveHost, BMCCompat: ru.BMCCompat, ConsolePorts: ru.ConsolePorts, Allow: ru.Allow,
-			RateLimit: ru.RateLimit, BasicAuth: ru.BasicAuth})
+			RateLimit: ru.RateLimit, BasicAuth: ru.BasicAuth, Redirect: ru.Redirect, KeepPath: ru.KeepPath, Disabled: &ru.Disabled}
+		if ru.Redirect != "" {
+			v.RedirectCode = ru.Code()
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"vhosts": out})
 }
@@ -638,7 +651,14 @@ func (h *Handler) vhostSet(w http.ResponseWriter, r *http.Request, c ctxActor) {
 		return
 	}
 	dry := r.URL.Query().Get("dry_run") == "1"
-	res, err := h.svc.VhostSet(c.a, r.PathValue("host"), in.rule(), !dry)
+	rule := in.rule()
+	if in.Disabled == nil {
+		// as the CLI: changing a disabled host mustn't put it back online
+		if e, err := h.svc.VhostGet(c.a, r.PathValue("host")); err == nil {
+			rule.Disabled = e.Rule.Disabled
+		}
+	}
+	res, err := h.svc.VhostSet(c.a, r.PathValue("host"), rule, !dry)
 	if err != nil {
 		writeOpErr(w, c, err)
 		return

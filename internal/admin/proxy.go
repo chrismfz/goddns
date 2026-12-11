@@ -9,9 +9,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/proxy"
 	"github.com/chrismfz/goddns/internal/service"
+	"github.com/chrismfz/goddns/internal/tlsmgr"
 )
 
 const (
@@ -22,6 +25,12 @@ const (
 // proxyRow is one proxy host on the proxy page.
 type proxyRow struct {
 	Host, Upstream string
+	Redirect       string // a redirect host's target ("" = a proxy host)
+	Code           int    // its status
+	KeepPath       bool
+	Cert           string // the certificate column ("" = no column)
+	CertWarn       bool   // no certificate yet / not listed
+	CertTitle      string
 	Allow          []string
 	Logins         int
 	Rate           int
@@ -80,12 +89,16 @@ func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a serv
 			Host: host, Upstream: rule.Upstream, Allow: rule.Allow, Logins: len(rule.BasicAuth), Rate: rule.RateLimit,
 			BMC: rule.BMCCompat, Verify: rule.UpstreamVerify, Preserve: rule.PreserveHost, Console: joinInts(rule.ConsolePorts),
 			Managed: managed[key], Week: week[strings.ToLower(host)], Disabled: !served,
+			Redirect: rule.Redirect, Code: rule.Code(), KeepPath: rule.KeepPath,
+		}
+		if h.certStatus != nil && served {
+			row.Cert, row.CertWarn, row.CertTitle = certCell(h.certStatus(host))
 		}
 		if st, ok := now[strings.ToLower(host)]; ok {
 			row.Live, row.Active, row.SeenAgo = true, st.Active, agoText(st.LastSeen)
 			row.LiveReq, row.Live4xx, row.Live5xx, row.LiveOut = st.Requests, st.Status4xx, st.Status5xx, humanBytes(st.BytesOut)
 		}
-		if served && len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
+		if served && rule.Redirect == "" && len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
 			open++
 		}
 		rows = append(rows, row)
@@ -95,13 +108,44 @@ func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a serv
 	tun, terr := tunnelPlan(q.Get("target"), q.Get("port"), q.Get("other"), q.Get("jump"), q.Get("local"))
 	data := map[string]any{
 		"Version": h.version, "User": a.User, "Active": "proxy", "CSRF": h.csrfFor(a.User),
-		"ProxyOn": cfg.ProxyEnabled, "Edit": h.svc.VhostEditing(), "Rows": rows, "Open": open, "Notes": cfg.ProxyNotes,
+		"ProxyOn": cfg.ProxyEnabled, "Edit": h.svc.VhostEditing(), "Certs": h.certStatus != nil, "Codes": config.RedirectCodes, "Rows": rows, "Open": open, "Notes": cfg.ProxyNotes,
 		"Tunnel": tun, "Services": tunnelServices, "TunnelAsked": q.Get("target") != "",
 	}
 	if terr != nil {
 		data["TunnelErr"] = terr.Error()
 	}
 	render(w, proxyTmpl, data)
+}
+
+// certCell is a host's certificate on the proxy page: the label, whether it
+// needs a look, and a tooltip.
+func certCell(st tlsmgr.CertStatus) (string, bool, string) {
+	switch {
+	case st.Source == "file":
+		return "our certificate", false, "the wildcard file covers it" + until(st.NotAfter)
+	case st.Source == "acme" && time.Until(st.NotAfter) < 7*24*time.Hour:
+		// renewal runs from 30 days out: this close, it is failing
+		return "Let's Encrypt · " + st.Challenge, true, "expires" + until(st.NotAfter) + ": renewal is failing (does the name still point here?)"
+	case st.Source == "acme":
+		return "Let's Encrypt · " + st.Challenge, false, "valid" + until(st.NotAfter)
+	case !st.ACME:
+		return "none", true, "ACME is off (no acme_tsig_secret, or it failed at startup): no certificate is issued"
+	case !st.Listed:
+		return "none", true, "not on the certificate list"
+	case !st.RetryAt.IsZero():
+		return "waiting · retry " + st.RetryAt.Format("15:04"), true, "the last issuance failed (does the name point here?); the next try is after " +
+			st.RetryAt.Format("15:04") + ", or right after any change is saved"
+	case st.Challenge == "TLS-ALPN-01":
+		return "waiting", true, "issued on the first visit after the name points here (TLS-ALPN-01)"
+	}
+	return "waiting", true, "issued on the first visit (" + st.Challenge + ")"
+}
+
+func until(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return ", until " + t.Format("2006-01-02")
 }
 
 // tunnelService is a common service behind a tunnel, and how to connect to it
@@ -223,28 +267,29 @@ const proxyPages = `
 {{define "proxy"}}{{template "head" .}}{{template "topbar" .}}
 <main>
 <div class="page-head"><div>
-<h1>Proxy hosts</h1>
-<div class="muted">A web page on the inside network, served at a public name with our certificate, only to the people you allow.</div>
+<h1>Proxy hosts &amp; redirects</h1>
+<div class="muted">A web page on the inside network served at a public name, or a name (a parked domain) that sends its visitors on to another site.</div>
 </div>
-<div class="actions">{{if .Edit}}<a class="btn" href="#proxy-add">+ New proxy host</a>{{end}}</div></div>
+<div class="actions">{{if .Edit}}<a class="btn" href="#proxy-add">+ New host</a>{{end}}</div></div>
 {{range .Notes}}<div class="note warn" style="margin-bottom:16px">{{.}}</div>{{end}}
 {{if not .ProxyOn}}<div class="note warn" style="margin-bottom:16px">The proxy is off in goddns.conf (proxy_enabled), so these hosts are not served.</div>{{end}}
 {{if .Open}}<div class="note warn" style="margin-bottom:16px">{{.Open}} host{{if ne .Open 1}}s are{{else}} is{{end}} open to anyone (no IP ranges, no password). Fine for a public page; not for an admin UI or a BMC.</div>{{end}}
 
 <div class="tablebox"><table>
-<thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th><th scope="col">Who can open it</th><th scope="col">Mode</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col">Since goddns started</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+<thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th>{{if .Certs}}<th scope="col">Certificate</th>{{end}}<th scope="col">Who can open it</th><th scope="col">Mode</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col">Since goddns started</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
 {{range .Rows}}<tr>
 <td class="mono">{{.Host}}{{if .Disabled}} <span class="badge warn">disabled</span>{{end}}</td>
-<td class="mono muted" style="font-size:13px">{{.Upstream}}</td>
-<td>{{if .Disabled}}<span class="muted">nobody: not served</span>{{else}}{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}{{end}}</td>
-<td>{{if .BMC}}<span class="badge">BMC</span> {{end}}{{if .Console}}<span class="badge">console :{{.Console}}</span> {{end}}{{if .Verify}}<span class="badge">checks inside cert</span> {{end}}{{if .Preserve}}<span class="badge">keeps Host</span>{{end}}{{if not (or .BMC .Console .Verify .Preserve)}}<span class="muted">web</span>{{end}}</td>
+<td class="mono muted" style="font-size:13px">{{if .Redirect}}<span class="badge">{{.Code}}</span> {{.Redirect}}{{if .KeepPath}}<span class="muted">/…</span>{{end}}{{else}}{{.Upstream}}{{end}}</td>
+{{if $.Certs}}<td style="font-size:13px">{{if .Cert}}<span class="{{if .CertWarn}}warn{{else}}ok{{end}}" title="{{.CertTitle}}">{{.Cert}}</span>{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
+<td>{{if .Disabled}}<span class="muted">nobody: not served</span>{{else}}{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}{{if .Redirect}}<span class="muted">anyone (redirect)</span>{{else}}<span class="warn">▲ anyone</span>{{end}}{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}{{end}}</td>
+<td>{{if .Redirect}}<span class="badge">redirect</span>{{else}}{{if .BMC}}<span class="badge">BMC</span> {{end}}{{if .Console}}<span class="badge">console :{{.Console}}</span> {{end}}{{if .Verify}}<span class="badge">checks inside cert</span> {{end}}{{if .Preserve}}<span class="badge">keeps Host</span>{{end}}{{if not (or .BMC .Console .Verify .Preserve)}}<span class="muted">web</span>{{end}}{{end}}</td>
 <td style="text-align:right">{{.Week}}</td>
 <td class="muted" style="font-size:13px">{{if .Live}}{{if .Active}}<span class="ok">● {{.Active}} open</span>{{else}}last {{.SeenAgo}}{{end}}
 <div style="font-size:12px">{{.LiveReq}} req · {{.LiveOut}} out · 4xx {{.Live4xx}} · {{if .Live5xx}}<span class="warn">5xx {{.Live5xx}}</span>{{else}}5xx 0{{end}}</div>{{else}}—{{end}}</td>
 <td class="acts" style="white-space:nowrap;text-align:right">{{if and $.Edit .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="ghost sm" type="submit" aria-label="{{if .Disabled}}Enable{{else}}Disable{{end}} {{.Host}}">{{if .Disabled}}Enable{{else}}Disable{{end}}</button></form>
 <a class="btn ghost sm" href="/proxy/edit?host={{.Host}}">Edit</a>
 <form class="inline" method="post" action="/proxy/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="danger sm" type="submit" aria-label="Remove {{.Host}}">Remove</button></form>{{else if not .Managed}}<span class="muted" style="font-size:12px" title="defined in goddns.conf: edit it there">in goddns.conf</span>{{else}}<span class="muted" style="font-size:12px">read-only</span>{{end}}</td>
-</tr>{{else}}<tr><td colspan="7" class="muted">No proxy hosts yet.</td></tr>{{end}}
+</tr>{{else}}<tr><td colspan="{{if .Certs}}8{{else}}7{{end}}" class="muted">No proxy hosts yet.</td></tr>{{end}}
 </tbody></table></div>
 <p class="muted" style="font-size:12px;margin:8px 0 0">The 7 days are stored; the last column counts since goddns last started. Traffic by month is on <a href="/traffic">Traffic</a>.</p>
 
@@ -284,28 +329,40 @@ const proxyPages = `
 
 {{if .Edit}}<form method="post" action="/proxy/set" class="card" id="proxy-add" style="margin-top:28px;display:flex;flex-direction:column;gap:14px">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<h2 style="margin:0;font-size:18px">New proxy host</h2>
+<h2 style="margin:0;font-size:18px">New host</h2>
+<div class="row" role="radiogroup" aria-label="What this name does" style="align-items:center">
+<div class="check"><input type="radio" id="px-k-proxy" name="kind" value="proxy" checked><label for="px-k-proxy"><b>Proxy</b>: serve a web page from the inside network</label></div>
+<div class="check"><input type="radio" id="px-k-redir" name="kind" value="redirect"><label for="px-k-redir"><b>Redirect</b>: send visitors on to another address (a parked domain)</label></div>
+</div>
 <div class="row">
 <div style="flex:2 1 240px"><label for="px-host">Public name</label><input id="px-host" name="host" placeholder="grafana.internal.example.com" class="mono" style="width:100%"></div>
-<div style="flex:2 1 220px"><label for="px-up">Goes to (inside address)</label><input id="px-up" name="upstream" placeholder="http://10.0.0.30:3000" class="mono" style="width:100%"></div>
+<div style="flex:2 1 220px" data-kind="proxy"><label for="px-up">Goes to (inside address)</label><input id="px-up" name="upstream" placeholder="http://10.0.0.30:3000" class="mono" style="width:100%"></div>
+<div style="flex:2 1 220px" data-kind="redirect"><label for="px-rd">Send visitors to</label><input id="px-rd" name="redirect" placeholder="https://www.example.com" class="mono" style="width:100%"></div>
 </div>
+<div class="row" data-kind="redirect" style="align-items:center">
+<div style="flex:0 1 220px"><label for="px-code">Kind of redirect</label><select id="px-code" name="code" style="width:100%">{{range .Codes}}<option value="{{.}}">{{.}}{{if eq . 301}} · permanent{{else if eq . 302}} · temporary{{else if eq . 307}} · temporary, keeps the method{{else}} · permanent, keeps the method{{end}}</option>{{end}}</select></div>
+<div class="check"><input type="checkbox" id="px-keep" name="keep_path" value="1" checked><label for="px-keep">Keep the path and query (/shop?id=7 → target/shop?id=7)</label></div>
+</div>
+<div class="check"><input type="checkbox" id="px-www" name="also_www" value="1"><label for="px-www">Also the www name (www.&lt;public name&gt;, same settings)</label></div>
 <div class="row">
 <div style="flex:2 1 240px"><label for="px-allow">Who can open it: IP ranges</label><input id="px-allow" name="allow" placeholder="198.51.100.0/24, 2001:db8::/32" class="mono" style="width:100%"></div>
 <div style="flex:1 1 140px"><label for="px-au">…and/or a login</label><input id="px-au" name="auth_user" placeholder="user" autocomplete="off" style="width:100%"></div>
 <div style="flex:1 1 160px"><label for="px-ap">password</label><input id="px-ap" name="auth_pass" type="password" placeholder="stored as a hash" autocomplete="new-password" style="width:100%"></div>
 </div>
-<div class="muted" style="font-size:13px;margin-top:-6px">IP ranges for people on fixed addresses; a login for phones and changing addresses. Both empty = anyone.</div>
-<div class="row" style="align-items:center">
+<div class="muted" style="font-size:13px;margin-top:-6px">IP ranges for people on fixed addresses; a login for phones and changing addresses. Both empty = anyone (the usual for a redirect).</div>
+<div class="row" style="align-items:center" data-kind="proxy">
 <div class="check"><input type="checkbox" id="px-verify" name="verify" value="1"><label for="px-verify">Check the inside certificate</label></div>
 <div class="check"><input type="checkbox" id="px-pres" name="preserve" value="1"><label for="px-pres">Keep the public name (Host header)</label></div>
 <div class="check"><input type="checkbox" id="px-bmc" name="bmc" value="1"><label for="px-bmc">BMC mode (iDRAC / iLO)</label></div>
 <div style="flex:0 1 150px"><label for="px-cp">Console ports</label><input id="px-cp" name="console_ports" placeholder="5900" class="mono" style="width:100%"></div>
-<div style="flex:0 1 150px"><label for="px-rate">Limit, req/s per visitor</label><input id="px-rate" name="rate" type="number" value="0" style="width:100%"></div>
 </div>
-<div class="note warn">A console port (5900 for an iDRAC KVM) also needs the firewall opened for the people using it: staff add them to cfm.allow or cfm.dyndns. Ports are never opened to everyone.</div>
+<div style="flex:0 1 150px;max-width:200px"><label for="px-rate">Limit, req/s per visitor</label><input id="px-rate" name="rate" type="number" value="0" style="width:100%"></div>
+<div class="note warn" data-kind="proxy">A console port (5900 for an iDRAC KVM) also needs the firewall opened for the people using it: staff add them to cfm.allow or cfm.dyndns. Ports are never opened to everyone.</div>
+<div class="note" data-kind="redirect">The name must point here (an A / AAAA record to this server) for visitors to arrive. Its certificate comes from Let's Encrypt on the first visit after that: nothing else to set in DNS.</div>
 <div><button type="submit">Preview</button></div>
 <div class="muted" style="font-size:12px">goddns writes proxy.d/&lt;name&gt;.conf after the preview; hosts in goddns.conf stay read-only here.</div>
 </form>
+<script src="/static/proxykind.js"></script>
 {{else}}<div class="note" style="margin-top:28px">Proxy hosts are read-only here: goddns runs without a config path to write proxy.d fragments to. Edit goddns.conf (it is hot-reloaded).</div>{{end}}
 <p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
 </main></body></html>{{end}}
@@ -318,6 +375,7 @@ type myProxyRow struct {
 	Logins         int  // basic-auth logins
 	Managed        bool // goddns owns its fragment: can be switched off/on
 	Disabled       bool
+	Redirect       bool // a redirect host: open to anyone is the normal case
 	Week           int64
 }
 
@@ -343,8 +401,12 @@ func (h *Handler) renderMyProxy(w http.ResponseWriter, a service.Actor, code int
 	rows := make([]myProxyRow, 0, len(entries))
 	for _, e := range entries {
 		key := strings.TrimSuffix(strings.ToLower(e.Host), ".")
-		rows = append(rows, myProxyRow{Host: e.Host, Upstream: e.Rule.Upstream, Allow: len(e.Rule.Allow),
-			Logins: len(e.Rule.BasicAuth), Managed: e.Managed, Disabled: e.Rule.Disabled, Week: week[key]})
+		up := e.Rule.Upstream
+		if e.Rule.Redirect != "" {
+			up = fmt.Sprintf("%d → %s", e.Rule.Code(), e.Rule.Redirect)
+		}
+		rows = append(rows, myProxyRow{Host: e.Host, Upstream: up, Allow: len(e.Rule.Allow),
+			Logins: len(e.Rule.BasicAuth), Managed: e.Managed, Disabled: e.Rule.Disabled, Redirect: e.Rule.Redirect != "", Week: week[key]})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Host < rows[j].Host })
 	renderStatus(w, code, myProxyTmpl, map[string]any{
@@ -383,7 +445,7 @@ const myProxyPage = `
 {{range .Rows}}<tr>
 <td class="mono">{{.Host}}</td>
 <td class="mono muted" title="only staff can change this">{{.Upstream}}</td>
-<td>{{if .Allow}}<span class="ok">IP ranges · {{.Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}</td>
+<td>{{if .Allow}}<span class="ok">IP ranges · {{.Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}{{if .Redirect}}<span class="muted">anyone (redirect)</span>{{else}}<span class="warn">▲ anyone</span>{{end}}{{end}}</td>
 <td>{{if .Disabled}}<span class="warn">● off</span>{{else}}<span class="ok">●</span> on{{end}}</td>
 <td style="text-align:right">{{.Week}}</td>
 <td class="acts" style="text-align:right;white-space:nowrap">{{if .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><input type="hidden" name="state" value="{{if .Disabled}}on{{else}}off{{end}}"><button class="ghost sm" type="submit" aria-label="Turn {{if .Disabled}}on{{else}}off{{end}} {{.Host}}">Turn {{if .Disabled}}on{{else}}off{{end}}</button></form>{{else}}<span class="muted" title="defined in the base config">ask us to switch it</span>{{end}}</td>

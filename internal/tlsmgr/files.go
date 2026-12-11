@@ -111,3 +111,24 @@ func (c *Files) matching(name string, now time.Time) *tls.Certificate {
 	}
 	return c.cert
 }
+
+// covers reports whether the file cert names name, whatever its dates.
+func (c *Files) covers(name string) bool {
+	if name == "" {
+		return false
+	}
+	c.reloadIfStale()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.leaf != nil && c.leaf.VerifyHostname(name) == nil
+}
+
+// notAfter is the file cert's expiry (zero without a parsed leaf).
+func (c *Files) notAfter() time.Time {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.leaf == nil {
+		return time.Time{}
+	}
+	return c.leaf.NotAfter
+}

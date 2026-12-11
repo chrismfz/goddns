@@ -1,6 +1,7 @@
 package tlsmgr
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/caddyserver/certmagic"
 )
 
 // writeCert generates a self-signed cert for the given SANs and validity
@@ -220,5 +223,186 @@ func TestHybridAllowlistNormalisation(t *testing.T) {
 	}
 	if h.allowed("baz.myip.gr") {
 		t.Fatal("unexpected name allowed")
+	}
+}
+
+// A TLS-ALPN-01 validation hello (only "acme-tls/1") goes to ACME for a
+// listed name even when the file cert covers it, and is refused off-list.
+func TestHybridTLSALPNChallenge(t *testing.T) {
+	now := time.Now()
+	f := newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr")
+	fa := &fakeACME{cert: &tls.Certificate{}}
+	h := NewHybrid(f)
+	h.SetACME(fa)
+	h.SetAllowed([]string{"parked.example.net", "x.myip.gr"})
+	chal := func(n string) *tls.ClientHelloInfo {
+		return &tls.ClientHelloInfo{ServerName: n, SupportedProtos: []string{ACMETLS1}}
+	}
+	for _, n := range []string{"parked.example.net", "x.myip.gr"} {
+		if c, err := h.GetCertificate(chal(n)); err != nil || c != fa.cert {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if _, err := h.GetCertificate(chal("other.example.net")); err == nil {
+		t.Error("off-list challenge answered")
+	}
+	if len(fa.calls) != 2 {
+		t.Errorf("acme calls %v", fa.calls)
+	}
+	// a browser offering acme-tls/1 among others is a normal hello
+	if c, _ := h.GetCertificate(&tls.ClientHelloInfo{ServerName: "x.myip.gr", SupportedProtos: []string{"h2", ACMETLS1}}); c == fa.cert {
+		t.Error("normal hello treated as a challenge")
+	}
+}
+
+func TestHybridFileCoversAndStatus(t *testing.T) {
+	now := time.Now()
+	f := newFilesFor(t, now.Add(-48*time.Hour), now.Add(-time.Hour), "*.myip.gr") // expired
+	h := NewHybrid(f)
+	h.SetACME(&fakeACME{})
+	h.SetAllowed([]string{"a.myip.gr", "parked.example.net"})
+	if !h.FileCovers("A.myip.gr.") || h.FileCovers("parked.example.net") || h.FileCovers("a.b.myip.gr") {
+		t.Error("FileCovers")
+	}
+	// expired file, fake ACME without status: no source, listed
+	if st := h.Status("a.myip.gr"); st.Source != "" || !st.Listed {
+		t.Errorf("%+v", st)
+	}
+	if st := h.Status("nope.example.net"); st.Listed {
+		t.Errorf("%+v", st)
+	}
+	g := NewHybrid(newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr"))
+	if st := g.Status("a.myip.gr"); st.Source != "file" || st.NotAfter.IsZero() {
+		t.Errorf("%+v", st)
+	}
+}
+
+// Each name reaches exactly one issuer: the gate refuses the other's names
+// before any order is placed.
+func TestGatedIssuerAndChallenge(t *testing.T) {
+	ours := func(n string) bool { return n == "x.myip.gr" }
+	dns := gatedIssuer{ACMEIssuer: &certmagic.ACMEIssuer{}, accept: ours, what: "DNS-01"}
+	alpn := gatedIssuer{ACMEIssuer: &certmagic.ACMEIssuer{}, accept: func(n string) bool { return !ours(n) }, what: "TLS-ALPN-01"}
+	if err := dns.PreCheck(context.Background(), []string{"parked.example.net"}, false); err == nil {
+		t.Error("DNS-01 took a foreign name")
+	}
+	if err := alpn.PreCheck(context.Background(), []string{"x.myip.gr"}, false); err == nil {
+		t.Error("TLS-ALPN-01 took our name")
+	}
+	a := &ACME{useDNS01: ours}
+	if a.Challenge("x.myip.gr") != "DNS-01" || a.Challenge("parked.example.net") != "TLS-ALPN-01" {
+		t.Error("Challenge")
+	}
+	if (&ACME{}).Challenge("parked.example.net") != "DNS-01" {
+		t.Error("no split: DNS-01 for all")
+	}
+}
+
+// A failed issuance backs the name off (file cert meanwhile), doubling, and a
+// success clears it.
+func TestHybridIssuanceBackoff(t *testing.T) {
+	now := time.Now()
+	fa := &fakeACME{fail: true}
+	h := NewHybrid(newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr"))
+	h.SetACME(fa)
+	h.SetAllowed([]string{"parked.example.net"})
+	clock := now
+	h.now = func() time.Time { return clock }
+	try := func() { _, _ = h.GetCertificate(hello("parked.example.net")) }
+
+	try()
+	try() // within the backoff: no new attempt
+	if len(fa.calls) != 1 {
+		t.Fatalf("calls %v", fa.calls)
+	}
+	clock = clock.Add(backoffFirst + time.Second)
+	try()
+	if len(fa.calls) != 2 {
+		t.Fatalf("after backoff: %v", fa.calls)
+	}
+	clock = clock.Add(backoffFirst + time.Second) // the second wait is 2x
+	try()
+	if len(fa.calls) != 2 {
+		t.Fatalf("doubling: %v", fa.calls)
+	}
+	clock = clock.Add(backoffFirst)
+	fa.fail, fa.cert = false, &tls.Certificate{}
+	try()
+	if len(fa.calls) != 3 || h.inBackoff("parked.example.net") {
+		t.Fatalf("success: %v", fa.calls)
+	}
+	// TLS-ALPN challenge hellos are never held back by it
+	h.noteResult("parked.example.net", false)
+	if _, err := h.GetCertificate(&tls.ClientHelloInfo{ServerName: "parked.example.net", SupportedProtos: []string{ACMETLS1}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Degraded hybrid (no file cert): a backed-off listed name gets no second
+// order in the same handshake nor during the backoff; a reload clears it and
+// Status reports when the retry is.
+func TestHybridBackoffWithoutFiles(t *testing.T) {
+	fa := &fakeACME{fail: true}
+	h := NewHybrid(nil)
+	h.SetACME(fa)
+	h.SetAllowed([]string{"parked.example.net"})
+	if _, err := h.GetCertificate(hello("parked.example.net")); err == nil {
+		t.Fatal("no error")
+	}
+	if len(fa.calls) != 1 {
+		t.Fatalf("one handshake, calls %v", fa.calls)
+	}
+	_, _ = h.GetCertificate(hello("parked.example.net"))
+	if len(fa.calls) != 1 {
+		t.Fatalf("in backoff, calls %v", fa.calls)
+	}
+	if st := h.Status("parked.example.net"); st.RetryAt.IsZero() {
+		t.Errorf("no RetryAt: %+v", st)
+	}
+	// an off-list name still goes to certmagic (its gate refuses orders)
+	_, _ = h.GetCertificate(hello("other.example.net"))
+	if len(fa.calls) != 2 {
+		t.Fatalf("off-list, calls %v", fa.calls)
+	}
+	h.SetAllowed([]string{"parked.example.net"}) // a reload
+	if st := h.Status("parked.example.net"); !st.RetryAt.IsZero() {
+		t.Errorf("reload kept the backoff: %+v", st)
+	}
+	_, _ = h.GetCertificate(hello("parked.example.net"))
+	if len(fa.calls) != 3 {
+		t.Fatalf("after reload, calls %v", fa.calls)
+	}
+}
+
+// statusACME is a fake ACME source that can report a held certificate.
+type statusACME struct {
+	fakeACME
+	expiry time.Time
+}
+
+func (s *statusACME) Challenge(string) string { return "TLS-ALPN-01" }
+func (s *statusACME) Expiry(string) (time.Time, bool) {
+	return s.expiry, !s.expiry.IsZero()
+}
+func (s *statusACME) Holds(string) bool { return time.Now().Before(s.expiry) }
+
+// In backoff, a certificate ACME already holds is still served (no order is
+// placed for it); without one, ACME isn't asked.
+func TestHybridBackoffServesHeldCert(t *testing.T) {
+	now := time.Now()
+	sa := &statusACME{fakeACME: fakeACME{cert: &tls.Certificate{}}}
+	h := NewHybrid(newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr"))
+	h.SetACME(sa)
+	h.SetAllowed([]string{"parked.example.net"})
+	h.noteResult("parked.example.net", false)
+	if c, _ := h.GetCertificate(hello("parked.example.net")); c == sa.cert || len(sa.calls) != 0 {
+		t.Fatalf("in backoff without a cert: asked ACME %v", sa.calls)
+	}
+	sa.expiry = now.Add(80 * 24 * time.Hour) // the order finished after the handshake gave up
+	if c, _ := h.GetCertificate(hello("parked.example.net")); c != sa.cert {
+		t.Fatal("held cert not served during backoff")
+	}
+	if h.inBackoff("parked.example.net") {
+		t.Error("serving it didn't clear the backoff")
 	}
 }

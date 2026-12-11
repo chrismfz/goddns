@@ -110,6 +110,7 @@ func newHandler(t *testing.T, c *config.Config) (*Handler, *store.Store) {
 	h.svc.ZoneRecords = func(*config.Config, string) ([]dns.RR, error) { return nil, nil }        // never AXFR the live BIND
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return &named.Inventory{}, nil } // never the live named.conf
 	h.svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 0, false }            // nor SOA-query it
+	h.svc.LookupHost = fakeLookup                                                                 // never the real resolver
 	// The bootstrap admin every test signs in as (goauth, argon2id).
 	if err := h.svc.Accounts.Create("admin", "s3cretpass", accounts.RoleAdmin); err != nil {
 		t.Fatal(err)

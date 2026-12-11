@@ -32,6 +32,8 @@ import (
 	"github.com/chrismfz/goddns/internal/proxy"
 	"github.com/chrismfz/goddns/internal/service"
 	"github.com/chrismfz/goddns/internal/store"
+	"github.com/chrismfz/goddns/internal/tlsmgr"
+	"github.com/chrismfz/goddns/internal/vhostmut"
 	"github.com/chrismfz/goddns/internal/zonemgr"
 )
 
@@ -43,6 +45,9 @@ var loginJS []byte
 
 //go:embed static/security.js
 var securityJS []byte
+
+//go:embed static/proxykind.js
+var proxyKindJS []byte
 
 //go:embed static/goddns.css
 var goddnsCSS []byte
@@ -72,6 +77,9 @@ type Handler struct {
 	// proxyStats returns the live per-host traffic snapshot; nil ⇒ the proxy is
 	// off (or stats not wired) and the dashboard hides the traffic panel.
 	proxyStats func() []proxy.HostStat
+	// certStatus says how a host's certificate is served (tls_mode = hybrid);
+	// nil ⇒ the proxy page shows no certificate column.
+	certStatus func(string) tlsmgr.CertStatus
 }
 
 // New builds the admin UI over st (goddns.db) and auth (goauth: the logins,
@@ -93,6 +101,9 @@ func (h *Handler) Service() *service.Service { return h.svc }
 // SetProxyStats wires the live per-host proxy traffic counters into the
 // dashboard's "Proxy traffic" panel.
 func (h *Handler) SetProxyStats(fn func() []proxy.HostStat) { h.proxyStats = fn }
+
+// SetCertStatus wires the per-host certificate status into the proxy page.
+func (h *Handler) SetCertStatus(fn func(string) tlsmgr.CertStatus) { h.certStatus = fn }
 
 // ShareInsights makes the UI's Insights use st, shared with the API (one
 // cache, one set of public quotas per process).
@@ -223,6 +234,12 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(securityJS)
+		return
+	case "/static/proxykind.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(proxyKindJS)
 		return
 	case "/logout":
 		if h.auth.IsAuthenticated(r) {
@@ -1153,6 +1170,18 @@ func proxyRuleFromForm(r *http.Request) (string, config.ProxyRule, error) {
 		RateLimit:      rate,
 		Disabled:       r.FormValue("disabled") == "1",
 	}
+	if r.FormValue("kind") == "redirect" {
+		// a redirect host: the proxy-only settings don't apply (the form
+		// hides them; a stale value must not fail the validation)
+		code, _ := strconv.Atoi(r.FormValue("code"))
+		rule.Upstream, rule.UpstreamVerify, rule.PreserveHost, rule.BMCCompat, rule.ConsolePorts = "", false, false, false, nil
+		rule.Redirect = strings.TrimSpace(r.FormValue("redirect"))
+		rule.RedirectCode = code
+		rule.KeepPath = r.FormValue("keep_path") == "1"
+		if rule.Redirect == "" {
+			return host, rule, fmt.Errorf("a redirect host needs the address to send visitors to")
+		}
+	}
 	if pw := r.FormValue("auth_pass"); pw != "" {
 		u := strings.TrimSpace(r.FormValue("auth_user"))
 		switch {
@@ -1191,6 +1220,8 @@ func (h *Handler) handleProxyEdit(w http.ResponseWriter, r *http.Request, a serv
 		"Allow": strings.Join(e.Rule.Allow, ", "), "Auth": strings.Join(e.Rule.BasicAuth, "\n"),
 		"Rate": e.Rule.RateLimit, "Verify": e.Rule.UpstreamVerify, "Preserve": e.Rule.PreserveHost,
 		"BMC": e.Rule.BMCCompat, "Console": joinInts(e.Rule.ConsolePorts), "Disabled": e.Rule.Disabled,
+		"IsRedirect": e.Rule.Redirect != "", "Redirect": e.Rule.Redirect, "Code": e.Rule.Code(), "KeepPath": e.Rule.KeepPath,
+		"Codes": config.RedirectCodes,
 	})
 }
 
@@ -1222,25 +1253,82 @@ func (h *Handler) handleProxyToggle(w http.ResponseWriter, r *http.Request, a se
 	if !rule.Disabled {
 		verb = "Enable"
 	}
-	h.renderProxyConfirm(w, user, verb, res.Host, res.Fragment, rule)
+	h.renderProxyConfirm(w, user, verb, []*vhostmut.Result{res}, rule, false)
 }
 
-// renderProxyConfirm shows a vhost fragment before it is written; its form
-// re-posts the rule to /proxy/set with confirm=1.
-func (h *Handler) renderProxyConfirm(w http.ResponseWriter, user, action, host, fragment string, rule config.ProxyRule) {
+// renderProxyConfirm shows the vhost fragment(s) before they are written —
+// two with "also www" — with whether each name points here and how its
+// certificate will come; its form re-posts the rule to /proxy/set with
+// confirm=1.
+func (h *Handler) renderProxyConfirm(w http.ResponseWriter, user, action string, res []*vhostmut.Result, rule config.ProxyRule, www bool) {
+	type frag struct {
+		Host, Fragment, Cert string
+		Point                service.Pointing
+	}
+	var frags []frag
+	for _, r := range res {
+		f := frag{Host: r.Host, Fragment: r.Fragment}
+		if !rule.Disabled {
+			f.Point = h.svc.PointsHere(r.Host)
+		}
+		if h.certStatus != nil {
+			f.Cert = certPlan(h.certStatus(r.Host))
+		}
+		frags = append(frags, f)
+	}
 	render(w, proxyConfirmTmpl, map[string]any{
 		"Version": h.version, "User": user, "Active": "proxy", "CSRF": h.csrfFor(user),
-		"Action": action, "Host": host, "Fragment": fragment,
+		"Action": action, "Host": res[0].Host, "Frags": frags, "WWW": www,
 		"Upstream": rule.Upstream, "Allow": strings.Join(rule.Allow, ", "),
 		"Auth": strings.Join(rule.BasicAuth, "\n"), "Rate": rule.RateLimit,
 		"Verify": rule.UpstreamVerify, "Preserve": rule.PreserveHost,
 		"BMC": rule.BMCCompat, "Console": joinInts(rule.ConsolePorts), "Disabled": rule.Disabled,
+		"IsRedirect": rule.Redirect != "", "Redirect": rule.Redirect, "Code": rule.Code(), "KeepPath": rule.KeepPath,
 	})
+}
+
+// certPlan says, for the confirm page, how a name's certificate is or will
+// be served.
+func certPlan(st tlsmgr.CertStatus) string {
+	switch {
+	case st.Source == "file":
+		return "Our certificate covers it (the wildcard file)."
+	case st.Source == "" && !st.ACME:
+		return "ACME is off here, so none is issued: only names our certificate file covers work."
+	case st.Source == "acme":
+		return "Let's Encrypt certificate on hand (" + st.Challenge + "), valid until " + st.NotAfter.Format("2006-01-02") + "."
+	case st.Challenge == "TLS-ALPN-01":
+		return "Let's Encrypt issues it on the first visit after the name points here (TLS-ALPN-01, on port 443; nothing to add in DNS)."
+	case st.Challenge != "":
+		return "Let's Encrypt issues it on the first visit (" + st.Challenge + ")."
+	}
+	return ""
+}
+
+// redirectHost is the lowercased host of a redirect target ("" if unparsable).
+func redirectHost(target string) string {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+// wwwOf is the www name that "also www" adds for host ("" when host is a
+// www name already).
+func wwwOf(host string) string {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || strings.HasPrefix(host, "www.") {
+		return ""
+	}
+	return "www." + host
 }
 
 // handleProxySet creates/replaces a managed vhost. Two-phase like the record
 // editor: the first POST previews the rendered fragment, confirm=1 writes it
-// (CSRF-checked; the service audits and triggers an immediate reload).
+// (CSRF-checked; the service audits and triggers an immediate reload). "also
+// www" sets the same rule for www.<host>: both are previewed before either
+// is written.
 func (h *Handler) handleProxySet(w http.ResponseWriter, r *http.Request, a service.Actor) {
 	user := a.User
 	if r.Method != http.MethodPost || !h.csrfOK(user, r.FormValue("csrf")) || !h.svc.VhostEditing() {
@@ -1252,15 +1340,38 @@ func (h *Handler) handleProxySet(w http.ResponseWriter, r *http.Request, a servi
 		renderRecordErr(w, h.version, "%v", err)
 		return
 	}
-	apply := r.FormValue("confirm") == "1"
-	res, err := h.svc.VhostSet(a, host, rule, apply)
-	if err != nil {
-		renderRecordErr(w, h.version, "%v", err)
+	hosts := []string{host}
+	www := r.FormValue("also_www") == "1" && wwwOf(host) != ""
+	if www && rule.Redirect != "" && redirectHost(rule.Redirect) == wwwOf(host) {
+		// example.com → https://www.example.com: the www name is the target
+		// itself (a redirect there would loop), so "also www" adds nothing
+		www = false
+	}
+	if www {
+		hosts = append(hosts, wwwOf(host))
+	}
+	var res []*vhostmut.Result
+	for _, hn := range hosts {
+		p, err := h.svc.VhostSet(a, hn, rule, false)
+		if err != nil {
+			renderRecordErr(w, h.version, "%v", err)
+			return
+		}
+		res = append(res, p)
+	}
+	if r.FormValue("confirm") != "1" {
+		h.renderProxyConfirm(w, user, res[0].Action, res, rule, www)
 		return
 	}
-	if !apply {
-		h.renderProxyConfirm(w, user, res.Action, res.Host, res.Fragment, rule)
-		return
+	for i, hn := range hosts {
+		if _, err := h.svc.VhostSet(a, hn, rule, true); err != nil {
+			if i > 0 {
+				renderRecordErr(w, h.version, "%s is saved, but %s was not: %v", strings.Join(hosts[:i], ", "), hn, err)
+				return
+			}
+			renderRecordErr(w, h.version, "%v", err)
+			return
+		}
 	}
 	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
 }
