@@ -15,6 +15,9 @@ approval); it lands on the same login.
 - `POST /api/v1/provision` `{login, password, client, domain, dry_run}`:
   201 made, 200 a retry that finds both already in place, 409 the login or the
   zone is someone else's (never adopted). Audited `provision …`.
+- `POST /api/v1/provision/suspend` and `/unsuspend` `{login, client}`: the
+  client's own login off or on (the zones keep answering). This module
+  doesn't call them; MyCS's MyDns extension does.
 - The token needs only the `provision` scope (admin logins only). It can't
   delete, edit or read zones.
 

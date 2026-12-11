@@ -107,6 +107,8 @@ func (h *Handler) Mux() http.Handler {
 	route("DELETE /api/v1/users/{user}/names/{kind}/{name}", service.ScopeUsersAdmin, h.nameRevoke)
 	route("POST /api/v1/provision", service.ScopeProvision, h.provision, heavy)
 	route("POST /api/v1/sso", service.ScopeProvision, h.sso)
+	route("POST /api/v1/provision/suspend", service.ScopeProvision, h.provisionSuspend(true))
+	route("POST /api/v1/provision/unsuspend", service.ScopeProvision, h.provisionSuspend(false))
 	// Insights: any token; without one, only when [insights] public is on
 	insightsAuth := h.auth("", true, h.insights)
 	mux.HandleFunc("GET /api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
@@ -407,6 +409,29 @@ func (h *Handler) provision(w http.ResponseWriter, r *http.Request, c ctxActor) 
 	}
 	writeJSON(w, code, map[string]any{"login": res.Login, "zone": res.Zone, "login_created": res.LoginCreated,
 		"zone_created": res.ZoneCreated, "applied": !in.DryRun, "warning": res.Warning})
+}
+
+// provisionSuspend: POST /api/v1/provision/suspend|unsuspend {login,
+// client} — a billing system's suspended (or reactivated) service: the
+// client's own login switched off (or on). Its zones keep answering. 200
+// with changed false when it already was so; 409 for a login that isn't
+// that client's.
+func (h *Handler) provisionSuspend(suspend bool) func(http.ResponseWriter, *http.Request, ctxActor) {
+	return func(w http.ResponseWriter, r *http.Request, c ctxActor) {
+		var in struct {
+			Login  string `json:"login"`
+			Client string `json:"client"`
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		changed, err := h.svc.ProvisionSuspend(c.a, in.Login, in.Client, suspend)
+		if err != nil {
+			writeOpErr(w, c, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"login": strings.TrimSpace(in.Login), "suspended": suspend, "changed": changed})
+	}
 }
 
 // sso: POST /api/v1/sso {login, client} — a one-time sign-on link for a

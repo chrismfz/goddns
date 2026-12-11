@@ -286,6 +286,66 @@ func TestSSO(t *testing.T) {
 	}
 }
 
+func TestProvisionSuspend(t *testing.T) {
+	s, lines := provRig(t)
+	if _, err := s.Provision(who, "kim", provPass, "whmcs:842", "kim-shop.gr", false); err != nil {
+		t.Fatal(err)
+	}
+	*lines = nil
+	if ch, err := s.ProvisionSuspend(who, "kim", "whmcs:842", true); err != nil || !ch {
+		t.Fatalf("suspend: %t %v", ch, err)
+	}
+	if u, _ := s.account("kim"); u.Active {
+		t.Fatal("still active")
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "provision-suspend login=kim client=whmcs:842") {
+		t.Fatalf("audit: %v", *lines)
+	}
+	// the zone and its grant stay
+	if g, _ := s.store.GrantsFor("kim"); len(g) != 1 || g[0] != "kim-shop.gr" {
+		t.Fatalf("grant: %v", g)
+	}
+	// already so: no change, no error
+	if ch, err := s.ProvisionSuspend(who, "kim", "whmcs:842", true); err != nil || ch {
+		t.Fatalf("again: %t %v", ch, err)
+	}
+	if _, err := s.SSOIssue(who, "kim", "whmcs:842"); !IsInvalid(err) {
+		t.Fatalf("sso while suspended: %v", err)
+	}
+	// another customer, an unlinked login, an admin, an unknown one, a user caller: refused
+	if _, err := s.ProvisionSuspend(who, "kim", "whmcs:9", false); !IsConflict(err) {
+		t.Fatalf("other client: %v", err)
+	}
+	s.UserAdd(who, "ann", provPass, RoleUser)
+	if _, err := s.ProvisionSuspend(who, "ann", "whmcs:842", true); !IsConflict(err) {
+		t.Fatalf("unlinked: %v", err)
+	}
+	s.UserAdd(who, "boss", provPass, RoleAdmin)
+	s.store.ProvisionOwnerPut("boss", "whmcs:842")
+	if _, err := s.ProvisionSuspend(who, "boss", "whmcs:842", true); !IsConflict(err) {
+		t.Fatalf("admin: %v", err)
+	}
+	if u, _ := s.account("boss"); !u.Active {
+		t.Fatal("an admin was switched off")
+	}
+	if _, err := s.ProvisionSuspend(who, "nobody", "whmcs:842", true); !IsInvalid(err) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if _, err := s.ProvisionSuspend(who, "kim", "842", false); !IsInvalid(err) {
+		t.Fatalf("bad client: %v", err)
+	}
+	if _, err := s.ProvisionSuspend(Actor{User: "kim", Role: RoleUser}, "kim", "whmcs:842", false); !IsForbidden(err) {
+		t.Fatalf("user caller: %v", err)
+	}
+	// back on
+	if ch, err := s.ProvisionSuspend(who, "kim", "whmcs:842", false); err != nil || !ch {
+		t.Fatalf("unsuspend: %t %v", ch, err)
+	}
+	if u, _ := s.account("kim"); !u.Active {
+		t.Fatal("not active again")
+	}
+}
+
 // mfaAccounts reports one login as having two-factor on.
 type mfaAccounts struct {
 	Accounts
