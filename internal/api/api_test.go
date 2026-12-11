@@ -495,6 +495,23 @@ func TestAPIProvision(t *testing.T) {
 	if code, out := f.do(t, "POST", "/api/v1/sso", newTok("s2"), `{"login":"kim","client":"whmcs:9"}`); code != 409 {
 		t.Fatalf("sso other client: %d %v", code, out)
 	}
+	// a suspended service: the customer's login off, then on again; idempotent;
+	// never another customer's
+	if code, out := f.do(t, "POST", "/api/v1/provision/suspend", newTok("u1"), `{"login":"kim","client":"whmcs:842"}`); code != 200 || out["changed"] != true || out["suspended"] != true {
+		t.Fatalf("suspend: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/suspend", newTok("u2"), `{"login":"kim","client":"whmcs:842"}`); code != 200 || out["changed"] != false {
+		t.Fatalf("suspend again: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/sso", newTok("u3"), `{"login":"kim","client":"whmcs:842"}`); code != 400 {
+		t.Fatalf("sso while suspended: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/unsuspend", newTok("u4"), `{"login":"kim","client":"whmcs:9"}`); code != 409 {
+		t.Fatalf("unsuspend other client: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/unsuspend", newTok("u5"), `{"login":"kim","client":"whmcs:842"}`); code != 200 || out["changed"] != true || out["suspended"] != false {
+		t.Fatalf("unsuspend: %d %v", code, out)
+	}
 	// the provision scope reaches nothing else
 	tok := newTok("d")
 	if code, _ := f.do(t, "DELETE", "/api/v1/zones/kim.gr", tok, ""); code != 403 {

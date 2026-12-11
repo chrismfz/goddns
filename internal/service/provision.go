@@ -228,3 +228,49 @@ func (s *Service) ProvisionUnlink(a Actor, login string) error {
 	s.Audit(a, "provision-unlink login=%s was=%s", auditSafe(login), auditSafe(was))
 	return nil
 }
+
+// ProvisionSuspend switches a billing client's login off (suspend) or back
+// on (admin; the API's provision scope): a suspended service of the
+// billing system locks the customer out of the panel, the API and DynDNS
+// updates (their open sessions end), while every zone keeps answering —
+// an unpaid invoice never takes a site's DNS down. Only a user-role login
+// linked to this same client (made by Provision or linked by staff) is
+// touched, never an admin's or another customer's. Idempotent: changed
+// says whether the login's state moved. Deleting stays with staff.
+func (s *Service) ProvisionSuspend(a Actor, login, client string, suspend bool) (changed bool, err error) {
+	if err := s.requireAdmin(a); err != nil {
+		return false, err
+	}
+	login, client = strings.TrimSpace(login), strings.TrimSpace(client)
+	switch {
+	case login == "" || client == "":
+		return false, missing("login and client are required")
+	case !provisionClientRe.MatchString(client):
+		return false, invalid("client %q: use <system>:<id>, e.g. whmcs:842", client)
+	}
+	userMu.Lock()
+	defer userMu.Unlock()
+	u, err := s.account(login)
+	if err != nil {
+		return false, err
+	}
+	owner, ok, err := s.store.ProvisionOwner(u.Name)
+	if err != nil {
+		return false, err
+	}
+	if !ok || owner != client || u.Role != RoleUser {
+		return false, conflict("%s isn't %s's login — not touching it", u.Name, client)
+	}
+	if u.Active != suspend {
+		return false, nil // already so
+	}
+	if err := s.Accounts.SetActive(u.Name, !suspend); err != nil {
+		return false, err
+	}
+	verb := "provision-unsuspend"
+	if suspend {
+		verb = "provision-suspend"
+	}
+	s.Audit(a, "%s login=%s client=%s", verb, u.Name, auditSafe(client))
+	return true, nil
+}
