@@ -267,6 +267,8 @@ TLS-terminating reverse proxy — see below):
   A failed issuance backs the name off (10 minutes, doubling to 6 hours;
   the file cert is served meanwhile), so a listed name that doesn't point
   here yet can't burn Let's Encrypt's rate limits handshake after handshake.
+  Any config reload (saving a host in the UI) clears the backoffs; the proxy
+  page shows the next try.
 
   The proxy page shows each host's certificate (ours / Let's Encrypt with its
   challenge / waiting).

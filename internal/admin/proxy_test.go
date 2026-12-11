@@ -313,6 +313,7 @@ func TestCertCell(t *testing.T) {
 		{tlsmgr.CertStatus{Listed: true}, "none", true}, // ACME off
 		{tlsmgr.CertStatus{Listed: true, ACME: true, Challenge: "TLS-ALPN-01"}, "waiting", true},
 		{tlsmgr.CertStatus{ACME: true}, "none", true}, // not listed
+		{tlsmgr.CertStatus{Listed: true, ACME: true, Challenge: "TLS-ALPN-01", RetryAt: time.Date(2026, 12, 12, 9, 5, 0, 0, time.Local)}, "waiting · retry 09:05", true},
 	} {
 		got, warn, _ := certCell(c.st)
 		if got != c.want || warn != c.warn {

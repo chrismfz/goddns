@@ -337,3 +337,39 @@ func TestHybridIssuanceBackoff(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Degraded hybrid (no file cert): a backed-off listed name gets no second
+// order in the same handshake nor during the backoff; a reload clears it and
+// Status reports when the retry is.
+func TestHybridBackoffWithoutFiles(t *testing.T) {
+	fa := &fakeACME{fail: true}
+	h := NewHybrid(nil)
+	h.SetACME(fa)
+	h.SetAllowed([]string{"parked.example.net"})
+	if _, err := h.GetCertificate(hello("parked.example.net")); err == nil {
+		t.Fatal("no error")
+	}
+	if len(fa.calls) != 1 {
+		t.Fatalf("one handshake, calls %v", fa.calls)
+	}
+	_, _ = h.GetCertificate(hello("parked.example.net"))
+	if len(fa.calls) != 1 {
+		t.Fatalf("in backoff, calls %v", fa.calls)
+	}
+	if st := h.Status("parked.example.net"); st.RetryAt.IsZero() {
+		t.Errorf("no RetryAt: %+v", st)
+	}
+	// an off-list name still goes to certmagic (its gate refuses orders)
+	_, _ = h.GetCertificate(hello("other.example.net"))
+	if len(fa.calls) != 2 {
+		t.Fatalf("off-list, calls %v", fa.calls)
+	}
+	h.SetAllowed([]string{"parked.example.net"}) // a reload
+	if st := h.Status("parked.example.net"); !st.RetryAt.IsZero() {
+		t.Errorf("reload kept the backoff: %+v", st)
+	}
+	_, _ = h.GetCertificate(hello("parked.example.net"))
+	if len(fa.calls) != 3 {
+		t.Fatalf("after reload, calls %v", fa.calls)
+	}
+}

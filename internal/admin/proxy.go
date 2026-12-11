@@ -132,6 +132,9 @@ func certCell(st tlsmgr.CertStatus) (string, bool, string) {
 		return "none", true, "ACME is off (no acme_tsig_secret, or it failed at startup): no certificate is issued"
 	case !st.Listed:
 		return "none", true, "not on the certificate list"
+	case !st.RetryAt.IsZero():
+		return "waiting · retry " + st.RetryAt.Format("15:04"), true, "the last issuance failed (does the name point here?); the next try is after " +
+			st.RetryAt.Format("15:04") + ", or right after any change is saved"
 	case st.Challenge == "TLS-ALPN-01":
 		return "waiting", true, "issued on the first visit after the name points here (TLS-ALPN-01)"
 	}

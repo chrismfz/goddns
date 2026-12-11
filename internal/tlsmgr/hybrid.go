@@ -104,6 +104,11 @@ func (h *Hybrid) SetAllowed(names []string) {
 		}
 	}
 	h.allow.Store(&m)
+	// A config change (a host saved or re-saved in the UI, a reload) is the
+	// operator's "try again": forget the backoffs, one attempt per name.
+	h.mu.Lock()
+	h.failed = map[string]failState{}
+	h.mu.Unlock()
 }
 
 // Decide is the gate handed to ACME's on-demand solver: nil = allowed.
@@ -144,13 +149,15 @@ func (h *Hybrid) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	// 2. ACME on-demand, but only for names on the allowlist (the gate). The
 	//    allowlist check here mirrors Decide so an off-list name never even
 	//    reaches the solver.
-	if h.acme != nil && name != "" && h.allowed(name) && !h.inBackoff(name) {
+	held := h.acme != nil && name != "" && h.allowed(name)
+	if held && !h.inBackoff(name) {
 		if cert, err := h.acme.GetCertificate(hello); err == nil && cert != nil {
 			h.noteResult(name, true)
 			return cert, nil
 		} else if err != nil {
 			h.noteResult(name, false)
-			log.Printf("hybrid: ACME fallback for %q failed: %v (next try after a backoff)", name, err)
+			log.Printf("hybrid: ACME fallback for %q failed: %v (the last challenge's error; with TLS-ALPN-01 tried "+
+				"first, its reason is in the journal; next try after a backoff, or on the next config reload)", name, err)
 		}
 	}
 
@@ -160,8 +167,15 @@ func (h *Hybrid) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	if h.files != nil {
 		return h.files.GetCertificate(hello)
 	}
-	if h.acme != nil {
+	if h.acme != nil && !held {
+		// an off-list name: certmagic's gate refuses an order, it may still
+		// have a certificate to serve
 		return h.acme.GetCertificate(hello)
+	}
+	if held {
+		// a listed name ACME just failed for, or one in its backoff: never a
+		// second order in the same handshake
+		return nil, fmt.Errorf("hybrid: no certificate for %q yet (issuance failed; retrying after a backoff)", name)
 	}
 	return nil, fmt.Errorf("hybrid: no certificate source available for %q", name)
 }
@@ -188,6 +202,7 @@ type CertStatus struct {
 	NotAfter  time.Time // zero when there is no certificate yet
 	Listed    bool      // on the allowlist: a certificate may be issued for it
 	ACME      bool      // an ACME source is attached (without it nothing is ever issued)
+	RetryAt   time.Time // issuance failed: the next try is after this (zero = none pending)
 }
 
 // acmeInfo is what Status needs from the ACME source (the real *ACME has it;
@@ -201,6 +216,11 @@ type acmeInfo interface {
 func (h *Hybrid) Status(name string) CertStatus {
 	name = NormName(name)
 	st := CertStatus{Listed: h.allowed(name), ACME: h.acme != nil}
+	h.mu.Lock()
+	if f, ok := h.failed[name]; ok && h.now().Before(f.until) {
+		st.RetryAt = f.until
+	}
+	h.mu.Unlock()
 	if h.files != nil {
 		if c := h.files.matching(name, time.Now()); c != nil {
 			st.Source, st.NotAfter = "file", h.files.notAfter()
