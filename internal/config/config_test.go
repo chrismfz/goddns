@@ -772,6 +772,8 @@ keep_path = true
 		"redirect = \"https://www.example.net\"\nupstream = \"http://10.0.0.1\"",
 		"redirect = \"https://www.example.net\"\nredirect_code = 200",
 		"redirect = \"https://www.example.net\"\nbmc_compat = true",
+		"upstream = \"http://10.0.0.5\"\nkeep_path = true",
+		"upstream = \"http://10.0.0.5\"\nredirect_code = 302",
 	} {
 		if _, err := Load(write(t, "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n[proxy.\"parked.example.net\"]\n"+bad+"\n")); err == nil {
 			t.Errorf("accepted: %s", bad)

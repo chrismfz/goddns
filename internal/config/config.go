@@ -390,6 +390,8 @@ func Load(path string) (*Config, error) {
 				if err := CheckRedirect(h, rule); err != nil {
 					return nil, fmt.Errorf("proxy %q: %w", h, err)
 				}
+			} else if rule.RedirectCode != 0 || rule.KeepPath {
+				return nil, fmt.Errorf("proxy %q: redirect_code and keep_path are for redirect hosts (set redirect, not upstream)", h)
 			} else if u, err := url.Parse(rule.Upstream); err != nil || u.Host == "" || u.User != nil ||
 				(u.Scheme != "http" && u.Scheme != "https") {
 				return nil, fmt.Errorf("proxy %q: upstream must be http(s)://host[:port] (got %q)", h, rule.Upstream)

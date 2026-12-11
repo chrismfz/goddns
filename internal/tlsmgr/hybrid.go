@@ -62,6 +62,18 @@ func (h *Hybrid) inBackoff(name string) bool {
 	return ok && h.now().Before(f.until)
 }
 
+// acmeHolds reports whether ACME already has an in-date certificate for name
+// (cache or storage): serving it places no order, so the backoff doesn't
+// apply. An obtain can finish after the handshake that started it gave up.
+func (h *Hybrid) acmeHolds(name string) bool {
+	ai, ok := h.acme.(acmeInfo)
+	if !ok {
+		return false
+	}
+	na, ok := ai.Expiry(name)
+	return ok && h.now().Before(na)
+}
+
 // noteResult records an ACME attempt for name: a failure starts or doubles
 // its backoff, a success clears it.
 func (h *Hybrid) noteResult(name string, ok bool) {
@@ -150,7 +162,7 @@ func (h *Hybrid) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	//    allowlist check here mirrors Decide so an off-list name never even
 	//    reaches the solver.
 	held := h.acme != nil && name != "" && h.allowed(name)
-	if held && !h.inBackoff(name) {
+	if held && (!h.inBackoff(name) || h.acmeHolds(name)) {
 		if cert, err := h.acme.GetCertificate(hello); err == nil && cert != nil {
 			h.noteResult(name, true)
 			return cert, nil

@@ -373,3 +373,35 @@ func TestHybridBackoffWithoutFiles(t *testing.T) {
 		t.Fatalf("after reload, calls %v", fa.calls)
 	}
 }
+
+// statusACME is a fake ACME source that can report a held certificate.
+type statusACME struct {
+	fakeACME
+	expiry time.Time
+}
+
+func (s *statusACME) Challenge(string) string { return "TLS-ALPN-01" }
+func (s *statusACME) Expiry(string) (time.Time, bool) {
+	return s.expiry, !s.expiry.IsZero()
+}
+
+// In backoff, a certificate ACME already holds is still served (no order is
+// placed for it); without one, ACME isn't asked.
+func TestHybridBackoffServesHeldCert(t *testing.T) {
+	now := time.Now()
+	sa := &statusACME{fakeACME: fakeACME{cert: &tls.Certificate{}}}
+	h := NewHybrid(newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr"))
+	h.SetACME(sa)
+	h.SetAllowed([]string{"parked.example.net"})
+	h.noteResult("parked.example.net", false)
+	if c, _ := h.GetCertificate(hello("parked.example.net")); c == sa.cert || len(sa.calls) != 0 {
+		t.Fatalf("in backoff without a cert: asked ACME %v", sa.calls)
+	}
+	sa.expiry = now.Add(80 * 24 * time.Hour) // the order finished after the handshake gave up
+	if c, _ := h.GetCertificate(hello("parked.example.net")); c != sa.cert {
+		t.Fatal("held cert not served during backoff")
+	}
+	if h.inBackoff("parked.example.net") {
+		t.Error("serving it didn't clear the backoff")
+	}
+}
