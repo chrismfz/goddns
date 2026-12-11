@@ -62,6 +62,8 @@ type ACME struct {
 // gatedIssuer is one challenge's issuer, used only for the names its gate
 // accepts: certmagic tries the issuers in order and skips one whose PreCheck
 // fails, so each name gets exactly one challenge type and no wasted order.
+// The wrapper hides *ACMEIssuer from certmagic's type checks, so renewals in
+// this mode go without ARI's "replaces" hint (plain renewal windows instead).
 type gatedIssuer struct {
 	*certmagic.ACMEIssuer
 	accept func(name string) bool

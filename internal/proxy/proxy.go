@@ -491,7 +491,19 @@ func (p *Proxy) RedirectHandler(httpsPort string) http.Handler {
 		if rl.src.Redirect != "" && len(rl.allow) == 0 && len(rl.users) == 0 && rl.limit == nil {
 			// an open redirect host: straight to its target, no stop at
 			// https on the way (the gated ones go through ServeHTTP's checks)
-			rl.handler.ServeHTTP(w, r)
+			start := time.Now()
+			lw := &logWriter{ResponseWriter: w, stat: p.stats.host(host)}
+			lw.stat.requests.Add(1)
+			lw.stat.lastSeen.Store(start.Unix())
+			rl.handler.ServeHTTP(lw, r)
+			peer, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				peer = r.RemoteAddr
+			}
+			alog().Printf("proxy-access %s %s \"%s %s\" %d %dB %s", host, peer, r.Method, r.URL.RequestURI(),
+				lw.status, lw.bytes, time.Since(start).Round(time.Millisecond))
+			lw.stat.bytesOut.Add(lw.bytes)
+			lw.stat.note(lw.status)
 			return
 		}
 		target := "https://" + host

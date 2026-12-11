@@ -136,6 +136,7 @@ type CertStatus struct {
 	Challenge string    // for acme, or the one a first visit would use: DNS-01 / TLS-ALPN-01
 	NotAfter  time.Time // zero when there is no certificate yet
 	Listed    bool      // on the allowlist: a certificate may be issued for it
+	ACME      bool      // an ACME source is attached (without it nothing is ever issued)
 }
 
 // acmeInfo is what Status needs from the ACME source (the real *ACME has it;
@@ -148,7 +149,7 @@ type acmeInfo interface {
 // Status reports how name's certificate is served now.
 func (h *Hybrid) Status(name string) CertStatus {
 	name = NormName(name)
-	st := CertStatus{Listed: h.allowed(name)}
+	st := CertStatus{Listed: h.allowed(name), ACME: h.acme != nil}
 	if h.files != nil {
 		if c := h.files.matching(name, time.Now()); c != nil {
 			st.Source, st.NotAfter = "file", h.files.notAfter()

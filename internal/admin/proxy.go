@@ -123,8 +123,13 @@ func certCell(st tlsmgr.CertStatus) (string, bool, string) {
 	switch {
 	case st.Source == "file":
 		return "our certificate", false, "the wildcard file covers it" + until(st.NotAfter)
+	case st.Source == "acme" && time.Until(st.NotAfter) < 7*24*time.Hour:
+		// renewal runs from 30 days out: this close, it is failing
+		return "Let's Encrypt · " + st.Challenge, true, "expires" + until(st.NotAfter) + ": renewal is failing (does the name still point here?)"
 	case st.Source == "acme":
 		return "Let's Encrypt · " + st.Challenge, false, "valid" + until(st.NotAfter)
+	case !st.ACME:
+		return "none", true, "ACME is off (no acme_tsig_secret, or it failed at startup): no certificate is issued"
 	case !st.Listed:
 		return "none", true, "not on the certificate list"
 	case st.Challenge == "TLS-ALPN-01":

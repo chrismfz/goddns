@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/proxy"
@@ -204,7 +205,7 @@ func TestProxyRedirectWithWWW(t *testing.T) {
 	}
 	h.EnableVhostEditing(confPath, nil)
 	h.SetCertStatus(func(n string) tlsmgr.CertStatus {
-		return tlsmgr.CertStatus{Challenge: "TLS-ALPN-01", Listed: true}
+		return tlsmgr.CertStatus{Challenge: "TLS-ALPN-01", Listed: true, ACME: true}
 	})
 	cookie := login(t, h)
 	csrf := h.csrfFor("admin")
@@ -246,6 +247,13 @@ func TestProxyRedirectWithWWW(t *testing.T) {
 	if !strings.Contains(b, "points elsewhere (198.51.100.9)") || !strings.Contains(b, "not to this server (192.0.2.1)") {
 		t.Errorf("elsewhere: %s", b)
 	}
+	// apex → www of the same domain: "also www" is dropped (www is the target)
+	b = do(h, "POST", "/proxy/set", "127.0.0.1:1", map[string]string{"csrf": csrf, "kind": "redirect",
+		"host": "shop.here.example", "redirect": "https://www.shop.here.example", "also_www": "1"}, cookie).Body.String()
+	if !strings.Contains(b, `[proxy.&#34;shop.here.example&#34;]`) || strings.Contains(b, `[proxy.&#34;www.shop.here.example&#34;]`) ||
+		strings.Contains(b, "points back at") || strings.Contains(b, `name="also_www"`) {
+		t.Errorf("apex→www with also_www: %s", b)
+	}
 	// a redirect back to itself
 	b = do(h, "POST", "/proxy/set", "127.0.0.1:1", map[string]string{"csrf": csrf, "kind": "redirect",
 		"host": "loop.here.example", "redirect": "https://loop.here.example/x"}, cookie).Body.String()
@@ -270,7 +278,7 @@ allow = ["10.0.0.0/8"]
 		if n == "app.example.net" {
 			return tlsmgr.CertStatus{Source: "file", Listed: true}
 		}
-		return tlsmgr.CertStatus{Challenge: "TLS-ALPN-01", Listed: true}
+		return tlsmgr.CertStatus{Challenge: "TLS-ALPN-01", Listed: true, ACME: true}
 	})
 	confPath := filepath.Join(t.TempDir(), "goddns.conf")
 	if err := os.WriteFile(confPath, []byte(""), 0o640); err != nil {
@@ -283,6 +291,28 @@ allow = ["10.0.0.0/8"]
 		`<span class="badge">redirect</span>`, ">our certificate<", ">waiting<", `name="kind" value="redirect"`, "/static/proxykind.js"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("page lacks %s", want)
+		}
+	}
+}
+
+func TestCertCell(t *testing.T) {
+	soon := time.Now().Add(3 * 24 * time.Hour)
+	later := time.Now().Add(60 * 24 * time.Hour)
+	for _, c := range []struct {
+		st   tlsmgr.CertStatus
+		want string
+		warn bool
+	}{
+		{tlsmgr.CertStatus{Source: "file", NotAfter: later}, "our certificate", false},
+		{tlsmgr.CertStatus{Source: "acme", Challenge: "TLS-ALPN-01", NotAfter: later, ACME: true}, "Let's Encrypt · TLS-ALPN-01", false},
+		{tlsmgr.CertStatus{Source: "acme", Challenge: "TLS-ALPN-01", NotAfter: soon, ACME: true}, "Let's Encrypt · TLS-ALPN-01", true},
+		{tlsmgr.CertStatus{Listed: true}, "none", true}, // ACME off
+		{tlsmgr.CertStatus{Listed: true, ACME: true, Challenge: "TLS-ALPN-01"}, "waiting", true},
+		{tlsmgr.CertStatus{ACME: true}, "none", true}, // not listed
+	} {
+		got, warn, _ := certCell(c.st)
+		if got != c.want || warn != c.warn {
+			t.Errorf("%+v: %q %t", c.st, got, warn)
 		}
 	}
 }

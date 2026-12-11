@@ -221,6 +221,7 @@ const pages = `
 {{if not $.Disabled}}<div style="display:flex;flex-direction:column;gap:6px;font-size:14px">
 {{if .Point.Here}}<div class="ok">✓ <span class="mono">{{.Host}}</span> points here ({{range $i, $a := .Point.Addrs}}{{if $i}}, {{end}}{{$a}}{{end}}).</div>
 {{else if .Point.Err}}<div class="warn">▲ <span class="mono">{{.Host}}</span> doesn't resolve yet. Visitors arrive once it has an A / AAAA record to this server{{if .Point.Ours}} ({{range $i, $a := .Point.Ours}}{{if $i}}, {{end}}{{$a}}{{end}}){{end}}; you can save it now.</div>
+{{else if not .Point.Ours}}<div class="muted"><span class="mono">{{.Host}}</span> resolves to {{range $i, $a := .Point.Addrs}}{{if $i}}, {{end}}{{$a}}{{end}}; this server's own address isn't known (no public_host), so check that it's this one.</div>
 {{else}}<div class="warn">▲ <span class="mono">{{.Host}}</span> points elsewhere ({{range $i, $a := .Point.Addrs}}{{if $i}}, {{end}}{{$a}}{{end}}){{if .Point.Ours}}, not to this server ({{range $i, $a := .Point.Ours}}{{if $i}}, {{end}}{{$a}}{{end}}){{end}}. Saving is fine; it works once the record changes.</div>{{end}}
 {{if .Cert}}<div class="muted">Certificate: {{.Cert}}</div>{{end}}
 </div>{{end}}

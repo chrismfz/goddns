@@ -14,7 +14,7 @@ type Pointing struct {
 	Name  string
 	Addrs []string // what the name resolves to now
 	Ours  []string // this server's addresses (public_host's)
-	Here  bool     // Addrs and Ours share an address
+	Here  bool     // Addrs and Ours share an address (false when Ours is unknown)
 	Err   string   // the lookup failed (no such name yet, a timeout…)
 }
 
@@ -29,7 +29,12 @@ func (s *Service) PointsHere(name string) Pointing {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if host := normHost(s.cfg().PublicHost); host != "" {
+	cfg := s.cfg()
+	host := normHost(cfg.PublicHost)
+	if host == "" && cfg.Admin.Enabled {
+		host = normHost(cfg.Admin.Host) // no public_host: the admin UI's name is on this server too
+	}
+	if host != "" {
 		out.Ours, _ = lookup(ctx, host)
 	}
 	addrs, err := lookup(ctx, out.Name)

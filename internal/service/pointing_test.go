@@ -31,4 +31,9 @@ func TestPointsHere(t *testing.T) {
 	if p := s.PointsHere("none.example"); p.Here || p.Err == "" {
 		t.Errorf("%+v", p)
 	}
+	// no public_host: the admin UI's name stands in for this server
+	cfg = &config.Config{Admin: config.AdminConfig{Enabled: true, Host: "sdns.example"}}
+	if p := s.PointsHere("here.example"); !p.Here {
+		t.Errorf("admin host fallback: %+v", p)
+	}
 }

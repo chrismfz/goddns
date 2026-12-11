@@ -65,6 +65,9 @@ func TestRedirectHost(t *testing.T) {
 	if rr := get(plain, "parked.example.net", "/a?b=1", "192.0.2.5:1"); rr.Code != 301 || rr.Header().Get("Location") != "https://www.example.net/a?b=1" {
 		t.Errorf("http, open: %d %q", rr.Code, rr.Header().Get("Location"))
 	}
+	if st := p.Stats(); !hasRequests(st, "parked.example.net") {
+		t.Errorf("an http redirect isn't counted: %+v", st)
+	}
 	if rr := get(plain, "gated.example.net", "/a", "192.0.2.5:1"); rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "https://gated.example.net/a" {
 		t.Errorf("http, gated: %d %q", rr.Code, rr.Header().Get("Location"))
 	}
@@ -97,4 +100,13 @@ func TestValidateRedirectRule(t *testing.T) {
 			t.Errorf("%s: %v", why, err)
 		}
 	}
+}
+
+func hasRequests(st []HostStat, host string) bool {
+	for _, s := range st {
+		if s.Host == host && s.Requests > 0 {
+			return true
+		}
+	}
+	return false
 }

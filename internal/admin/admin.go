@@ -1293,6 +1293,8 @@ func certPlan(st tlsmgr.CertStatus) string {
 	switch {
 	case st.Source == "file":
 		return "Our certificate covers it (the wildcard file)."
+	case st.Source == "" && !st.ACME:
+		return "ACME is off here, so none is issued: only names our certificate file covers work."
 	case st.Source == "acme":
 		return "Let's Encrypt certificate on hand (" + st.Challenge + "), valid until " + st.NotAfter.Format("2006-01-02") + "."
 	case st.Challenge == "TLS-ALPN-01":
@@ -1301,6 +1303,15 @@ func certPlan(st tlsmgr.CertStatus) string {
 		return "Let's Encrypt issues it on the first visit (" + st.Challenge + ")."
 	}
 	return ""
+}
+
+// redirectHost is the lowercased host of a redirect target ("" if unparsable).
+func redirectHost(target string) string {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // wwwOf is the www name that "also www" adds for host ("" when host is a
@@ -1331,6 +1342,11 @@ func (h *Handler) handleProxySet(w http.ResponseWriter, r *http.Request, a servi
 	}
 	hosts := []string{host}
 	www := r.FormValue("also_www") == "1" && wwwOf(host) != ""
+	if www && rule.Redirect != "" && redirectHost(rule.Redirect) == wwwOf(host) {
+		// example.com → https://www.example.com: the www name is the target
+		// itself (a redirect there would loop), so "also www" adds nothing
+		www = false
+	}
 	if www {
 		hosts = append(hosts, wwwOf(host))
 	}
@@ -1347,8 +1363,12 @@ func (h *Handler) handleProxySet(w http.ResponseWriter, r *http.Request, a servi
 		h.renderProxyConfirm(w, user, res[0].Action, res, rule, www)
 		return
 	}
-	for _, hn := range hosts {
+	for i, hn := range hosts {
 		if _, err := h.svc.VhostSet(a, hn, rule, true); err != nil {
+			if i > 0 {
+				renderRecordErr(w, h.version, "%s is saved, but %s was not: %v", strings.Join(hosts[:i], ", "), hn, err)
+				return
+			}
 			renderRecordErr(w, h.version, "%v", err)
 			return
 		}
