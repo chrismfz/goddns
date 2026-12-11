@@ -20,6 +20,7 @@ import (
 //	goddns vhost list
 //	goddns vhost show <host>
 //	goddns vhost set  <host> -upstream URL [flags]
+//	goddns vhost set  <host> -redirect URL [-code 301] [-keep-path]
 //	goddns vhost del  <host>
 func cmdVhost(args []string) {
 	if len(args) < 1 {
@@ -44,6 +45,9 @@ func cmdVhost(args []string) {
 	cfgPath := fs.String("config", defaultConf, "config file")
 	yes := fs.Bool("y", false, "apply without the confirmation prompt")
 	upstream := fs.String("upstream", "", "upstream URL, http(s)://host[:port] (set)")
+	redirect := fs.String("redirect", "", "redirect every request to this http(s) URL instead of proxying (set)")
+	code := fs.Int("code", 301, "redirect status: 301, 302, 307 or 308 (set, with -redirect)")
+	keepPath := fs.Bool("keep-path", false, "redirect: append the request's path and query to the URL (set)")
 	allow := fs.String("allow", "", "comma-separated client CIDRs (set)")
 	auth := fs.String("auth", "", "comma-separated user:bcrypt-hash basic-auth entries (set)")
 	rate := fs.Int("rate", 0, "max requests/sec per client IP, 0 = unlimited (set)")
@@ -64,17 +68,22 @@ func cmdVhost(args []string) {
 	case "show":
 		vhostShow(ed, host)
 	case "set":
-		if *upstream == "" {
-			fatal("set needs -upstream")
+		if (*upstream == "") == (*redirect == "") {
+			fatal("set needs -upstream (a proxy host) or -redirect (a redirect host), not both")
 		}
 		rule := config.ProxyRule{
 			Upstream:       *upstream,
+			Redirect:       *redirect,
+			KeepPath:       *keepPath,
 			UpstreamVerify: *verify,
 			PreserveHost:   *preserve,
 			Allow:          splitList(*allow),
 			BasicAuth:      splitList(*auth),
 			RateLimit:      *rate,
 			Disabled:       *disabled,
+		}
+		if *redirect != "" {
+			rule.RedirectCode = *code
 		}
 		// set replaces the rule, but a disabled host stays disabled unless
 		// -disabled=false says otherwise: changing its address mustn't put it
@@ -132,7 +141,11 @@ func vhostList(ed *vhostmut.Editor) {
 		if e.Rule.Disabled {
 			managed += " (disabled)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Host, e.Rule.Upstream, managed, src)
+		to := e.Rule.Upstream
+		if e.Rule.Redirect != "" {
+			to = fmt.Sprintf("%d → %s", e.Rule.Code(), e.Rule.Redirect)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Host, to, managed, src)
 	}
 	tw.Flush()
 }
@@ -148,9 +161,13 @@ func vhostShow(ed *vhostmut.Editor, host string) {
 			continue
 		}
 		fmt.Printf("host:           %s\n", e.Host)
-		fmt.Printf("upstream:       %s\n", e.Rule.Upstream)
-		fmt.Printf("upstream_verify: %t\n", e.Rule.UpstreamVerify)
-		fmt.Printf("preserve_host:  %t\n", e.Rule.PreserveHost)
+		if e.Rule.Redirect != "" {
+			fmt.Printf("redirect:       %s (%d, keep_path %t)\n", e.Rule.Redirect, e.Rule.Code(), e.Rule.KeepPath)
+		} else {
+			fmt.Printf("upstream:       %s\n", e.Rule.Upstream)
+			fmt.Printf("upstream_verify: %t\n", e.Rule.UpstreamVerify)
+			fmt.Printf("preserve_host:  %t\n", e.Rule.PreserveHost)
+		}
 		fmt.Printf("disabled:       %t\n", e.Rule.Disabled)
 		fmt.Printf("allow:          %s\n", strings.Join(e.Rule.Allow, ", "))
 		fmt.Printf("rate_limit:     %d\n", e.Rule.RateLimit)
@@ -275,10 +292,15 @@ func vhostUsage() {
   goddns vhost list                              list vhosts (and whether goddns manages each)
   goddns vhost show <host>                        show one vhost's settings
   goddns vhost set  <host> -upstream URL [flags]  create/replace a managed vhost
+  goddns vhost set  <host> -redirect URL [-code 301] [-keep-path]
+                                                  a redirect host (a parked domain → the real site)
   goddns vhost del  <host>                         remove a managed vhost
 
 set flags (set replaces the whole vhost):
-  -upstream URL     http(s)://host[:port]                       (required)
+  -upstream URL     http(s)://host[:port]           (a proxy host; or -redirect)
+  -redirect URL     http(s)://host[/path]           (a redirect host; or -upstream)
+  -code   N         redirect status 301 | 302 | 307 | 308 (default 301)
+  -keep-path        redirect: add the request's path and query to the URL
   -allow  a,b       client CIDRs (e.g. 10.0.0.0/8); empty = open
   -auth   u:h,..    user:bcrypt-hash entries (make with goddns passwd)
   -rate   N         requests/sec per client IP; 0 = unlimited

@@ -127,6 +127,7 @@ func (e *Editor) PreviewSet(host string, rule config.ProxyRule) (*Result, error)
 	rule.Allow = trimAll(rule.Allow)
 	rule.BasicAuth = trimAll(rule.BasicAuth)
 	rule.Upstream = strings.TrimSpace(rule.Upstream)
+	rule.Redirect = strings.TrimSpace(rule.Redirect)
 
 	managed, conflict, err := e.ownership(host)
 	if err != nil {
@@ -302,9 +303,15 @@ func renderFragment(host string, pr config.ProxyRule) string {
 	b.WriteString("# Managed by goddns — edit via `goddns vhost` or the admin UI.\n")
 	b.WriteString("# Hand-editing is fine (goddns reads it back); keep one vhost per file.\n\n")
 	fmt.Fprintf(&b, "[proxy.%q]\n", host)
-	fmt.Fprintf(&b, "upstream        = %q\n", pr.Upstream)
-	fmt.Fprintf(&b, "upstream_verify = %t\n", pr.UpstreamVerify)
-	fmt.Fprintf(&b, "preserve_host   = %t\n", pr.PreserveHost)
+	if pr.Redirect != "" {
+		fmt.Fprintf(&b, "redirect        = %q\n", pr.Redirect)
+		fmt.Fprintf(&b, "redirect_code   = %d\n", pr.Code())
+		fmt.Fprintf(&b, "keep_path       = %t\n", pr.KeepPath)
+	} else {
+		fmt.Fprintf(&b, "upstream        = %q\n", pr.Upstream)
+		fmt.Fprintf(&b, "upstream_verify = %t\n", pr.UpstreamVerify)
+		fmt.Fprintf(&b, "preserve_host   = %t\n", pr.PreserveHost)
+	}
 	if pr.BMCCompat {
 		fmt.Fprintf(&b, "bmc_compat      = %t\n", pr.BMCCompat)
 	}

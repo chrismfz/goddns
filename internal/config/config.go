@@ -191,9 +191,13 @@ type InsightsConfig struct {
 	AutoHours    int      `toml:"auto_hours"`     // check every zone served here this often, for "needs a look"; 0 = off
 }
 
-// ProxyRule routes one public hostname to one internal upstream.
+// ProxyRule routes one public hostname to one internal upstream, or (with
+// redirect) answers every request for it with a redirect to another URL.
 type ProxyRule struct {
-	Upstream       string   `toml:"upstream"`        // http(s)://ip-or-host[:port]
+	Upstream       string   `toml:"upstream"`        // http(s)://ip-or-host[:port]; empty for a redirect host
+	Redirect       string   `toml:"redirect"`        // redirect host: send visitors to this http(s) URL instead of proxying (a parked domain → the real site)
+	RedirectCode   int      `toml:"redirect_code"`   // 301 (default, permanent), 302, 307 or 308
+	KeepPath       bool     `toml:"keep_path"`       // redirect: append the request's path and query to the target
 	UpstreamVerify bool     `toml:"upstream_verify"` // verify the upstream's TLS cert (default off: BMCs are self-signed)
 	PreserveHost   bool     `toml:"preserve_host"`   // keep the inbound Host header instead of the upstream's
 	BMCCompat      bool     `toml:"bmc_compat"`      // iDRAC/iLO mode: rewrite outbound Origin/Referer to the upstream and self-referential Location redirects back to this vhost, so a BMC that validates same-origin and emits absolute redirects to its own IP works through the proxy (its virtual console otherwise returns 400). Forces Host=upstream (ignores preserve_host).
@@ -382,8 +386,11 @@ func Load(path string) (*Config, error) {
 			if _, dup := norm[h]; dup {
 				return nil, fmt.Errorf("proxy: duplicate hostname %q after normalisation", h)
 			}
-			u, err := url.Parse(rule.Upstream)
-			if err != nil || u.Host == "" || u.User != nil ||
+			if rule.Redirect != "" {
+				if err := CheckRedirect(h, rule); err != nil {
+					return nil, fmt.Errorf("proxy %q: %w", h, err)
+				}
+			} else if u, err := url.Parse(rule.Upstream); err != nil || u.Host == "" || u.User != nil ||
 				(u.Scheme != "http" && u.Scheme != "https") {
 				return nil, fmt.Errorf("proxy %q: upstream must be http(s)://host[:port] (got %q)", h, rule.Upstream)
 			}
@@ -538,6 +545,43 @@ func applyAutoDefaults(c *Config, defined func(key ...string) bool) {
 	if !defined("zoned_socket") {
 		c.ZonedSocket = DefaultZonedSocket
 	}
+}
+
+// RedirectCodes are the statuses a redirect host may answer with.
+var RedirectCodes = []int{301, 302, 307, 308}
+
+// CheckRedirect validates a redirect host's rule: an absolute http(s) URL
+// with a host, other than host itself (that would loop), no credentials or
+// fragment, and none of the proxy-only settings.
+func CheckRedirect(host string, r ProxyRule) error {
+	u, err := url.Parse(strings.TrimSpace(r.Redirect))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("redirect must be an http(s)://host[/path] URL (got %q)", r.Redirect)
+	}
+	if u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("redirect %q: no credentials or #fragment", r.Redirect)
+	}
+	if strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") == host {
+		return fmt.Errorf("redirect %q points back at %s itself", r.Redirect, host)
+	}
+	if r.Upstream != "" {
+		return fmt.Errorf("set either upstream (proxy) or redirect, not both")
+	}
+	if r.RedirectCode != 0 && !slices.Contains(RedirectCodes, r.RedirectCode) {
+		return fmt.Errorf("redirect_code %d: want 301, 302, 307 or 308", r.RedirectCode)
+	}
+	if r.BMCCompat || r.PreserveHost || r.UpstreamVerify || len(r.ConsolePorts) > 0 {
+		return fmt.Errorf("bmc_compat, preserve_host, upstream_verify and console_ports are for proxy hosts, not redirects")
+	}
+	return nil
+}
+
+// Code is the redirect's status (301 when unset).
+func (r ProxyRule) Code() int {
+	if r.RedirectCode == 0 {
+		return 301
+	}
+	return r.RedirectCode
 }
 
 // ConsolePorts returns the distinct extra TLS ports any proxied host wants

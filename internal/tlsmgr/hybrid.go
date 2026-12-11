@@ -75,6 +75,16 @@ func (h *Hybrid) allowed(name string) bool {
 func (h *Hybrid) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	name := NormName(hello.ServerName)
 
+	// 0. A TLS-ALPN-01 validation from the CA (one protocol, "acme-tls/1"):
+	//    only ACME can answer it, with the challenge certificate, and only for
+	//    a name on the allowlist.
+	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == ACMETLS1 {
+		if h.acme == nil || name == "" || !h.allowed(name) {
+			return nil, fmt.Errorf("hybrid: no TLS-ALPN-01 challenge for %q", name)
+		}
+		return h.acme.GetCertificate(hello)
+	}
+
 	// 1. The static file cert, if it actually covers this name and is in date.
 	if h.files != nil {
 		if cert := h.files.matching(name, time.Now()); cert != nil {
@@ -103,6 +113,55 @@ func (h *Hybrid) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 		return h.acme.GetCertificate(hello)
 	}
 	return nil, fmt.Errorf("hybrid: no certificate source available for %q", name)
+}
+
+// ACMETLS1 is the ALPN protocol of the TLS-ALPN-01 challenge (RFC 8737). The
+// proxy listener must offer it in NextProtos for the CA's validation to
+// complete.
+const ACMETLS1 = "acme-tls/1"
+
+// FileCovers reports whether the static file certificate names name (its
+// SANs, wildcards included), in date or not: those are our own names, whose
+// _acme-challenge records the ACME key can write, so they use DNS-01.
+func (h *Hybrid) FileCovers(name string) bool {
+	if h.files == nil {
+		return false
+	}
+	return h.files.covers(NormName(name))
+}
+
+// CertStatus is what the admin UI shows for one host's certificate.
+type CertStatus struct {
+	Source    string    // "file" (our certificate file), "acme" (Let's Encrypt), "" (none yet)
+	Challenge string    // for acme, or the one a first visit would use: DNS-01 / TLS-ALPN-01
+	NotAfter  time.Time // zero when there is no certificate yet
+	Listed    bool      // on the allowlist: a certificate may be issued for it
+}
+
+// acmeInfo is what Status needs from the ACME source (the real *ACME has it;
+// test fakes may not).
+type acmeInfo interface {
+	Challenge(name string) string
+	Expiry(name string) (time.Time, bool)
+}
+
+// Status reports how name's certificate is served now.
+func (h *Hybrid) Status(name string) CertStatus {
+	name = NormName(name)
+	st := CertStatus{Listed: h.allowed(name)}
+	if h.files != nil {
+		if c := h.files.matching(name, time.Now()); c != nil {
+			st.Source, st.NotAfter = "file", h.files.notAfter()
+			return st
+		}
+	}
+	if ai, ok := h.acme.(acmeInfo); ok {
+		st.Challenge = ai.Challenge(name)
+		if na, ok := ai.Expiry(name); ok {
+			st.Source, st.NotAfter = "acme", na
+		}
+	}
+	return st
 }
 
 // NormName canonicalises a hostname for SNI/allowlist comparison: trimmed,

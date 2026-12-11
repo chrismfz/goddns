@@ -183,11 +183,17 @@ const pages = `
 
 {{define "proxyform"}}{{template "head" .}}{{template "topbar" .}}
 <main style="max-width:860px">
-<div class="page-head"><div><h1>{{if .Edit}}Edit <span class="mono">{{.Host}}</span>{{else}}New proxy host{{end}}</h1>
+<div class="page-head"><div><h1>{{if .Edit}}Edit <span class="mono">{{.Host}}</span>{{if .IsRedirect}} <span class="badge">redirect</span>{{end}}{{else}}New proxy host{{end}}</h1>
 <div class="muted">Changes are previewed first; goddns writes proxy.d/&lt;name&gt;.conf and reloads.</div></div></div>
 <form method="post" action="/proxy/set" class="card" style="display:flex;flex-direction:column;gap:14px"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div><label for="pf-host">Public name</label><input id="pf-host" name="host" value="{{.Host}}" {{if .Edit}}readonly{{end}} placeholder="idrac.internal.example.com" class="mono" style="width:100%"></div>
-<div><label for="pf-up">Goes to (inside address)</label><input id="pf-up" name="upstream" value="{{.Upstream}}" placeholder="https://10.0.0.5" class="mono" style="width:100%"></div>
+{{if .IsRedirect}}<input type="hidden" name="kind" value="redirect">
+<div><label for="pf-rd">Send visitors to</label><input id="pf-rd" name="redirect" value="{{.Redirect}}" placeholder="https://www.example.com" class="mono" style="width:100%"></div>
+<div class="row" style="align-items:center">
+<div style="flex:0 1 220px"><label for="pf-code">Kind of redirect</label><select id="pf-code" name="code" style="width:100%">{{range .Codes}}<option value="{{.}}" {{if eq . $.Code}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+<div class="check"><input type="checkbox" id="pf-keep" name="keep_path" value="1" {{if .KeepPath}}checked{{end}}><label for="pf-keep">Keep the path and query</label></div>
+</div>{{else}}
+<div><label for="pf-up">Goes to (inside address)</label><input id="pf-up" name="upstream" value="{{.Upstream}}" placeholder="https://10.0.0.5" class="mono" style="width:100%"></div>{{end}}
 <div><label for="pf-allow">Who can open it: IP ranges (comma or space separated)</label><input id="pf-allow" name="allow" value="{{.Allow}}" placeholder="198.51.100.0/24" class="mono" style="width:100%"></div>
 <div><label for="pf-auth">Logins (user:bcrypt, one per line; delete a line to remove that login)</label><textarea id="pf-auth" name="auth" rows="2" class="mono" style="width:100%">{{.Auth}}</textarea></div>
 <div class="row">
@@ -195,27 +201,41 @@ const pages = `
 <div style="flex:1 1 200px"><label for="pf-ap">password</label><input id="pf-ap" name="auth_pass" type="password" placeholder="stored as a hash" autocomplete="new-password" style="width:100%"></div>
 </div>
 <div class="row" style="align-items:center">
-<div class="check"><input type="checkbox" id="pf-verify" name="verify" value="1" {{if .Verify}}checked{{end}}><label for="pf-verify">Check the inside certificate</label></div>
+{{if not .IsRedirect}}<div class="check"><input type="checkbox" id="pf-verify" name="verify" value="1" {{if .Verify}}checked{{end}}><label for="pf-verify">Check the inside certificate</label></div>
 <div class="check"><input type="checkbox" id="pf-pres" name="preserve" value="1" {{if .Preserve}}checked{{end}}><label for="pf-pres">Keep the public name (Host header)</label></div>
-<div class="check"><input type="checkbox" id="pf-bmc" name="bmc" value="1" {{if .BMC}}checked{{end}}><label for="pf-bmc">BMC mode (iDRAC / iLO)</label></div>
+<div class="check"><input type="checkbox" id="pf-bmc" name="bmc" value="1" {{if .BMC}}checked{{end}}><label for="pf-bmc">BMC mode (iDRAC / iLO)</label></div>{{end}}
 <div class="check"><input type="checkbox" id="pf-dis" name="disabled" value="1" {{if .Disabled}}checked{{end}}><label for="pf-dis">Disabled (kept, not served)</label></div>
 </div>
 <div class="row">
-<div style="flex:0 1 160px"><label for="pf-cp">Console ports</label><input id="pf-cp" name="console_ports" value="{{.Console}}" placeholder="5900" class="mono" style="width:100%"></div>
+{{if not .IsRedirect}}<div style="flex:0 1 160px"><label for="pf-cp">Console ports</label><input id="pf-cp" name="console_ports" value="{{.Console}}" placeholder="5900" class="mono" style="width:100%"></div>{{end}}
 <div style="flex:0 1 180px"><label for="pf-rate">Limit, req/s per visitor</label><input id="pf-rate" name="rate" type="number" value="{{.Rate}}" style="width:100%"></div>
 </div>
-<div class="note warn">A console port also needs the firewall opened for the people using it (staff: cfm.allow / cfm.dyndns).</div>
+{{if not .IsRedirect}}<div class="note warn">A console port also needs the firewall opened for the people using it (staff: cfm.allow / cfm.dyndns).</div>{{end}}
 <div><button type="submit">Preview</button> <a class="btn ghost" href="/proxy">Cancel</a></div>
 </form></main></body></html>{{end}}
 
 {{define "proxyconfirm"}}{{template "head" .}}{{template "topbar" .}}
-<main style="max-width:860px"><div class="page-head"><div><h1>{{.Action}} <span class="mono">{{.Host}}</span></h1><div class="muted">This is the file goddns will write. Nothing has changed yet.</div></div></div>
-<div class="card">
+<main style="max-width:860px"><div class="page-head"><div><h1>{{.Action}} <span class="mono">{{.Host}}</span>{{if .WWW}} + www{{end}}</h1><div class="muted">{{if .WWW}}These are the files{{else}}This is the file{{end}} goddns will write. Nothing has changed yet.</div></div></div>
+{{range .Frags}}<div class="card" style="margin-bottom:14px">
 <pre>{{.Fragment}}</pre>
+{{if not $.Disabled}}<div style="display:flex;flex-direction:column;gap:6px;font-size:14px">
+{{if .Point.Here}}<div class="ok">✓ <span class="mono">{{.Host}}</span> points here ({{range $i, $a := .Point.Addrs}}{{if $i}}, {{end}}{{$a}}{{end}}).</div>
+{{else if .Point.Err}}<div class="warn">▲ <span class="mono">{{.Host}}</span> doesn't resolve yet. Visitors arrive once it has an A / AAAA record to this server{{if .Point.Ours}} ({{range $i, $a := .Point.Ours}}{{if $i}}, {{end}}{{$a}}{{end}}){{end}}; you can save it now.</div>
+{{else}}<div class="warn">▲ <span class="mono">{{.Host}}</span> points elsewhere ({{range $i, $a := .Point.Addrs}}{{if $i}}, {{end}}{{$a}}{{end}}){{if .Point.Ours}}, not to this server ({{range $i, $a := .Point.Ours}}{{if $i}}, {{end}}{{$a}}{{end}}){{end}}. Saving is fine; it works once the record changes.</div>{{end}}
+{{if .Cert}}<div class="muted">Certificate: {{.Cert}}</div>{{end}}
+</div>{{end}}
+</div>{{end}}
+{{if .IsRedirect}}<div class="note" style="margin-bottom:14px">Visitors get a <b>{{.Code}}</b> to <span class="mono">{{.Redirect}}</span>{{if .KeepPath}} with their path and query added{{end}}. Plain http:// goes there directly{{if or .Allow .Auth .Rate}}, except that a host with IP ranges, logins or a limit goes through https first{{end}}.{{if eq .Code 301}} Browsers remember a 301: changing the target later reaches returning visitors only when their cache expires.{{end}}</div>{{end}}
+<div class="card">
 <form method="post" action="/proxy/set">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="host" value="{{.Host}}">
-<input type="hidden" name="upstream" value="{{.Upstream}}">
+{{if .IsRedirect}}<input type="hidden" name="kind" value="redirect">
+<input type="hidden" name="redirect" value="{{.Redirect}}">
+<input type="hidden" name="code" value="{{.Code}}">
+{{if .KeepPath}}<input type="hidden" name="keep_path" value="1">{{end}}{{else}}
+<input type="hidden" name="upstream" value="{{.Upstream}}">{{end}}
+{{if .WWW}}<input type="hidden" name="also_www" value="1">{{end}}
 <input type="hidden" name="allow" value="{{.Allow}}">
 <input type="hidden" name="auth" value="{{.Auth}}">
 <input type="hidden" name="rate" value="{{.Rate}}">

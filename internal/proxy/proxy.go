@@ -107,6 +107,13 @@ func ValidateRule(host string, pr config.ProxyRule) error {
 	if !ValidHost(host) {
 		return fmt.Errorf("invalid vhost %q: want a hostname (lowercase letters, digits, hyphens, dots; no port/path)", host)
 	}
+	if strings.TrimSpace(pr.Redirect) != "" {
+		pr.Redirect = strings.TrimSpace(pr.Redirect)
+		if err := config.CheckRedirect(host, pr); err != nil {
+			return err
+		}
+		return validateGates(pr)
+	}
 	u, err := url.Parse(strings.TrimSpace(pr.Upstream))
 	if err != nil {
 		return fmt.Errorf("upstream %q: %w", pr.Upstream, err)
@@ -123,6 +130,23 @@ func ValidateRule(host string, pr config.ProxyRule) error {
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return fmt.Errorf("upstream %q: just scheme://host[:port], no path/query/credentials", pr.Upstream)
 	}
+	if pr.RedirectCode != 0 || pr.KeepPath {
+		return fmt.Errorf("redirect_code and keep_path are for redirect hosts (set redirect, not upstream)")
+	}
+	if err := validateGates(pr); err != nil {
+		return err
+	}
+	for _, p := range pr.ConsolePorts {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("console_ports value %d out of range (1-65535)", p)
+		}
+	}
+	return nil
+}
+
+// validateGates checks what proxy and redirect hosts share: who may open
+// them (allow, basic_auth) and the rate limit.
+func validateGates(pr config.ProxyRule) error {
 	for _, cidr := range pr.Allow {
 		if _, _, err := net.ParseCIDR(strings.TrimSpace(cidr)); err != nil {
 			return fmt.Errorf("allow %q: %w", cidr, err)
@@ -139,11 +163,6 @@ func ValidateRule(host string, pr config.ProxyRule) error {
 	}
 	if pr.RateLimit < 0 {
 		return fmt.Errorf("rate_limit must be >= 0")
-	}
-	for _, p := range pr.ConsolePorts {
-		if p < 1 || p > 65535 {
-			return fmt.Errorf("console_ports value %d out of range (1-65535)", p)
-		}
 	}
 	return nil
 }
@@ -183,7 +202,7 @@ func (p *Proxy) Update(cfg *config.Config) error {
 	}
 	p.rules.Store(&table)
 	for host, old := range prev {
-		if table[host] != old {
+		if table[host] != old && old.transport != nil {
 			old.transport.CloseIdleConnections()
 		}
 	}
@@ -198,6 +217,14 @@ func (p *Proxy) Update(cfg *config.Config) error {
 }
 
 func compile(host string, pr config.ProxyRule) (*rule, error) {
+	if pr.Redirect != "" {
+		target, err := url.Parse(strings.TrimSpace(pr.Redirect))
+		if err != nil {
+			return nil, fmt.Errorf("proxy %s: redirect: %w", host, err)
+		}
+		cr := &rule{host: host, src: pr, handler: redirectTo(target, pr.Code(), pr.KeepPath)}
+		return cr, cr.gates(host, pr)
+	}
 	u, err := url.Parse(pr.Upstream)
 	if err != nil {
 		return nil, fmt.Errorf("proxy %s: %w", host, err)
@@ -279,10 +306,22 @@ func compile(host string, pr config.ProxyRule) (*rule, error) {
 	}
 
 	cr := &rule{host: host, src: pr, upstreamHost: u.Hostname(), transport: transport, handler: rp}
+	if err := cr.gates(host, pr); err != nil {
+		return nil, err
+	}
+	if len(cr.allow) == 0 && len(cr.users) == 0 {
+		log.Printf("proxy %s: no 'allow' list and no basic_auth — open to the "+
+			"whole internet; set at least one if the upstream is a BMC/console", host)
+	}
+	return cr, nil
+}
+
+// gates compiles the rule's allow list, logins and rate limit.
+func (cr *rule) gates(host string, pr config.ProxyRule) error {
 	for _, cidr := range pr.Allow {
 		_, n, err := net.ParseCIDR(strings.TrimSpace(cidr))
 		if err != nil {
-			return nil, fmt.Errorf("proxy %s: allow %q: %w", host, cidr, err)
+			return fmt.Errorf("proxy %s: allow %q: %w", host, cidr, err)
 		}
 		cr.allow = append(cr.allow, n)
 	}
@@ -291,19 +330,49 @@ func compile(host string, pr config.ProxyRule) (*rule, error) {
 		for _, cred := range pr.BasicAuth {
 			user, hash, ok := strings.Cut(cred, ":")
 			if !ok {
-				return nil, fmt.Errorf("proxy %s: malformed basic_auth entry", host)
+				return fmt.Errorf("proxy %s: malformed basic_auth entry", host)
 			}
 			cr.users[user] = hash
 		}
 	}
-	if len(cr.allow) == 0 && len(cr.users) == 0 {
-		log.Printf("proxy %s: no 'allow' list and no basic_auth — open to the "+
-			"whole internet; set at least one if the upstream is a BMC/console", host)
-	}
 	if pr.RateLimit > 0 {
 		cr.limit = newLimiter(pr.RateLimit)
 	}
-	return cr, nil
+	return nil
+}
+
+// redirectTo answers every request with a redirect to target; keepPath
+// appends the request's path and query to it (a parked domain keeps deep
+// links working on the real site).
+func redirectTo(target *url.URL, code int, keepPath bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectURL(target, r.URL, keepPath), code)
+	})
+}
+
+// redirectURL is where a request for in goes.
+func redirectURL(target, in *url.URL, keepPath bool) string {
+	if !keepPath {
+		return target.String()
+	}
+	out := *target
+	if in.Path != "" && in.Path != "/" {
+		out.Path = strings.TrimSuffix(target.Path, "/") + in.Path
+		out.RawPath = ""
+		if in.RawPath != "" {
+			out.RawPath = strings.TrimSuffix(target.EscapedPath(), "/") + in.RawPath
+		}
+	} else if out.Path == "" {
+		out.Path = "/"
+	}
+	switch {
+	case in.RawQuery == "":
+	case out.RawQuery == "":
+		out.RawQuery = in.RawQuery
+	default:
+		out.RawQuery += "&" + in.RawQuery
+	}
+	return out.String()
 }
 
 // checkAuth validates Basic credentials against the rule's bcrypt entries.
@@ -414,8 +483,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *Proxy) RedirectHandler(httpsPort string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := hostKey(r.Host)
-		if _, ok := (*p.rules.Load())[host]; !ok {
+		rl, ok := (*p.rules.Load())[host]
+		if !ok {
 			http.Error(w, "unknown host", http.StatusNotFound)
+			return
+		}
+		if rl.src.Redirect != "" && len(rl.allow) == 0 && len(rl.users) == 0 && rl.limit == nil {
+			// an open redirect host: straight to its target, no stop at
+			// https on the way (the gated ones go through ServeHTTP's checks)
+			rl.handler.ServeHTTP(w, r)
 			return
 		}
 		target := "https://" + host

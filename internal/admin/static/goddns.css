@@ -344,3 +344,4 @@ form.chip button.x:hover { background: var(--line-2); color: var(--text); filter
 .mrow input, .mrow select { flex: 1; min-width: 0; padding: 6px 10px; font-size: 13px; border-radius: 8px; }
 .mrow > button { min-width: 82px; justify-content: center; }
 .mrow.spread { justify-content: space-between; }
+[hidden]{display:none!important}

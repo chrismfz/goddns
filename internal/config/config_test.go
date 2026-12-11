@@ -751,3 +751,30 @@ func TestInsightsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyRedirectConfig(t *testing.T) {
+	c, err := Load(write(t, `
+cert_file = "/tmp/c.pem"
+key_file  = "/tmp/k.pem"
+[proxy."parked.example.net"]
+redirect = "https://www.example.net"
+keep_path = true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Proxy["parked.example.net"]
+	if r.Redirect != "https://www.example.net" || r.Code() != 301 || !r.KeepPath || r.Upstream != "" {
+		t.Fatalf("%+v", r)
+	}
+	for _, bad := range []string{
+		"redirect = \"https://parked.example.net\"",
+		"redirect = \"https://www.example.net\"\nupstream = \"http://10.0.0.1\"",
+		"redirect = \"https://www.example.net\"\nredirect_code = 200",
+		"redirect = \"https://www.example.net\"\nbmc_compat = true",
+	} {
+		if _, err := Load(write(t, "cert_file = \"/tmp/c.pem\"\nkey_file = \"/tmp/k.pem\"\n[proxy.\"parked.example.net\"]\n"+bad+"\n")); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+}

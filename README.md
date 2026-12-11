@@ -253,10 +253,17 @@ TLS-terminating reverse proxy — see below):
   is **gated** to names goddns already knows — proxy hosts, `acme_domain`,
   the admin host and `public_host` (refreshed on every reload) — so a random
   SNI hitting the public `:443` can never trigger Let's Encrypt orders (a
-  rate-limit DoS). The fallback still needs **DNS-01 authority** for the name
-  (BIND authoritative for it, or an `_acme-challenge` CNAME delegation), so a
-  name on someone else's DNS (e.g. a Cloudflare-hosted domain) needs that
-  CNAME pointing back to a zone goddns can write.
+  rate-limit DoS). Which challenge a name gets:
+  - names the file cert covers (its SANs, wildcards included, in date or
+    not) and `acme_domain`: **DNS-01** through the local BIND, as before;
+  - every other listed name — a customer's parked domain, a proxy host in a
+    zone goddns can't write: **TLS-ALPN-01**, answered by the proxy listener
+    itself. The name only needs an A / AAAA record to this server and the
+    listener reachable on port 443 (the CA always connects there); nothing
+    else in DNS. The first visit after it points here issues the cert.
+
+  The proxy page shows each host's certificate (ours / Let's Encrypt with its
+  challenge / waiting).
 
 ### Edge case: one shared certbot wildcard for everything (files mode)
 
@@ -1107,6 +1114,29 @@ opens/closes on the next config reload — no restart — and established consol
 on a removed port keep running. Set the iDRAC Virtual Console plug-in to **HTML5** (the
 Java/native viewer opens several more ports). And remember the listener is exposed —
 keep `allow` set.
+
+### Redirect hosts (parked domains)
+
+A host can redirect instead of proxying: every request gets a 301 (or 302 /
+307 / 308) to another URL, with or without its path and query.
+
+    [proxy."parked-shop.example"]
+    redirect      = "https://www.shop.example"
+    redirect_code = 301          # default
+    keep_path     = true         # /a?b=1 → https://www.shop.example/a?b=1
+
+`upstream` and `redirect` are exclusive; the proxy-only settings
+(`bmc_compat`, `preserve_host`, `upstream_verify`, `console_ports`) are
+refused on a redirect, a target on the host itself (a loop) too. `allow`,
+`basic_auth` and `rate_limit` still apply. On the plain-HTTP listener an
+open redirect host (none of those three) goes straight to its target, with
+no stop at https. The admin UI's *New host* form has a Proxy / Redirect
+choice and *Also the www name*, which writes the same rule for `www.<name>`;
+its preview says whether each name points here. CLI:
+`goddns vhost set <host> -redirect URL [-code 301] [-keep-path]`.
+
+With `tls_mode = "hybrid"` the certificate for a name outside our zones
+comes by TLS-ALPN-01 (above).
 
 ### Drop-in vhost fragments (`proxy.d/`)
 

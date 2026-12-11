@@ -48,6 +48,8 @@ type tlsSource struct {
 	getCert    func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	manage     func(context.Context, []string) error // nil outside acme mode
 	setAllowed func([]string)                        // nil outside hybrid mode; updates the on-demand allowlist
+	status     func(string) tlsmgr.CertStatus        // nil outside hybrid mode; a host's certificate, for the proxy page
+	alpn       bool                                  // the proxy listener answers TLS-ALPN-01 (offers acme-tls/1)
 }
 
 // logTarget owns one hot-swappable log file (log_file / access_log in the
@@ -206,6 +208,9 @@ func cmdServe(args []string) {
 			ah := admin.New(func() *config.Config { return cur.Load().cfg }, st, am, secret, Version)
 			// Live per-host proxy traffic counters for the dashboard panel.
 			ah.SetProxyStats(px.Stats)
+			if src.status != nil {
+				ah.SetCertStatus(src.status)
+			}
 			ah.ShareInsights(insightsState)
 			// Let the admin UI manage proxy.d/ vhost fragments, and reload
 			// immediately after a write (SIGHUP, same path the poll uses).
@@ -292,6 +297,7 @@ func buildTLS(cfg *config.Config) (*tlsSource, error) {
 		}
 		h := tlsmgr.NewHybrid(f)
 		h.SetAllowed(hybridNames(cfg))
+		acmeOn := false
 		if cfg.ACMETSIGSecret == "" {
 			log.Printf("hybrid: ACME fallback disabled (no acme_tsig_secret / tsig_secret) — " +
 				"serving the file cert only until a TSIG secret is set")
@@ -307,14 +313,22 @@ func buildTLS(cfg *config.Config) (*tlsSource, error) {
 				TSIGSecret: cfg.ACMETSIGSecret,
 				OnDemand:   true,
 				Decide:     h.Decide,
+				// our own names (the file cert's, acme_domain) by DNS-01 as
+				// before; any other listed name — a customer's domain that
+				// points here — by TLS-ALPN-01 on the proxy listener
+				UseDNS01: func(n string) bool {
+					return h.FileCovers(n) || (cfg.ACMEDomain != "" && tlsmgr.NormName(n) == tlsmgr.NormName(cfg.ACMEDomain))
+				},
+				TLSALPNListen: cfg.ProxyListen,
 			})
 			if err != nil {
 				log.Printf("hybrid: ACME fallback disabled (%v) — serving the file cert only", err)
 			} else {
 				h.SetACME(a)
+				acmeOn = true
 			}
 		}
-		return &tlsSource{getCert: h.GetCertificate, setAllowed: h.SetAllowed}, nil
+		return &tlsSource{getCert: h.GetCertificate, setAllowed: h.SetAllowed, status: h.Status, alpn: acmeOn}, nil
 	case config.TLSNone:
 		// plain HTTP behind a reverse proxy; proxy_enabled is refused with
 		// it, so nothing here ever asks for a certificate
@@ -482,6 +496,11 @@ func runProxy(cfg *config.Config, px *proxy.Proxy, src *tlsSource, adminH, machi
 			MinVersion:     tls.VersionTLS12,
 			GetCertificate: src.getCert,
 		},
+	}
+	if src.alpn {
+		// the CA's TLS-ALPN-01 validation negotiates "acme-tls/1"; h2 and
+		// http/1.1 are what the server would offer on its own
+		ps.TLSConfig.NextProtos = []string{"h2", "http/1.1", tlsmgr.ACMETLS1}
 	}
 	log.Printf("goddns proxy listening on %s (%d hosts)", cfg.ProxyListen, len(cfg.Proxy))
 	if err := ps.ListenAndServeTLS("", ""); err != nil {

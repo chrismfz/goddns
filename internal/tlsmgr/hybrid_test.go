@@ -1,6 +1,7 @@
 package tlsmgr
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/caddyserver/certmagic"
 )
 
 // writeCert generates a self-signed cert for the given SANs and validity
@@ -220,5 +223,77 @@ func TestHybridAllowlistNormalisation(t *testing.T) {
 	}
 	if h.allowed("baz.myip.gr") {
 		t.Fatal("unexpected name allowed")
+	}
+}
+
+// A TLS-ALPN-01 validation hello (only "acme-tls/1") goes to ACME for a
+// listed name even when the file cert covers it, and is refused off-list.
+func TestHybridTLSALPNChallenge(t *testing.T) {
+	now := time.Now()
+	f := newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr")
+	fa := &fakeACME{cert: &tls.Certificate{}}
+	h := NewHybrid(f)
+	h.SetACME(fa)
+	h.SetAllowed([]string{"parked.example.net", "x.myip.gr"})
+	chal := func(n string) *tls.ClientHelloInfo {
+		return &tls.ClientHelloInfo{ServerName: n, SupportedProtos: []string{ACMETLS1}}
+	}
+	for _, n := range []string{"parked.example.net", "x.myip.gr"} {
+		if c, err := h.GetCertificate(chal(n)); err != nil || c != fa.cert {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if _, err := h.GetCertificate(chal("other.example.net")); err == nil {
+		t.Error("off-list challenge answered")
+	}
+	if len(fa.calls) != 2 {
+		t.Errorf("acme calls %v", fa.calls)
+	}
+	// a browser offering acme-tls/1 among others is a normal hello
+	if c, _ := h.GetCertificate(&tls.ClientHelloInfo{ServerName: "x.myip.gr", SupportedProtos: []string{"h2", ACMETLS1}}); c == fa.cert {
+		t.Error("normal hello treated as a challenge")
+	}
+}
+
+func TestHybridFileCoversAndStatus(t *testing.T) {
+	now := time.Now()
+	f := newFilesFor(t, now.Add(-48*time.Hour), now.Add(-time.Hour), "*.myip.gr") // expired
+	h := NewHybrid(f)
+	h.SetACME(&fakeACME{})
+	h.SetAllowed([]string{"a.myip.gr", "parked.example.net"})
+	if !h.FileCovers("A.myip.gr.") || h.FileCovers("parked.example.net") || h.FileCovers("a.b.myip.gr") {
+		t.Error("FileCovers")
+	}
+	// expired file, fake ACME without status: no source, listed
+	if st := h.Status("a.myip.gr"); st.Source != "" || !st.Listed {
+		t.Errorf("%+v", st)
+	}
+	if st := h.Status("nope.example.net"); st.Listed {
+		t.Errorf("%+v", st)
+	}
+	g := NewHybrid(newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr"))
+	if st := g.Status("a.myip.gr"); st.Source != "file" || st.NotAfter.IsZero() {
+		t.Errorf("%+v", st)
+	}
+}
+
+// Each name reaches exactly one issuer: the gate refuses the other's names
+// before any order is placed.
+func TestGatedIssuerAndChallenge(t *testing.T) {
+	ours := func(n string) bool { return n == "x.myip.gr" }
+	dns := gatedIssuer{ACMEIssuer: &certmagic.ACMEIssuer{}, accept: ours, what: "DNS-01"}
+	alpn := gatedIssuer{ACMEIssuer: &certmagic.ACMEIssuer{}, accept: func(n string) bool { return !ours(n) }, what: "TLS-ALPN-01"}
+	if err := dns.PreCheck(context.Background(), []string{"parked.example.net"}, false); err == nil {
+		t.Error("DNS-01 took a foreign name")
+	}
+	if err := alpn.PreCheck(context.Background(), []string{"x.myip.gr"}, false); err == nil {
+		t.Error("TLS-ALPN-01 took our name")
+	}
+	a := &ACME{useDNS01: ours}
+	if a.Challenge("x.myip.gr") != "DNS-01" || a.Challenge("parked.example.net") != "TLS-ALPN-01" {
+		t.Error("Challenge")
+	}
+	if (&ACME{}).Challenge("parked.example.net") != "DNS-01" {
+		t.Error("no split: DNS-01 for all")
 	}
 }
