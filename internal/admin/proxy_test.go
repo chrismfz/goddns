@@ -288,10 +288,14 @@ allow = ["10.0.0.0/8"]
 	cookie := login(t, h)
 	b := do(h, "GET", "/proxy", "127.0.0.1:1", nil, cookie).Body.String()
 	for _, want := range []string{"<th scope=\"col\">Certificate</th>", `<span class="badge">302</span> https://www.example.net`,
-		`<span class="badge">redirect</span>`, ">our certificate<", ">waiting<", `name="kind" value="redirect"`, "/static/proxykind.js"} {
+		`<span class="badge">redirect</span>`, ">our certificate<", ">waiting<", `name="kind" value="redirect"`, "/static/proxykind.js",
+		"anyone (redirect)"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("page lacks %s", want)
 		}
+	}
+	if strings.Contains(b, "open to anyone") || strings.Contains(b, "▲ anyone") {
+		t.Error("an open redirect raised the open-host warning")
 	}
 }
 

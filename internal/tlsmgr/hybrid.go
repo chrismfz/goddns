@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -31,12 +32,60 @@ type Hybrid struct {
 	files *Files     // the static base; may be nil if the file pair won't load
 	acme  certSource // ACME on-demand fallback; nil = files-only (degraded)
 	allow atomic.Pointer[map[string]struct{}]
+
+	// Backoff after a failed issuance: certmagic's on-demand path tries a new
+	// order on every handshake, so a listed name that doesn't point here (a
+	// customer domain saved before its record moved, or a scanner sending its
+	// SNI) would otherwise burn the CA's failed-validation and new-order
+	// limits, which are per account and also stop our other renewals.
+	mu     sync.Mutex
+	failed map[string]failState
+	now    func() time.Time // tests
+}
+
+type failState struct {
+	until time.Time
+	wait  time.Duration
+}
+
+// Backoff bounds: the first retry after 10 minutes, doubling to 6 hours.
+const (
+	backoffFirst = 10 * time.Minute
+	backoffMax   = 6 * time.Hour
+)
+
+// inBackoff reports whether name's last issuance failed recently.
+func (h *Hybrid) inBackoff(name string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	f, ok := h.failed[name]
+	return ok && h.now().Before(f.until)
+}
+
+// noteResult records an ACME attempt for name: a failure starts or doubles
+// its backoff, a success clears it.
+func (h *Hybrid) noteResult(name string, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ok {
+		delete(h.failed, name)
+		return
+	}
+	f := h.failed[name]
+	switch {
+	case f.wait == 0:
+		f.wait = backoffFirst
+	case f.wait < backoffMax:
+		f.wait = min(2*f.wait, backoffMax)
+	}
+	f.until = h.now().Add(f.wait)
+	h.failed[name] = f
 }
 
 // NewHybrid builds a hybrid source over an optional file base. Call SetACME to
 // attach the fallback and SetAllowed to seed the allowlist before serving.
 func NewHybrid(files *Files) *Hybrid {
-	h := &Hybrid{files: files}
+	h := &Hybrid{files: files, failed: map[string]failState{}, now: time.Now}
 	empty := map[string]struct{}{}
 	h.allow.Store(&empty)
 	return h
@@ -95,11 +144,13 @@ func (h *Hybrid) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	// 2. ACME on-demand, but only for names on the allowlist (the gate). The
 	//    allowlist check here mirrors Decide so an off-list name never even
 	//    reaches the solver.
-	if h.acme != nil && name != "" && h.allowed(name) {
+	if h.acme != nil && name != "" && h.allowed(name) && !h.inBackoff(name) {
 		if cert, err := h.acme.GetCertificate(hello); err == nil && cert != nil {
+			h.noteResult(name, true)
 			return cert, nil
 		} else if err != nil {
-			log.Printf("hybrid: ACME fallback for %q failed: %v", name, err)
+			h.noteResult(name, false)
+			log.Printf("hybrid: ACME fallback for %q failed: %v (next try after a backoff)", name, err)
 		}
 	}
 

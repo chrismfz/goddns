@@ -149,9 +149,16 @@ func NewACME(ctx context.Context, o ACMEOptions) (*ACME, error) {
 			}
 		}
 		useDNS := o.UseDNS01
+		notOurs := func(n string) bool { return !useDNS(n) }
 		magic.Issuers = []certmagic.Issuer{
 			gatedIssuer{issuer, useDNS, "DNS-01"},
-			gatedIssuer{certmagic.NewACMEIssuer(magic, alpn), func(n string) bool { return !useDNS(n) }, "TLS-ALPN-01"},
+			gatedIssuer{certmagic.NewACMEIssuer(magic, alpn), notOurs, "TLS-ALPN-01"},
+			// then DNS-01 again for those, as before this split: a name in a
+			// zone the ACME key can write (an acme-update grant) still gets
+			// its cert when 443 isn't reachable for the CA; in a zone it
+			// can't write, the RFC 2136 update is refused before any
+			// validation is attempted
+			gatedIssuer{issuer, notOurs, "DNS-01 (fallback)"},
 		}
 	}
 

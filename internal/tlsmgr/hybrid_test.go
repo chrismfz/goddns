@@ -297,3 +297,43 @@ func TestGatedIssuerAndChallenge(t *testing.T) {
 		t.Error("no split: DNS-01 for all")
 	}
 }
+
+// A failed issuance backs the name off (file cert meanwhile), doubling, and a
+// success clears it.
+func TestHybridIssuanceBackoff(t *testing.T) {
+	now := time.Now()
+	fa := &fakeACME{fail: true}
+	h := NewHybrid(newFilesFor(t, now.Add(-time.Hour), now.Add(time.Hour), "*.myip.gr"))
+	h.SetACME(fa)
+	h.SetAllowed([]string{"parked.example.net"})
+	clock := now
+	h.now = func() time.Time { return clock }
+	try := func() { _, _ = h.GetCertificate(hello("parked.example.net")) }
+
+	try()
+	try() // within the backoff: no new attempt
+	if len(fa.calls) != 1 {
+		t.Fatalf("calls %v", fa.calls)
+	}
+	clock = clock.Add(backoffFirst + time.Second)
+	try()
+	if len(fa.calls) != 2 {
+		t.Fatalf("after backoff: %v", fa.calls)
+	}
+	clock = clock.Add(backoffFirst + time.Second) // the second wait is 2x
+	try()
+	if len(fa.calls) != 2 {
+		t.Fatalf("doubling: %v", fa.calls)
+	}
+	clock = clock.Add(backoffFirst)
+	fa.fail, fa.cert = false, &tls.Certificate{}
+	try()
+	if len(fa.calls) != 3 || h.inBackoff("parked.example.net") {
+		t.Fatalf("success: %v", fa.calls)
+	}
+	// TLS-ALPN challenge hellos are never held back by it
+	h.noteResult("parked.example.net", false)
+	if _, err := h.GetCertificate(&tls.ClientHelloInfo{ServerName: "parked.example.net", SupportedProtos: []string{ACMETLS1}}); err != nil {
+		t.Fatal(err)
+	}
+}

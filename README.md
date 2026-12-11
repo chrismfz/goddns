@@ -260,7 +260,13 @@ TLS-terminating reverse proxy — see below):
     zone goddns can't write: **TLS-ALPN-01**, answered by the proxy listener
     itself. The name only needs an A / AAAA record to this server and the
     listener reachable on port 443 (the CA always connects there); nothing
-    else in DNS. The first visit after it points here issues the cert.
+    else in DNS. The first visit after it points here issues the cert. If
+    that fails, DNS-01 is still tried after it (a zone with an
+    `acme-update` grant keeps working without 443).
+
+  A failed issuance backs the name off (10 minutes, doubling to 6 hours;
+  the file cert is served meanwhile), so a listed name that doesn't point
+  here yet can't burn Let's Encrypt's rate limits handshake after handshake.
 
   The proxy page shows each host's certificate (ours / Let's Encrypt with its
   challenge / waiting).

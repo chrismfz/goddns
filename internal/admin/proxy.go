@@ -98,7 +98,7 @@ func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a serv
 			row.Live, row.Active, row.SeenAgo = true, st.Active, agoText(st.LastSeen)
 			row.LiveReq, row.Live4xx, row.Live5xx, row.LiveOut = st.Requests, st.Status4xx, st.Status5xx, humanBytes(st.BytesOut)
 		}
-		if served && len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
+		if served && rule.Redirect == "" && len(rule.Allow) == 0 && len(rule.BasicAuth) == 0 {
 			open++
 		}
 		rows = append(rows, row)
@@ -278,7 +278,7 @@ const proxyPages = `
 <td class="mono">{{.Host}}{{if .Disabled}} <span class="badge warn">disabled</span>{{end}}</td>
 <td class="mono muted" style="font-size:13px">{{if .Redirect}}<span class="badge">{{.Code}}</span> {{.Redirect}}{{if .KeepPath}}<span class="muted">/…</span>{{end}}{{else}}{{.Upstream}}{{end}}</td>
 {{if $.Certs}}<td style="font-size:13px">{{if .Cert}}<span class="{{if .CertWarn}}warn{{else}}ok{{end}}" title="{{.CertTitle}}">{{.Cert}}</span>{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
-<td>{{if .Disabled}}<span class="muted">nobody: not served</span>{{else}}{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}<span class="warn">▲ anyone</span>{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}{{end}}</td>
+<td>{{if .Disabled}}<span class="muted">nobody: not served</span>{{else}}{{if .Allow}}<span class="ok" title="{{range $i, $n := .Allow}}{{if $i}}, {{end}}{{$n}}{{end}}">IP ranges · {{len .Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}{{if .Redirect}}<span class="muted">anyone (redirect)</span>{{else}}<span class="warn">▲ anyone</span>{{end}}{{end}}{{if .Rate}}<div class="muted" style="font-size:12px">≤ {{.Rate}} req/s per visitor</div>{{end}}{{end}}</td>
 <td>{{if .Redirect}}<span class="badge">redirect</span>{{else}}{{if .BMC}}<span class="badge">BMC</span> {{end}}{{if .Console}}<span class="badge">console :{{.Console}}</span> {{end}}{{if .Verify}}<span class="badge">checks inside cert</span> {{end}}{{if .Preserve}}<span class="badge">keeps Host</span>{{end}}{{if not (or .BMC .Console .Verify .Preserve)}}<span class="muted">web</span>{{end}}{{end}}</td>
 <td style="text-align:right">{{.Week}}</td>
 <td class="muted" style="font-size:13px">{{if .Live}}{{if .Active}}<span class="ok">● {{.Active}} open</span>{{else}}last {{.SeenAgo}}{{end}}
