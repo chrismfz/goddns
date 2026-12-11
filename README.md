@@ -548,7 +548,7 @@ restore). A login holds at most 25 tokens.
 | `POST /api/v1/ddns/{fqdn}/rotate` | | `ddns:write` |
 | `DELETE /api/v1/ddns/{fqdn}` | | `ddns:write` |
 | `GET /api/v1/vhosts` | | `proxy:read` |
-| `PUT /api/v1/vhosts/{host}[?dry_run=1]` | the vhost rule (`upstream`, `allow`, …) | `proxy:write` |
+| `PUT /api/v1/vhosts/{host}[?dry_run=1]` | the vhost rule (`upstream` or `redirect` + `redirect_code` / `keep_path`, `allow`, …; without `disabled` a host keeps its current state) | `proxy:write` |
 | `DELETE /api/v1/vhosts/{host}[?dry_run=1]` | | `proxy:write` |
 | `GET /api/v1/users` | | `users:admin` |
 | `PUT` / `DELETE /api/v1/users/{user}/zones/{zone}` | | `users:admin` |

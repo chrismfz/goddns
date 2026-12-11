@@ -232,3 +232,14 @@ func (a *ACME) Expiry(name string) (notAfter time.Time, ok bool) {
 	}
 	return leaf.NotAfter, true
 }
+
+// Holds reports whether an in-date certificate for name is in memory.
+func (a *ACME) Holds(name string) bool {
+	now := time.Now()
+	for _, c := range a.cache.AllMatchingCertificates(name) {
+		if c.Leaf != nil && now.Before(c.Leaf.NotAfter) {
+			return true
+		}
+	}
+	return false
+}

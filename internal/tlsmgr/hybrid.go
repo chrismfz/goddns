@@ -62,16 +62,14 @@ func (h *Hybrid) inBackoff(name string) bool {
 	return ok && h.now().Before(f.until)
 }
 
-// acmeHolds reports whether ACME already has an in-date certificate for name
-// (cache or storage): serving it places no order, so the backoff doesn't
-// apply. An obtain can finish after the handshake that started it gave up.
+// acmeHolds reports whether ACME has an in-date certificate for name in
+// memory: serving it places no order, so the backoff doesn't apply (an obtain
+// can finish after the handshake that started it gave up). Memory only, so a
+// client looping on a backed-off name costs no disk reads; a backoff starts
+// empty at each start, when certs on disk are loaded on first use anyway.
 func (h *Hybrid) acmeHolds(name string) bool {
-	ai, ok := h.acme.(acmeInfo)
-	if !ok {
-		return false
-	}
-	na, ok := ai.Expiry(name)
-	return ok && h.now().Before(na)
+	c, ok := h.acme.(interface{ Holds(string) bool })
+	return ok && c.Holds(name)
 }
 
 // noteResult records an ACME attempt for name: a failure starts or doubles

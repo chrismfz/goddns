@@ -384,6 +384,7 @@ func (s *statusACME) Challenge(string) string { return "TLS-ALPN-01" }
 func (s *statusACME) Expiry(string) (time.Time, bool) {
 	return s.expiry, !s.expiry.IsZero()
 }
+func (s *statusACME) Holds(string) bool { return time.Now().Before(s.expiry) }
 
 // In backoff, a certificate ACME already holds is still served (no order is
 // placed for it); without one, ACME isn't asked.

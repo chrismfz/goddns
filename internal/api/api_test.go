@@ -357,6 +357,28 @@ func TestAPIVhosts(t *testing.T) {
 	if code, _ := f.do(t, "DELETE", "/api/v1/vhosts/nas.example.com", tok, ""); code != 200 {
 		t.Fatalf("vhost del: %d", code)
 	}
+
+	// a redirect host round-trips through the API
+	if code, out := f.do(t, "PUT", "/api/v1/vhosts/parked.example.com", tok,
+		`{"redirect":"https://www.example.com","redirect_code":302,"keep_path":true}`); code != 200 {
+		t.Fatalf("redirect set: %d %v", code, out)
+	}
+	_, out = f.do(t, "GET", "/api/v1/vhosts", tok, "")
+	if s := fmt.Sprint(out["vhosts"]); !strings.Contains(s, "redirect:https://www.example.com") || !strings.Contains(s, "redirect_code:302") ||
+		!strings.Contains(s, "keep_path:true") {
+		t.Fatalf("redirect listed: %s", s)
+	}
+	// a PUT without "disabled" keeps a disabled host disabled
+	if code, _ := f.do(t, "PUT", "/api/v1/vhosts/parked.example.com", tok,
+		`{"redirect":"https://www.example.com","disabled":true}`); code != 200 {
+		t.Fatal("disable")
+	}
+	if code, _ := f.do(t, "PUT", "/api/v1/vhosts/parked.example.com", tok, `{"redirect":"https://www.example.org"}`); code != 200 {
+		t.Fatal("edit")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "proxy.d", "parked.example.com.conf.disabled")); err != nil {
+		t.Errorf("the edit re-enabled the host: %v", err)
+	}
 }
 
 func TestAPIHeavyBudgetAndUnattributable(t *testing.T) {
