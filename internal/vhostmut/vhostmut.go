@@ -331,6 +331,9 @@ func renderFragment(host string, pr config.ProxyRule) string {
 	if len(pr.BasicAuth) > 0 {
 		fmt.Fprintf(&b, "basic_auth      = %s\n", tomlStrArray(pr.BasicAuth))
 	}
+	if pr.Guarded {
+		b.WriteString("guarded         = true   # a customer's host: upstream dialed at public addresses only\n")
+	}
 	if pr.Disabled {
 		b.WriteString("disabled        = true   # kept, not served\n")
 	}

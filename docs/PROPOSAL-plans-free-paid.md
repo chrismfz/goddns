@@ -279,8 +279,13 @@ per-service state.
      zones (label rules, reserved names, the operator's names never taken);
      deleting one drops its A/AAAA from the zone; `/provision/purge` kind
      `ddns`. The reserved list is a constant (no `[shared] reserved` key yet).
-   - **2b:** customer proxy hosts (shared domain and own domain; SSRF dialer,
-     wildcard cert), purge kind `proxy`, the feature suspend.
+   - **2b (built 2026-12-21):** customer proxy hosts (shared proxy domain
+     and own zone; `guarded = true` fragments dialed through the SSRF guard,
+     `proxy_guard_deny`; a shared proxy domain needs its wildcard pointing
+     here and a wildcard cert_file), purge kind `proxy`, the proxy page form.
+     No user-role proxy API yet (the page only).
+   - **2c:** the feature suspend (a paid tunnel or proxy unpaid: those
+     features off, the DynDNS gift kept).
 3. Traffic cap.
 4. SSH tunnels (`AuthorizedKeysCommand`).
 
