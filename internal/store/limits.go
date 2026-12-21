@@ -104,10 +104,3 @@ func (s *Store) LimitsAll() (map[string]LoginLimits, error) {
 	}
 	return out, rows.Err()
 }
-
-// OwnedRecords counts the DynDNS records user owns.
-func (s *Store) OwnedRecords(user string) (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM records WHERE owner = ? COLLATE NOCASE`, user).Scan(&n)
-	return n, err
-}

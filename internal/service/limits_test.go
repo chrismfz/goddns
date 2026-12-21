@@ -210,3 +210,35 @@ func TestProvisionLimits(t *testing.T) {
 		t.Fatalf("admin login: %v", err)
 	}
 }
+
+// Review of #126: a name left in a zone the login no longer holds is
+// neither shown nor deletable by it, so it must not count toward its limit.
+func TestLimitsCountOnlyHeldNames(t *testing.T) {
+	s, _, _ := dynRig(t)
+	kim := Actor{User: "kim", Role: RoleUser}
+	if _, err := s.DynSetup(who, "shop.example.org", "dyn", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LimitsSet(who, "kim", &store.Limits{DDNSNames: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.DDNSAdd(kim, "a.dyn.shop.example.org", "dyn.shop.example.org", 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revoke(who, "kim", "dyn.shop.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := s.LimitsOf(who, "kim"); err != nil || info.Used.DDNSNames != 0 {
+		t.Fatalf("a name in a zone taken away still counts: %+v %v", info, err)
+	}
+	if err := s.underLimit(kim, s.kindDDNSNames()); err != nil {
+		t.Fatalf("stuck at the limit: %v", err)
+	}
+	// given back: it counts again
+	if err := s.Grant(who, "kim", "dyn.shop.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := s.LimitsOf(who, "kim"); info.Used.DDNSNames != 1 {
+		t.Fatalf("held again: %+v", info.Used)
+	}
+}

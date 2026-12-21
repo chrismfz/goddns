@@ -79,8 +79,8 @@ type LimitsInfo struct {
 	Login  string       `json:"login"`
 	Set    bool         `json:"set"` // false: no row, no limits
 	Limits store.Limits `json:"limits"`
-	// Used counts what the login has made: DynDNS names it owns, its zones
-	// with a DynDNS zone below them. (Proxy hosts, tunnels and traffic come
+	// Used counts what the login has made: DynDNS names it owns in zones it
+	// still holds, its zones with a DynDNS zone below them. (Proxy hosts, tunnels and traffic come
 	// with the features that make them.)
 	Used      store.Limits `json:"used"`
 	UpdatedAt string       `json:"updated_at,omitempty"`
@@ -103,7 +103,7 @@ func (s *Service) LimitsOf(a Actor, login string) (LimitsInfo, error) {
 		out.Set, out.Limits = true, row.Limits
 		out.UpdatedAt, out.UpdatedBy = row.UpdatedAt.UTC().Format("2006-01-02 15:04"), row.UpdatedBy
 	}
-	if out.Used.DDNSNames, err = s.store.OwnedRecords(login); err != nil {
+	if out.Used.DDNSNames, err = s.ddnsNamesUsed(login); err != nil {
 		return out, err
 	}
 	if out.Used.DynZones, err = s.dynZonesUsed(login); err != nil {
@@ -212,7 +212,7 @@ type limitKind struct {
 }
 
 func (s *Service) kindDDNSNames() limitKind {
-	return limitKind{"DynDNS names", func(l store.Limits) int { return l.DDNSNames }, s.store.OwnedRecords}
+	return limitKind{"DynDNS names", func(l store.Limits) int { return l.DDNSNames }, s.ddnsNamesUsed}
 }
 
 func (s *Service) kindDynZones() limitKind {
@@ -245,6 +245,32 @@ func (s *Service) underLimit(a Actor, k limitKind) error {
 		return invalid("your plan has no %s — ask us, or upgrade it", k.what)
 	}
 	return invalid("your plan allows %d %s and you have %d — remove one to add another, or upgrade it", max, k.what, used)
+}
+
+// ddnsNamesUsed counts the DynDNS names login owns in zones it still holds:
+// the ones it sees and can delete (DDNSList). A name left in a zone taken
+// from it no longer counts, or the login could be stuck at its limit with
+// names it can't remove.
+func (s *Service) ddnsNamesUsed(login string) (int, error) {
+	zones, err := s.store.GrantsFor(login)
+	if err != nil || len(zones) == 0 {
+		return 0, err
+	}
+	held := make(map[string]bool, len(zones))
+	for _, z := range zones {
+		held[NormZone(z)] = true
+	}
+	recs, err := s.store.List()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range recs {
+		if r.Owner != "" && sameLogin(r.Owner, login) && held[NormZone(r.Zone)] {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // dynZonesUsed counts login's zones that have a dynamic zone directly below

@@ -134,7 +134,15 @@ func (s *Service) ProvisionWithLimits(a Actor, login, pass, client, domain strin
 		out.Warning = zc.Warning
 	}
 	if lim != nil {
-		if out.LimitsSet, err = s.putLimits(a, login, client, *lim); err != nil {
+		// under userMu, the login looked up again: a login deleted since
+		// (UserDel purges its row under the same lock) gets no row back
+		// for a later login of that name to inherit
+		userMu.Lock()
+		if _, err = s.account(login); err == nil {
+			out.LimitsSet, err = s.putLimits(a, login, client, *lim)
+		}
+		userMu.Unlock()
+		if err != nil {
 			return nil, err
 		}
 	}

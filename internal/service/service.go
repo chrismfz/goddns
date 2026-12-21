@@ -95,7 +95,6 @@ type Store interface {
 	LimitsPut(user string, l store.Limits, by string) error
 	LimitsDel(user string) (bool, error)
 	LimitsAll() (map[string]store.LoginLimits, error)
-	OwnedRecords(user string) (int, error)
 
 	SSOPut(hash, login string, expires time.Time) error
 	SSOTake(hash string, now time.Time) (string, bool, error)
