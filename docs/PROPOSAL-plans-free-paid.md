@@ -1,8 +1,14 @@
 # Proposal: plans — free DynDNS and proxy on our names, paid custom domains and tunnels
 
-Status: **draft 2026-12-21, for Chris's OK.** Section 5 revises a decision recorded
-in BACKLOG.md ("Tunnels → NOT building a native `goddns tunnel`"), so it needs an
-explicit OK and the revision written there (AGENTS.md §4.4).
+Status: **draft 2026-12-21, for Chris's OK.** Decisions taken the same day:
+
+| Question | Decision (Chris, 2026-12-21) |
+|---|---|
+| Free names under `myip.gr`? | No: a **separate domain**, which an admin **declares as shared** in goddns |
+| Automatic setup of free orders? | Per product in MyCS (`products.autosetup`, already there), free or paid alike |
+| What a free plan gives | **Limits per product**, set in MyCS: max DynDNS names, max proxy hosts, max tunnels, max own-domain DynDNS zones, max proxy traffic a month |
+| Native tunnel | **Later, or never.** Not in this plan; the BACKLOG decision stands |
+| Terminating a free plan | Its names, hosts and tunnels are **deleted** |
 
 ## The ask (Chris, 2026-12-21)
 
@@ -11,7 +17,7 @@ explicit OK and the revision written there (AGENTS.md §4.4).
 - **Paid:** the customer's own domain (today's mydns product and the DynDNS
   wizard), and **tunnels**: a proxy host that reaches the customer either
   directly ("standalone": upstream = their address) or through a tunnel
-  (SSH, and a native goddns tunnel).
+  (SSH; a native goddns tunnel is deferred, section 5b).
 - The billing system (MyCS, the `MyDns` extension) decides what each customer may
   do. ngm needs nothing for this: its own DynDNS stays part of its hosting accounts.
 
@@ -21,7 +27,8 @@ explicit OK and the revision written there (AGENTS.md §4.4).
 |---|---|---|
 | Provisioning | `POST /api/v1/provision`: one login + one zone; `/provision/suspend` turns the whole login off | a login without a zone; limits; suspend of one feature |
 | Limits | none: a `user` login adds unlimited DDNS names in the dynamic zones it holds, runs the wizard on each of its zones | per-login limits |
-| DDNS on our names | only an admin makes a name in `ddns.myip.gr` and assigns it (name grant) | self-service names in operator-chosen zones |
+| Terminate | MyCS's `MyDns` does nothing on goddns (staff task) | deleting what a terminated plan made |
+| DDNS on our names | only an admin makes a name in `ddns.myip.gr` and assigns it (name grant) | self-service names in zones an admin declares shared |
 | Proxy hosts | admin-only CRUD (`proxy.d/` fragments); a user may turn an assigned host off/on | customer-made hosts, with a restricted rule |
 | Tunnels | one shared `tunnel` account, documented in the README; any key may bind any port | one tunnel per customer, bound to its own port |
 | TLS | `hybrid`: file cert first (wildcards included), else on-demand ACME per allowlisted host | a wildcard for the free proxy domain |
@@ -37,7 +44,7 @@ CREATE TABLE IF NOT EXISTS login_limits (
     proxy_hosts INTEGER NOT NULL DEFAULT 0, -- customer-made proxy hosts (free + own domain)
     tunnels     INTEGER NOT NULL DEFAULT 0,
     dyn_zones   INTEGER NOT NULL DEFAULT 0, -- DynDNS wizard children (own domain)
-    traffic_gb  INTEGER NOT NULL DEFAULT 0, -- proxy traffic a month; 0 = no cap
+    traffic_gb  INTEGER NOT NULL DEFAULT 0, -- proxy traffic a month; 0 = no cap (section 4)
     suspended   TEXT    NOT NULL DEFAULT '',-- features turned off: "tunnels,proxy"
     updated_at  INTEGER NOT NULL,
     updated_by  TEXT    NOT NULL
@@ -56,22 +63,39 @@ CREATE TABLE IF NOT EXISTS login_limits (
   hosts. DDNS names are never turned off by a feature suspend (the free gift
   stays when a paid tunnel goes unpaid).
 
-## 2. Free names in operator-chosen zones
+## 2. Free names in shared zones and domains
 
-```toml
-[free]
-ddns_zones    = ["free.dyndns.example.net"]  # dynamic zones the operator made
-proxy_domains = ["free.proxy.example.net"]   # proxy hosts are <label>.<domain>
-reserved      = ["www", "mail", "admin", "api", "ns1", "ns2", "ns3", "login", "secure"]
+The free names live under a **separate registrable domain** (decided), which an
+admin **declares as shared** in goddns. The declaration is data in goddns.db,
+not config, because goddns never rewrites `goddns.conf`:
+
+```sql
+CREATE TABLE IF NOT EXISTS shared_domains (
+    name       TEXT NOT NULL,    -- a zone served here (ddns) or a domain (proxy)
+    kind       TEXT NOT NULL CHECK (kind IN ('ddns','proxy')),
+    created_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    PRIMARY KEY (name, kind)
+);
 ```
 
-- The operator creates the free zones **once, by hand** (or with the wizard as
-  admin). goddns only adds names in them by UPDATE, as in `ddns.myip.gr` today.
-  No existing zone changes model (§1 of AGENTS.md holds).
+- Admin only: a "Shared" switch on the zone page and on the proxy page, plus
+  `goddns shared add|del|list` and the admin API. Audited.
+- **ddns:** the name must be a **dynamic** zone served here. The operator makes
+  it once (by hand, or with the wizard as admin); goddns then only adds names in
+  it by UPDATE, as in `ddns.myip.gr` today. No existing zone changes model
+  (AGENTS.md §1 holds).
+- **proxy:** a domain whose wildcard record (`*.<domain>`) points at the proxy.
+  goddns checks that it answers before it accepts the declaration.
+- Un-sharing is refused while names or hosts are still in it: they are deleted
+  first, on purpose, by an admin.
+- Reserved labels (`www`, `mail`, `admin`, `api`, `ns1`–`ns3`, `login`,
+  `secure`, …) are a constant list in the code, with an optional `[shared]
+  reserved` addition in the config.
 - A user whose limit allows it picks a **label**; goddns makes `<label>.<zone>`.
   Labels: `a-z 0-9 -`, 3–32 characters, one label, not `reserved`, first come.
 - **DDNS:** the record is owned by the user. `DDNSTokenAllowed` gains one case:
-  owner enabled **and** the zone is in `ddns_zones` (instead of a zone grant).
+  owner enabled **and** the zone is shared for `ddns` (instead of a zone grant).
 - **Proxy host:** a `proxy.d/<label>.<domain>.conf` fragment, written through the
   service, plus a name grant (`kind = proxy`) to the user. The user edits only
   the fields of section 3.
@@ -79,7 +103,7 @@ reserved      = ["www", "mail", "admin", "api", "ns1", "ns2", "ns3", "login", "s
   the labels in the panel after single sign-on. Nothing is named at order time,
   so an order never fails on a taken label.
 
-### Recommendation: a separate domain for the free names
+### Why a separate domain (decided)
 
 Not a subdomain of `myip.gr`, for three reasons:
 
@@ -96,7 +120,8 @@ A separate domain, submitted to the Public Suffix List, isolates all three.
 
 One wildcard certificate `*.free.proxy.example.net` as the **file cert**:
 `hybrid` already serves a covering file cert first, so no per-host order is
-made. It is issued by DNS-01 through the existing `_acme-challenge` setup.
+made. A shared proxy domain without a wildcard cert is refused at declaration
+(per-host ACME orders would hit the CA's limits). It is issued by DNS-01 through the existing `_acme-challenge` setup.
 goddns' own ACME issues one host today, so either it learns to keep a wildcard,
 or certbot on sdns keeps it. A wildcard covers one label: free hosts are always
 exactly `<label>.<proxy_domain>`.
@@ -112,7 +137,7 @@ exactly `<label>.<proxy_domain>`.
 
 **The load-bearing part: an SSRF guard.** A customer upstream is dialed through
 a guarded dialer that resolves **at dial time** and refuses loopback, private,
-link-local, CGNAT, multicast, and our own prefixes (`[free] deny_upstream`, the
+link-local, CGNAT, multicast, and our own prefixes (`[shared] deny_upstream`, the
 AS216285 ranges). The check must be at dial time, not at save time: a DDNS name
 the customer controls can point at `127.0.0.1` or a BMC a second later (DNS
 rebinding). Without the guard, a free host pointed at `127.0.0.1:8245` or the
@@ -125,12 +150,17 @@ from on-demand ACME (the existing allowlist and failure backoff).
 
 `proxy_traffic` already counts per host. With `traffic_gb > 0`, the login's hosts
 answer 503 for the rest of the month once the month's total passes it; raising
-the limit reopens them at the next reload. Optional; the free plan probably
-needs it.
+the limit reopens them at the next reload. It is one of the product's limits in
+MyCS, like the others (decided). The customer's page shows the month's total
+against the limit.
 
-## 5. Tunnels (both kinds)
+## 5. Tunnels
 
-One table for both kinds; a tunnel is a loopback port, and goddns sets the upstream
+SSH now (5a). The native tunnel (5b) is **deferred, maybe never** (decided): the
+BACKLOG decision "not building a native `goddns tunnel`" stays as it is. The
+table keeps a `kind` column so 5b can be added without a migration.
+
+One table; a tunnel is a loopback port, and goddns sets the upstream
 of the customer's proxy host to it.
 
 ```sql
@@ -186,7 +216,7 @@ restrict,port-forwarding,permitlisten="127.0.0.1:20417" ssh-ed25519 AAAA... tunn
 - Today's hand-added keys in `~tunnel/.ssh/authorized_keys` move to the table
   (with their ports) before `AuthorizedKeysFile none` is set.
 
-### 5b. Native `goddns tunnel`
+### 5b. Native `goddns tunnel` (deferred, kept as a sketch)
 
 ```
 goddns tunnel -server tunnel.example.net -token <t> -local 127.0.0.1:8080
@@ -198,8 +228,8 @@ goddns tunnel -server tunnel.example.net -token <t> -local 127.0.0.1:8080
 - The proxy resolves the host's upstream to the live session instead of dialing
   a port. No session = 502 with a clear page.
 - Cost: a stream multiplexer. Either a dependency (yamux) behind one adapter, or
-  our own framing over the upgraded connection. This is the decision to revise
-  in BACKLOG.
+  our own framing over the upgraded connection. Building it would revise the
+  BACKLOG decision, with Chris's OK.
 - Same table, limits, hosts and traffic as 5a.
 
 ## 6. API (`provision` scope, audited)
@@ -209,6 +239,11 @@ goddns tunnel -server tunnel.example.net -token <t> -local 127.0.0.1:8080
 | `POST /api/v1/provision` | `domain` optional (a free plan has none); `limits` optional |
 | `POST /api/v1/provision/limits` | new: `{login, client, limits}`, **absolute** values |
 | `POST /api/v1/provision/suspend`, `/unsuspend` | `features` optional (`["tunnels","proxy"]`); omitted = the whole login, as today |
+| `POST /api/v1/provision/purge` | new: `{login, client, kinds}` deletes the login's names in shared zones, its hosts in shared domains and its tunnels, for the kinds given. **Never a zone**, never a host or name outside the shared ones. Audited per item |
+
+`purge` gives the `provision` scope its first delete. It is bounded to what a
+plan made in shared zones and domains; an own-domain zone still stays with staff,
+as today.
 
 MyCS sends **the client's total**: one login serves every service of a client, so
 a free plan plus a paid tunnel is one row with both numbers. goddns keeps no
@@ -216,31 +251,37 @@ per-service state.
 
 ## 7. MyCS side (`MyDns` extension)
 
-- Product options: the limits above and "no domain" (the free product).
+- Product options: the limits of section 1 (max DynDNS names, proxy hosts,
+  tunnels, own-domain DynDNS zones, traffic GB a month) and "no domain".
 - Create sends the limits. **ChangePackage** calls `/provision/limits`.
-  Suspend sends the features of that product only. Terminate recomputes the
-  client's totals without that service.
+  Suspend sends the features of that product only.
+- **Terminate** recomputes the client's totals without that service and sends
+  them. For every kind whose total becomes 0 it calls `/provision/purge`: the
+  names, hosts and tunnels of that kind are deleted (decided). A kind whose
+  total stays above 0 but under the count keeps its items; new ones are refused
+  and staff get a task.
 - Totals = the sum over the client's active services on that goddns server.
-- The free product: price 0, set up on order (no staff approval), with the
-  anti-abuse that MyCS already has (captcha) and one free plan per client.
-- The paid tunnel product: a normal product with its price and cycle.
+- Automatic setup is the product's own `autosetup` (order / payment / accept /
+  never), the same for a free or a paid product (decided). Nothing new in MyCS
+  for it.
 
 ## 8. Phases
 
-1. `login_limits` + the provision API + MyCS product options (limits enforced on
-   today's DDNS and wizard).
-2. Free zones: DDNS names and customer proxy hosts (SSRF dialer, wildcard cert).
-3. SSH tunnels (`AuthorizedKeysCommand`).
-4. Native tunnel.
-5. Traffic cap.
+1. `login_limits` + the provision API (`limits`, `purge`, feature suspend) +
+   the MyCS product options (limits enforced on today's DDNS and wizard).
+2. Shared zones and domains: DDNS names and customer proxy hosts (SSRF dialer,
+   wildcard cert).
+3. Traffic cap.
+4. SSH tunnels (`AuthorizedKeysCommand`).
+
+The native tunnel is not in the plan.
 
 Each phase is its own PR, with code review. Phases 1–2 touch `service/records`
 and `ddns`, so they also need the §4.3 confirmation that the invariants hold.
 
 ## Open questions
 
-1. A separate registrable domain for the free names (recommended), or under `myip.gr`?
-2. Free orders set up automatically? Which anti-abuse: captcha, one per client, email check?
-3. The free plan's numbers: 1 DDNS name + 1 proxy host? A traffic cap?
-4. Native tunnel: a dependency (yamux) or our own framing?
-5. On terminating a free plan: delete its names after a grace period, or leave them to staff?
+1. Anti-abuse for products that set up on order with no payment (a free plan):
+   captcha at checkout, one free plan per client, an email check? MyCS-side.
+2. The shared domain itself: which name? (Registration, a wildcard cert, and a
+   Public Suffix List submission.)
