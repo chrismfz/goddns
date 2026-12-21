@@ -395,6 +395,12 @@ func (s *Service) UserDel(a Actor, name string) error {
 			return fmt.Errorf("user %q not deleted: disabling it failed: %w", u.Name, err)
 		}
 	}
+	// its names on shared zones leave those zones first: PurgeUser forgets
+	// them, and a label still in the zone could never be taken again
+	if err := s.dropSharedNames(u.Name); err != nil {
+		s.Audit(a, "user-del-incomplete name=%s step=shared-names err=%q", u.Name, err.Error())
+		return fmt.Errorf("user %q not deleted (left disabled): removing its DynDNS names from shared zones failed: %w", u.Name, err)
+	}
 	if err := s.store.PurgeUser(u.Name); err != nil {
 		s.Audit(a, "user-del-incomplete name=%s step=purge err=%q", u.Name, err.Error())
 		return fmt.Errorf("user %q not deleted (left disabled): removing its grants, DDNS records and API tokens failed: %w", u.Name, err)

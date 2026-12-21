@@ -76,6 +76,17 @@ func (s *Service) SharedAdd(a Actor, kind, name string) error {
 	if !z.Dynamic {
 		return invalid("%s is a static zone: DynDNS names need a dynamic one (update-policy for goddns's key)", name)
 	}
+	// only the operator's own zones: sharing a customer's zone would let every
+	// plan make names inside that customer's domain
+	grants, err := s.store.GrantsAll()
+	if err != nil {
+		return err
+	}
+	for login, zs := range grants {
+		if containsStr(zs, name) {
+			return invalid("%s is held by the login %s — only a zone no login holds can be shared", name, login)
+		}
+	}
 	ok, err := s.store.SharedAdd(kind, name, a.User)
 	if err != nil {
 		return err
@@ -204,6 +215,11 @@ func (s *Service) checkSharedName(fqdn, zone string) error {
 	if !sharedLabelRe.MatchString(label) {
 		return invalid("%q: use 3-32 of a-z 0-9 - (not starting or ending with -)", label)
 	}
+	// "xn--…" (and any "??--" prefix RFC 5891 keeps for encodings) is an IDN:
+	// a look-alike of another name in a browser, never a customer's here
+	if len(label) >= 4 && label[2:4] == "--" {
+		return invalid("%q: a name with -- in its 3rd and 4th place (an IDN, xn--…) isn't allowed here", label)
+	}
 	if reservedLabels[label] {
 		return invalid("%q is reserved — pick another name", label)
 	}
@@ -295,10 +311,11 @@ func (s *Service) ProvisionPurge(a Actor, login, client string, kinds []string) 
 	return out, nil
 }
 
-// purgeDDNS deletes login's DynDNS names on shared zones it doesn't hold.
-func (s *Service) purgeDDNS(a Actor, login, client string) ([]string, error) {
+// sharedNamesOf is login's DynDNS names on shared zones it doesn't hold, by
+// zone (no trailing dots).
+func (s *Service) sharedNamesOf(login string) (map[string][]string, error) {
 	shared, err := s.sharedDDNSSet()
-	if err != nil {
+	if err != nil || len(shared) == 0 {
 		return nil, err
 	}
 	recs, err := s.store.List()
@@ -317,6 +334,31 @@ func (s *Service) purgeDDNS(a Actor, login, client string) ([]string, error) {
 			continue // its own zone: staff's
 		}
 		byZone[z] = append(byZone[z], strings.TrimSuffix(r.FQDN, "."))
+	}
+	return byZone, nil
+}
+
+// dropSharedNames takes login's names on shared zones out of those zones
+// (their records in goddns.db stay: the caller deletes them), so a deleted
+// login's names stop answering and their labels are free again.
+func (s *Service) dropSharedNames(login string) error {
+	byZone, err := s.sharedNamesOf(login)
+	if err != nil {
+		return err
+	}
+	for z, names := range byZone {
+		if err := s.dropNames(z, names); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// purgeDDNS deletes login's DynDNS names on shared zones it doesn't hold.
+func (s *Service) purgeDDNS(a Actor, login, client string) ([]string, error) {
+	byZone, err := s.sharedNamesOf(login)
+	if err != nil {
+		return nil, err
 	}
 	zones := make([]string, 0, len(byZone))
 	for z := range byZone {

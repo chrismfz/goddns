@@ -255,3 +255,48 @@ func TestProvisionPurge(t *testing.T) {
 		t.Fatalf("again: %+v %v", res, err)
 	}
 }
+
+// Review of #127: only the operator's zones are shared, no IDN look-alikes,
+// and a deleted login's names leave the shared zone.
+func TestSharedReviewFixes(t *testing.T) {
+	s, ed, _ := sharedRig(t)
+	kim := Actor{User: "kim", Role: RoleUser}
+	// kim's own wizard zone can't be shared
+	if _, err := s.DynSetup(who, "shop.example.org", "dyn", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SharedAdd(who, SharedDDNS, "dyn.shop.example.org"); !IsInvalid(err) || !strings.Contains(err.Error(), "held by the login kim") {
+		t.Fatalf("a customer's zone shared: %v", err)
+	}
+	if err := s.SharedAdd(who, SharedDDNS, "dyn.free.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LimitsSet(who, "kim", &store.Limits{DDNSNames: 3}); err != nil {
+		t.Fatal(err)
+	}
+	for _, idn := range []string{"xn--pypal-4ve", "ab--cd"} {
+		if _, _, err := s.DDNSAdd(kim, idn, "dyn.free.example", 60); !IsInvalid(err) || !strings.Contains(err.Error(), "IDN") {
+			t.Fatalf("%q: %v", idn, err)
+		}
+	}
+	if _, _, err := s.DDNSAdd(kim, "home", "dyn.free.example", 60); err != nil {
+		t.Fatal(err)
+	}
+	// kim deleted: home leaves the zone, and the label is free for lee
+	ed.calls = nil
+	if err := s.UserDel(who, "kim"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ed.calls) != 1 || !strings.Contains(ed.calls[0], "home.dyn.free.example. A") {
+		t.Fatalf("zone writes: %q", ed.calls)
+	}
+	if err := s.UserAdd(who, "lee", provPass, RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LimitsSet(who, "lee", &store.Limits{DDNSNames: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.DDNSAdd(Actor{User: "lee", Role: RoleUser}, "home", "dyn.free.example", 60); err != nil {
+		t.Fatalf("the freed label: %v", err)
+	}
+}
