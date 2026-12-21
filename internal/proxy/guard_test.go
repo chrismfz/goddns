@@ -78,7 +78,9 @@ func TestGuardedHostThroughTheProxy(t *testing.T) {
 func TestGuardDeniesThisServer(t *testing.T) {
 	oldSelf, oldLookup := selfAddrs, guardLookup
 	t.Cleanup(func() { selfAddrs, guardLookup = oldSelf, oldLookup })
-	selfAddrs = func(*config.Config) []net.IP { return []net.IP{net.ParseIP("198.51.100.10"), net.ParseIP("2001:db8::10")} }
+	selfAddrs = func(*config.Config) []net.IP {
+		return []net.IP{net.ParseIP("198.51.100.10"), net.ParseIP("2001:db8::10")}
+	}
 	guardLookup = func(context.Context, string) ([]net.IP, error) { return []net.IP{net.ParseIP("198.51.100.10")}, nil }
 	p := newProxy(t, map[string]config.ProxyRule{"cam.free.example": {Upstream: "http://home.dyn.example:8245", Guarded: true}})
 	for _, ip := range []string{"198.51.100.10", "2001:db8::10"} {
