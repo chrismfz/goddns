@@ -552,9 +552,20 @@ restore). A login holds at most 25 tokens.
 | `DELETE /api/v1/vhosts/{host}[?dry_run=1]` | | `proxy:write` |
 | `GET /api/v1/users` | | `users:admin` |
 | `PUT` / `DELETE /api/v1/users/{user}/zones/{zone}` | | `users:admin` |
-| `POST /api/v1/provision` `{login,password,client,domain}` | a billing system's order (WHMCS, see `whmcs/`): the client's login once, then a zone given to it; 201 made, 200 a retry, 409 someone else's login/zone — only ever adds | `provision` |
+| `POST /api/v1/provision` `{login,password,client,domain?,limits?}` | a billing system's order (WHMCS, see `whmcs/`; MyCS): the client's login once, then a zone given to it when `domain` is set, and the login's limits when `limits` is given; 201 a login or zone made, 200 otherwise (a retry, limits only), 409 someone else's login/zone — only ever adds | `provision` |
 | `POST /api/v1/sso` `{login,client}` | a one-time sign-on link (`/sso?t=…` on the admin UI's host, 60 s, once) for a billing client's own user-role login; never an admin | `provision` |
 | `POST /api/v1/provision/suspend` · `/unsuspend` `{login,client}` | a billing system's suspended (or reactivated) service: that client's own user-role login off (sessions end, no panel, API or DynDNS updates) or on; its zones keep answering. 200 `{changed}` (false: already so), 409 someone else's login | `provision` |
+| `POST /api/v1/provision/limits` `{login,client,limits}` | a billing system's change of plan: that client's own login's limits, absolute (the client's total over its products). 200 `{changed}`, 409 someone else's login | `provision` |
+
+`limits` is `{"ddns_names","proxy_hosts","tunnels","dyn_zones","traffic_gb"}`,
+every key required: a count, `0` = none, `-1` = unlimited (traffic: GB of proxy
+traffic a month). A user-role login with limits may own at most `ddns_names`
+DynDNS names and run the DynDNS wizard on at most `dyn_zones` of its zones;
+lowering a limit deletes nothing, it only refuses new ones. Admins, and what an
+admin makes for a user, are never limited; a login without limits has none.
+Proxy hosts, tunnels and traffic are kept for the features that will count them
+(`docs/PROPOSAL-plans-free-paid.md`). `goddns user limits <login>` shows or sets
+them from the console.
 
 `dry_run` returns the diff without changing anything. Errors are
 `{"error":"…"}` with 400 (bad request), 401 (token), 403 (scope, role or

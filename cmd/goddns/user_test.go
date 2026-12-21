@@ -10,6 +10,7 @@ import (
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/ddns"
+	"github.com/chrismfz/goddns/internal/store"
 	"github.com/miekg/dns"
 )
 
@@ -60,5 +61,17 @@ func TestOpsTextForAudit(t *testing.T) {
 	got := opsText(ops)
 	if !strings.Contains(got, "+www.example.com.") || !strings.Contains(got, "-*old.example.com. TXT") {
 		t.Fatalf("opsText: %q", got)
+	}
+}
+
+func TestParseLimitArgs(t *testing.T) {
+	l, err := parseLimitArgs(store.NoLimits, []string{"ddns_names=3", "dyn_zones=0", "traffic_gb=unlimited", "tunnels=-1"})
+	if err != nil || l != (store.Limits{DDNSNames: 3, ProxyHosts: -1, Tunnels: -1, DynZones: 0, TrafficGB: -1}) {
+		t.Fatalf("%+v %v", l, err)
+	}
+	for _, bad := range []string{"ddns_names", "ddns_names=x", "names=3"} {
+		if _, err := parseLimitArgs(store.NoLimits, []string{bad}); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
 	}
 }

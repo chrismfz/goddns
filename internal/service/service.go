@@ -91,6 +91,12 @@ type Store interface {
 	ProvisionOwnerDel(login string) error
 	ProvisionOwners() (map[string]string, error)
 
+	LimitsGet(user string) (store.LoginLimits, bool, error)
+	LimitsPut(user string, l store.Limits, by string) error
+	LimitsDel(user string) (bool, error)
+	LimitsAll() (map[string]store.LoginLimits, error)
+	OwnedRecords(user string) (int, error)
+
 	SSOPut(hash, login string, expires time.Time) error
 	SSOTake(hash string, now time.Time) (string, bool, error)
 }

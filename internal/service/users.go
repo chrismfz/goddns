@@ -120,6 +120,7 @@ type UserInfo struct {
 	Zones    []string  // granted zones (they apply while the role is "user")
 	Names    UserNames // DynDNS names and proxy hosts held by name grant
 	Client   string    // the billing client it belongs to ("whmcs:842"), "" if none: see ProvisionLink
+	Limits   string    // its limits in one line (FormatLimits), "" if it has none
 }
 
 // Users lists every login.
@@ -147,10 +148,18 @@ func (s *Service) Users(a Actor) ([]UserInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	limits, err := s.store.LimitsAll()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]UserInfo, 0, len(list))
 	for _, u := range list {
-		out = append(out, UserInfo{Name: u.Name, Role: u.Role, Disabled: !u.Active, MFA: u.MFA,
-			Created: u.Created.Format("2006-01-02"), Zones: grants[loginKey(u.Name)], Names: names[loginKey(u.Name)], Client: clients[u.Name]})
+		ui := UserInfo{Name: u.Name, Role: u.Role, Disabled: !u.Active, MFA: u.MFA,
+			Created: u.Created.Format("2006-01-02"), Zones: grants[loginKey(u.Name)], Names: names[loginKey(u.Name)], Client: clients[u.Name]}
+		if l, ok := limits[loginKey(u.Name)]; ok {
+			ui.Limits = FormatLimits(l.Limits)
+		}
+		out = append(out, ui)
 	}
 	return out, nil
 }

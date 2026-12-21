@@ -534,6 +534,29 @@ func TestAPIProvision(t *testing.T) {
 	if code, out := f.do(t, "POST", "/api/v1/provision/unsuspend", newTok("u5"), `{"login":"kim","client":"whmcs:842"}`); code != 200 || out["changed"] != true || out["suspended"] != false {
 		t.Fatalf("unsuspend: %d %v", code, out)
 	}
+	// the plan: limits with an order, and a change of plan; every key is
+	// needed, a login of another customer is refused
+	lims := `"limits":{"ddns_names":2,"proxy_hosts":1,"tunnels":0,"dyn_zones":0,"traffic_gb":10}`
+	if code, out := f.do(t, "POST", "/api/v1/provision", newTok("l1"), `{"login":"lia","password":"Lia-pass-2026!","client":"whmcs:7",`+lims+`}`); code != 201 || out["login_created"] != true || out["zone_created"] != false || out["limits_set"] != true || out["zone"] != "" {
+		t.Fatalf("zone-less plan: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/limits", newTok("l2"), `{"login":"lia","client":"whmcs:7",`+lims+`}`); code != 200 || out["changed"] != false {
+		t.Fatalf("same limits: %d %v", code, out)
+	}
+	up := `"limits":{"ddns_names":5,"proxy_hosts":1,"tunnels":1,"dyn_zones":1,"traffic_gb":-1}`
+	if code, out := f.do(t, "POST", "/api/v1/provision/limits", newTok("l3"), `{"login":"lia","client":"whmcs:7",`+up+`}`); code != 200 || out["changed"] != true {
+		t.Fatalf("upgrade: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/limits", newTok("l4"), `{"login":"lia","client":"whmcs:7","limits":{"ddns_names":5}}`); code != 400 || !strings.Contains(fmt.Sprint(out["error"]), "required") {
+		t.Fatalf("missing keys: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/limits", newTok("l5"), `{"login":"lia","client":"whmcs:7"}`); code != 400 {
+		t.Fatalf("no limits: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/limits", newTok("l6"), `{"login":"kim","client":"whmcs:7",`+up+`}`); code != 409 {
+		t.Fatalf("another customer's login: %d %v", code, out)
+	}
+
 	// the provision scope reaches nothing else
 	tok := newTok("d")
 	if code, _ := f.do(t, "DELETE", "/api/v1/zones/kim.gr", tok, ""); code != 403 {

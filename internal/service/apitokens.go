@@ -23,9 +23,9 @@ const (
 	ScopeProxyWrite   = "proxy:write"   // set / remove proxy vhosts (admin)
 	ScopeUsersAdmin   = "users:admin"   // list users, grant / revoke zones (admin)
 	ScopeZonesAdmin   = "zones:admin"   // create / delete managed zones (admin)
-	// ScopeProvision is a billing system's (WHMCS): make a customer's login
-	// and a zone for it, nothing else — no delete, no edit, no read beyond
-	// what it made.
+	// ScopeProvision is a billing system's (WHMCS, MyCS): make a customer's
+	// login and a zone for it, set its limits, switch it off and on —
+	// nothing else: no delete, no edit, no read beyond what it made.
 	ScopeProvision = "provision"
 )
 

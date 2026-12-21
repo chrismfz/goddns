@@ -6,10 +6,12 @@ import (
 	"log"
 	"os"
 	"os/user"
+	"strconv"
 	"strings"
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/service"
+	"github.com/chrismfz/goddns/internal/store"
 )
 
 // cmdUser manages the admin UI's database logins. It runs on the server's
@@ -25,6 +27,7 @@ import (
 //	goddns user grant|revoke <name> <zone>
 //	goddns user assign <name> ddns|proxy <name>
 //	goddns user unassign <name> ddns|proxy <name> [-keep-token]
+//	goddns user limits <name> [ddns_names=N proxy_hosts=N tunnels=N dyn_zones=N traffic_gb=N | clear]
 //	goddns user del <name>
 //	goddns user mfa-reset <name>
 func cmdUser(args []string) {
@@ -144,6 +147,12 @@ func cmdUser(args []string) {
 		need(1)
 		check(svc.ProvisionUnlink(a, rest[0]))
 		fmt.Printf("%s no longer belongs to a billing customer\n", rest[0])
+	case "limits":
+		if len(rest) < 1 {
+			userUsage()
+			os.Exit(2)
+		}
+		cmdUserLimits(svc, a, rest[0], rest[1:])
 	case "del":
 		need(1)
 		check(svc.UserDel(a, rest[0]))
@@ -241,6 +250,10 @@ func userUsage() {
   goddns user link <name> <client>          # this user login is a billing customer's (e.g. whmcs:842):
                                               # their next orders (WHMCS mydns) add zones to it
   goddns user unlink <name>
+  goddns user limits <name>                   # its limits and what it uses
+  goddns user limits <name> ddns_names=3 dyn_zones=1 ...   # set some (0 = none, -1 = unlimited);
+                                              # keys: ddns_names proxy_hosts tunnels dyn_zones traffic_gb
+  goddns user limits <name> clear             # no limits (as a login without a plan)
   goddns user del <name>
   goddns user mfa-reset <name>                # remove their authenticator / recovery codes / passkeys (lost phone)
   (all take [-config path])
@@ -250,7 +263,80 @@ granted to it (view, history, record edits, restore, its DDNS tokens) and
 its own password. A grant is one zone, not its subzones. An assigned DynDNS
 name: the user sees it and may replace its token; an assigned proxy host:
 the user sees it and may turn it off and on. Neither may be deleted or edited.
+A user login's limits (usually its billing customer's plan, set through
+provisioning) cap what it makes itself; lowering one deletes nothing.
 Logins live in goauth (auth.db next to goddns.db); goddns keeps the role,
-zone grants, DDNS records and API tokens.
+zone grants, limits, DDNS records and API tokens.
 `)
+}
+
+// cmdUserLimits shows a login's limits and use, sets some of them
+// (key=N; the others keep their value, or unlimited when it had none), or
+// clears them (back to no limits).
+func cmdUserLimits(svc *service.Service, a service.Actor, name string, args []string) {
+	if len(args) == 1 && args[0] == "clear" {
+		check(svc.LimitsSet(a, name, nil))
+		fmt.Printf("%s has no limits now\n", name)
+		return
+	}
+	info, err := svc.LimitsOf(a, name)
+	if err != nil {
+		fatal("%v", err)
+	}
+	if len(args) == 0 {
+		if !info.Set {
+			fmt.Printf("%s: no limits\n", name)
+		} else {
+			fmt.Printf("%s: set %s by %s\n", name, info.UpdatedAt, info.UpdatedBy)
+		}
+		show := func(v int) string {
+			if v == store.Unlimited {
+				return "unlimited"
+			}
+			return fmt.Sprint(v)
+		}
+		fmt.Printf("  %-12s %-10s %s\n", "LIMIT", "MAX", "USED")
+		fmt.Printf("  %-12s %-10s %d\n", "ddns_names", show(info.Limits.DDNSNames), info.Used.DDNSNames)
+		fmt.Printf("  %-12s %-10s %d\n", "dyn_zones", show(info.Limits.DynZones), info.Used.DynZones)
+		fmt.Printf("  %-12s %-10s %s\n", "proxy_hosts", show(info.Limits.ProxyHosts), "-")
+		fmt.Printf("  %-12s %-10s %s\n", "tunnels", show(info.Limits.Tunnels), "-")
+		fmt.Printf("  %-12s %-10s %s\n", "traffic_gb", show(info.Limits.TrafficGB), "-")
+		return
+	}
+	l, err := parseLimitArgs(info.Limits, args) // over the current ones, or all unlimited
+	if err != nil {
+		fatal("%v", err)
+	}
+	check(svc.LimitsSet(a, name, &l))
+	fmt.Printf("%s: %s\n", name, service.FormatLimits(l))
+}
+
+// parseLimitArgs applies key=N arguments over base.
+func parseLimitArgs(base store.Limits, args []string) (store.Limits, error) {
+	l := base
+	for _, kv := range args {
+		k, v, ok := strings.Cut(kv, "=")
+		n, err := strconv.Atoi(v)
+		if v == "unlimited" {
+			n, err = store.Unlimited, nil
+		}
+		if !ok || err != nil {
+			return l, fmt.Errorf("%q: use key=N (N a count, 0 = none, -1 or unlimited = no cap)", kv)
+		}
+		switch k {
+		case "ddns_names":
+			l.DDNSNames = n
+		case "proxy_hosts":
+			l.ProxyHosts = n
+		case "tunnels":
+			l.Tunnels = n
+		case "dyn_zones":
+			l.DynZones = n
+		case "traffic_gb":
+			l.TrafficGB = n
+		default:
+			return l, fmt.Errorf("%q: unknown limit (ddns_names, proxy_hosts, tunnels, dyn_zones, traffic_gb)", k)
+		}
+	}
+	return l, nil
 }

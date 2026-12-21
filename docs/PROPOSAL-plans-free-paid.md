@@ -39,17 +39,19 @@ A table in goddns.db (same shape and lifecycle as `zone_grants`):
 
 ```sql
 CREATE TABLE IF NOT EXISTS login_limits (
-    user        TEXT PRIMARY KEY,
-    ddns_names  INTEGER NOT NULL DEFAULT 0, -- names in the free DDNS zones
-    proxy_hosts INTEGER NOT NULL DEFAULT 0, -- customer-made proxy hosts (free + own domain)
-    tunnels     INTEGER NOT NULL DEFAULT 0,
-    dyn_zones   INTEGER NOT NULL DEFAULT 0, -- DynDNS wizard children (own domain)
-    traffic_gb  INTEGER NOT NULL DEFAULT 0, -- proxy traffic a month; 0 = no cap (section 4)
-    suspended   TEXT    NOT NULL DEFAULT '',-- features turned off: "tunnels,proxy"
+    user        TEXT PRIMARY KEY COLLATE NOCASE,
+    ddns_names  INTEGER NOT NULL, -- DynDNS names the login owns (any zone)
+    proxy_hosts INTEGER NOT NULL, -- customer-made proxy hosts (shared + own domain)
+    tunnels     INTEGER NOT NULL,
+    dyn_zones   INTEGER NOT NULL, -- DynDNS wizard children (own domain)
+    traffic_gb  INTEGER NOT NULL, -- proxy traffic a month (section 4)
     updated_at  INTEGER NOT NULL,
     updated_by  TEXT    NOT NULL
 );
 ```
+
+Every value: a count, `0` = none, `-1` = unlimited. (Built in phase 1. The
+feature suspend below adds a `suspended` column in phase 2.)
 
 - **No row = today's behaviour** (a hand-made login keeps working as it does;
   it gets nothing in the free zones). A row is written only by provisioning or
@@ -267,10 +269,13 @@ per-service state.
 
 ## 8. Phases
 
-1. `login_limits` + the provision API (`limits`, `purge`, feature suspend) +
-   the MyCS product options (limits enforced on today's DDNS and wizard).
+1. **Built (2026-12-21):** `login_limits`, enforced on today's DDNS names and
+   the wizard; `limits` on `/provision` (domain optional), `/provision/limits`;
+   `goddns user limits`; the users page and the DynDNS page show them; the MyCS
+   product options.
 2. Shared zones and domains: DDNS names and customer proxy hosts (SSRF dialer,
-   wildcard cert).
+   wildcard cert), with `/provision/purge` and the feature suspend: they act on
+   what this phase makes (nothing a plan made exists before it).
 3. Traffic cap.
 4. SSH tunnels (`AuthorizedKeysCommand`).
 

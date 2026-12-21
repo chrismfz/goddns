@@ -191,6 +191,12 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 			return store.Record{}, "", invalid("%s belongs to zone %q, not %s", fqdn, owner, NormZone(zone))
 		}
 	}
+	// the login's plan: one name more, held to the create
+	limitMu.Lock()
+	defer limitMu.Unlock()
+	if err := s.underLimit(a, s.kindDDNSNames()); err != nil {
+		return store.Record{}, "", err
+	}
 	// A user's record is owned by it: the token then works only while the
 	// user is enabled and holds the zone (store.Lookup decides at use).
 	owner := ""
