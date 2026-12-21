@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -110,6 +111,9 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 			return
 		}
 		data["MyZones"], data["CanDDNS"] = zones, len(zones) > 0
+		if li, err := h.svc.LimitsOf(a, a.User); err == nil && li.Set && li.Limits.DDNSNames != store.Unlimited {
+			data["Plan"] = fmt.Sprintf("Your plan: %d of %d DynDNS names.", li.Used.DDNSNames, li.Limits.DDNSNames)
+		}
 	}
 	if sel != nil {
 		host, port := h.endpoint()
@@ -245,7 +249,7 @@ https://{{$.Host}}:{{$.Port}}/update/{{$.Token}}/203.0.113.10</pre>
 <div style="flex:2 1 200px"><label for="dd-zone">Zone</label>{{if .MyZones}}<select id="dd-zone" name="zone" style="width:100%">{{range .MyZones}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="dd-zone" name="zone" placeholder="ddns.example.com" style="width:100%">{{end}}</div>
 <div style="flex:1 1 90px"><label for="dd-ttl">TTL</label><input id="dd-ttl" name="ttl" type="number" value="60" style="width:100%"></div>
 <div><button type="submit">Add DynDNS name</button></div>
-<div class="muted" style="flex-basis:100%;font-size:12px">The new name's token is shown once, with the set-up help for it.</div>
+<div class="muted" style="flex-basis:100%;font-size:12px">The new name's token is shown once, with the set-up help for it.{{with .Plan}} {{.}}{{end}}</div>
 </form>{{end}}
 <p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
 </main></body></html>{{end}}

@@ -9,6 +9,8 @@ import (
 
 	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/auth"
+	"github.com/chrismfz/goddns/internal/config"
+	"github.com/chrismfz/goddns/internal/store"
 )
 
 // ProvisionResult is what one provisioning call did (or, dry, would do).
@@ -17,6 +19,7 @@ type ProvisionResult struct {
 	Zone         string `json:"zone"`
 	LoginCreated bool   `json:"login_created"` // a new login (else: the client's own, from an earlier order)
 	ZoneCreated  bool   `json:"zone_created"`  // a new zone (else: already this login's — a retry)
+	LimitsSet    bool   `json:"limits_set"`    // the login's limits were written (else: none given, or already so)
 	Warning      string `json:"warning,omitempty"`
 }
 
@@ -34,7 +37,15 @@ var provisionClientRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,15}:[A-Za-z0-9_.-
 //
 // Nothing is deleted, suspended or changed here: termination and the rest
 // stay with staff. dry runs every check and writes nothing.
-func (s *Service) Provision(a Actor, login, pass, client, domain string, dry bool) (_ *ProvisionResult, err error) {
+func (s *Service) Provision(a Actor, login, pass, client, domain string, dry bool) (*ProvisionResult, error) {
+	return s.ProvisionWithLimits(a, login, pass, client, domain, nil, dry)
+}
+
+// ProvisionWithLimits is Provision with the order's plan: domain may be
+// empty (a plan with no zone of its own, e.g. DynDNS on a shared domain),
+// and lim, when given, becomes the login's limits — the billing system's
+// total over that client's products, as absolute values.
+func (s *Service) ProvisionWithLimits(a Actor, login, pass, client, domain string, lim *store.Limits, dry bool) (_ *ProvisionResult, err error) {
 	if err := s.requireAdmin(a); err != nil {
 		return nil, err
 	}
@@ -46,14 +57,19 @@ func (s *Service) Provision(a Actor, login, pass, client, domain string, dry boo
 		}
 	}()
 	switch {
-	case login == "" || zone == "" || client == "":
-		return nil, missing("login, client and domain are required")
+	case login == "" || client == "":
+		return nil, missing("login and client are required")
 	case !usernameRe.MatchString(login):
 		return nil, invalid("login %q: use 1-32 of a-z 0-9 . _ - (starting with a letter or digit)", login)
 	case !provisionClientRe.MatchString(client):
 		return nil, invalid("client %q: use <system>:<id>, e.g. whmcs:842", client)
-	case strings.Contains(domain, "/") || !strings.Contains(zone, "."):
+	case strings.TrimSpace(domain) != "" && (strings.Contains(domain, "/") || !strings.Contains(zone, ".")):
 		return nil, invalid("domain %q: give the domain name, e.g. example.com", domain)
+	}
+	if lim != nil {
+		if err := checkLimits(*lim); err != nil {
+			return nil, err
+		}
 	}
 	out := &ProvisionResult{Login: login, Zone: zone}
 
@@ -83,49 +99,10 @@ func (s *Service) Provision(a Actor, login, pass, client, domain string, dry boo
 	}
 	userMu.Unlock()
 
-	// The zone: new, or already this login's.
+	// The zone: new, or already this login's (none for a plan without one).
 	cfg := s.cfg()
-	inv, err := s.inventory(cfg)
-	if err != nil {
-		return nil, err
-	}
-	exists := false
-	for _, z := range inv.UserZones() {
-		zn := NormZone(z.Name)
-		if zn == "" || z.Type == "hint" {
-			continue // the root hints ("."): everything is "inside" them
-		}
-		switch {
-		case zn == zone:
-			exists = true
-		case dns.IsSubDomain(dns.Fqdn(zn), dns.Fqdn(zone)):
-			// a zone inside one served here would shadow its records
-			return nil, conflict("%s is inside the zone %s served here — not creating it", zone, zn)
-		case dns.IsSubDomain(dns.Fqdn(zone), dns.Fqdn(zn)):
-			return nil, conflict("%s contains the zone %s served here — not creating it", zone, zn)
-		}
-	}
-	if exists {
-		mine := false
-		if !out.LoginCreated {
-			gs, err := s.store.GrantsFor(login)
-			if err != nil {
-				return nil, err
-			}
-			for _, g := range gs {
-				mine = mine || NormZone(g) == zone
-			}
-		}
-		if !mine {
-			return nil, conflict("zone %s already exists here and isn't %s's — not touching it", zone, login)
-		}
-	} else {
-		out.ZoneCreated = true
-	}
-	// the zone's own checks first: a zone refused changes nothing, so no
-	// login is left behind without it
-	if out.ZoneCreated {
-		if _, err := s.zoneOp(cfg, "zone-create", zone, cfg.ZoneNS, false); err != nil {
+	if zone != "" {
+		if err := s.provisionZoneCheck(cfg, out, login); err != nil {
 			return nil, err
 		}
 	}
@@ -156,8 +133,72 @@ func (s *Service) Provision(a Actor, login, pass, client, domain string, dry boo
 		}
 		out.Warning = zc.Warning
 	}
+	if lim != nil {
+		// under userMu, the login looked up again: a login deleted since
+		// (UserDel purges its row under the same lock) gets no row back
+		// for a later login of that name to inherit
+		userMu.Lock()
+		if _, err = s.account(login); err == nil {
+			out.LimitsSet, err = s.putLimits(a, login, client, *lim)
+		}
+		userMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
 	s.Audit(a, "provision login=%s client=%s zone=%s login-created=%t zone-created=%t", login, auditSafe(client), zone, out.LoginCreated, out.ZoneCreated)
 	return out, nil
+}
+
+// provisionZoneCheck decides whether the order's zone (out.Zone) is new or
+// already login's, and runs a new zone's own checks; it writes nothing.
+func (s *Service) provisionZoneCheck(cfg *config.Config, out *ProvisionResult, login string) error {
+	zone := out.Zone
+	inv, err := s.inventory(cfg)
+	if err != nil {
+		return err
+	}
+	exists := false
+	for _, z := range inv.UserZones() {
+		zn := NormZone(z.Name)
+		if zn == "" || z.Type == "hint" {
+			continue // the root hints ("."): everything is "inside" them
+		}
+		switch {
+		case zn == zone:
+			exists = true
+		case dns.IsSubDomain(dns.Fqdn(zn), dns.Fqdn(zone)):
+			// a zone inside one served here would shadow its records
+			return conflict("%s is inside the zone %s served here — not creating it", zone, zn)
+		case dns.IsSubDomain(dns.Fqdn(zone), dns.Fqdn(zn)):
+			return conflict("%s contains the zone %s served here — not creating it", zone, zn)
+		}
+	}
+	if exists {
+		mine := false
+		if !out.LoginCreated {
+			gs, err := s.store.GrantsFor(login)
+			if err != nil {
+				return err
+			}
+			for _, g := range gs {
+				mine = mine || NormZone(g) == zone
+			}
+		}
+		if !mine {
+			return conflict("zone %s already exists here and isn't %s's — not touching it", zone, login)
+		}
+	} else {
+		out.ZoneCreated = true
+	}
+	// the zone's own checks first: a zone refused changes nothing, so no
+	// login is left behind without it
+	if out.ZoneCreated {
+		if _, err := s.zoneOp(cfg, "zone-create", zone, cfg.ZoneNS, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkNewLogin is UserAdd's checks without creating anything.

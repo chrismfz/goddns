@@ -24,6 +24,7 @@ import (
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/service"
+	"github.com/chrismfz/goddns/internal/store"
 )
 
 // Handler serves /api/v1/.
@@ -109,6 +110,7 @@ func (h *Handler) Mux() http.Handler {
 	route("POST /api/v1/sso", service.ScopeProvision, h.sso)
 	route("POST /api/v1/provision/suspend", service.ScopeProvision, h.provisionSuspend(true))
 	route("POST /api/v1/provision/unsuspend", service.ScopeProvision, h.provisionSuspend(false))
+	route("POST /api/v1/provision/limits", service.ScopeProvision, h.provisionLimits)
 	// Insights: any token; without one, only when [insights] public is on
 	insightsAuth := h.auth("", true, h.insights)
 	mux.HandleFunc("GET /api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
@@ -383,22 +385,34 @@ func (h *Handler) zoneCreate(w http.ResponseWriter, r *http.Request, c ctxActor)
 		"warning": p.Warning})
 }
 
-// provision: POST /api/v1/provision {login, password, client, domain,
-// dry_run} — a billing system's order: the client's login (made once) and a
-// zone given to it. 201 when something was made, 200 for a retry that finds
-// both already in place, 409 when the login or zone is someone else's.
+// provision: POST /api/v1/provision {login, password, client, domain?,
+// limits?, dry_run} — a billing system's order: the client's login (made
+// once), a zone given to it when domain is set, and the login's limits when
+// given (every key, absolute: the client's total). 201 when a login or zone
+// was made, 200 otherwise (a retry, or limits only), 409 when the login or
+// zone is someone else's.
 func (h *Handler) provision(w http.ResponseWriter, r *http.Request, c ctxActor) {
 	var in struct {
-		Login    string `json:"login"`
-		Password string `json:"password"`
-		Client   string `json:"client"`
-		Domain   string `json:"domain"`
-		DryRun   bool   `json:"dry_run"`
+		Login    string               `json:"login"`
+		Password string               `json:"password"`
+		Client   string               `json:"client"`
+		Domain   string               `json:"domain"`
+		Limits   *service.LimitsInput `json:"limits"`
+		DryRun   bool                 `json:"dry_run"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	res, err := h.svc.Provision(c.a, in.Login, in.Password, in.Client, in.Domain, in.DryRun)
+	var lim *store.Limits
+	if in.Limits != nil {
+		l, err := in.Limits.Limits()
+		if err != nil {
+			writeOpErr(w, c, err)
+			return
+		}
+		lim = &l
+	}
+	res, err := h.svc.ProvisionWithLimits(c.a, in.Login, in.Password, in.Client, in.Domain, lim, in.DryRun)
 	if err != nil {
 		writeOpErr(w, c, err)
 		return
@@ -408,7 +422,39 @@ func (h *Handler) provision(w http.ResponseWriter, r *http.Request, c ctxActor) 
 		code = http.StatusCreated
 	}
 	writeJSON(w, code, map[string]any{"login": res.Login, "zone": res.Zone, "login_created": res.LoginCreated,
-		"zone_created": res.ZoneCreated, "applied": !in.DryRun, "warning": res.Warning})
+		"zone_created": res.ZoneCreated, "limits_set": res.LimitsSet, "applied": !in.DryRun, "warning": res.Warning})
+}
+
+// provisionLimits: POST /api/v1/provision/limits {login, client, limits} —
+// a billing system's change of plan (upgrade, downgrade, a product added or
+// terminated): the login's limits, every key, absolute (the client's total
+// over its products; 0 = none, -1 = unlimited). Lowering one deletes
+// nothing. 200 with changed false when they already were so; 409 for a login
+// that isn't that client's.
+func (h *Handler) provisionLimits(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	var in struct {
+		Login  string               `json:"login"`
+		Client string               `json:"client"`
+		Limits *service.LimitsInput `json:"limits"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Limits == nil {
+		writeErr(w, http.StatusBadRequest, "limits required")
+		return
+	}
+	l, err := in.Limits.Limits()
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	changed, err := h.svc.ProvisionLimits(c.a, in.Login, in.Client, l)
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"login": strings.TrimSpace(in.Login), "limits": l, "changed": changed})
 }
 
 // provisionSuspend: POST /api/v1/provision/suspend|unsuspend {login,

@@ -55,6 +55,15 @@ func (s *Service) DynSetup(a Actor, parent, label string, apply bool) (_ *DynSet
 	if !dynLabelRe.MatchString(label) {
 		return nil, invalid("%q: one label of a-z 0-9 - (e.g. dyn)", label)
 	}
+	// the login's plan: one DynDNS zone more, held to the create (a
+	// preview only reads, and may wait on public DNS: no lock)
+	if apply {
+		limitMu.Lock()
+		defer limitMu.Unlock()
+	}
+	if err := s.underLimit(a, s.kindDynZones()); err != nil {
+		return nil, err
+	}
 	cfg := s.cfg()
 	fed := s.fileEditor(cfg)
 	if !EditsInPlace(fed, parent) {
