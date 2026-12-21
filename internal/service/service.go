@@ -96,6 +96,11 @@ type Store interface {
 	LimitsDel(user string) (bool, error)
 	LimitsAll() (map[string]store.LoginLimits, error)
 
+	SharedAdd(kind, name, by string) (bool, error)
+	SharedDel(kind, name string) (bool, error)
+	SharedList(kind string) ([]store.SharedDomain, error)
+	IsShared(kind, name string) (bool, error)
+
 	SSOPut(hash, login string, expires time.Time) error
 	SSOTake(hash string, now time.Time) (string, bool, error)
 }

@@ -42,6 +42,7 @@ Usage:
   goddns passwd -user chris        # bcrypt entry for a basic_auth gate (proxy vhost / admin)
   goddns user list|add|del|passwd|role|disable|enable|grant|revoke ...  # admin UI logins, roles, zone grants
   goddns apitoken list|add|revoke ...                                  # machine-API (/api/v1) tokens
+  goddns shared list | add|del ddns <zone>                             # zones customers' plans make DynDNS names in
   goddns rotate-key [name]         # rotate a TSIG key in tsig_keys_file + rndc reconfig
   goddns record add|del|delset ... # edit records (dynamic: RFC2136; static: in-place file edit if enabled)
   goddns zone enable|disable <zone> [-y]  # in-place editing of a static zone (editable_zones_file)
@@ -125,6 +126,8 @@ func main() {
 		cmdUser(os.Args[2:])
 	case "apitoken":
 		cmdAPIToken(os.Args[2:])
+	case "shared":
+		cmdShared(os.Args[2:])
 	case "rotate-key":
 		cmdRotateKey(os.Args[2:])
 	case "record":

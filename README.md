@@ -556,6 +556,8 @@ restore). A login holds at most 25 tokens.
 | `POST /api/v1/sso` `{login,client}` | a one-time sign-on link (`/sso?t=…` on the admin UI's host, 60 s, once) for a billing client's own user-role login; never an admin | `provision` |
 | `POST /api/v1/provision/suspend` · `/unsuspend` `{login,client}` | a billing system's suspended (or reactivated) service: that client's own user-role login off (sessions end, no panel, API or DynDNS updates) or on; its zones keep answering. 200 `{changed}` (false: already so), 409 someone else's login | `provision` |
 | `POST /api/v1/provision/limits` `{login,client,limits}` | a billing system's change of plan: that client's own login's limits, absolute (the client's total over its products). 200 `{changed}`, 409 someone else's login | `provision` |
+| `POST /api/v1/provision/purge` `{login,client,kinds}` | a billing system's terminated plan: what that client's own login made on shared domains, of the kinds given (`ddns`: its DynDNS names on shared zones — their A/AAAA leave the zone, then the names and tokens). Never a zone, never a name in a zone the login holds. 200 `{deleted}`, 409 someone else's login | `provision` |
+| `GET /api/v1/shared` · `PUT` / `DELETE /api/v1/shared/{kind}/{name}` | the shared domains: `ddns` = a dynamic zone where customers whose plan gives DynDNS names make `<name>.<zone>` themselves. `DELETE` is refused while customers' names are in it | `zones:admin` |
 
 `limits` is `{"ddns_names","proxy_hosts","tunnels","dyn_zones","traffic_gb"}`,
 every key required: a count, `0` = none, `-1` = unlimited (traffic: GB of proxy
@@ -566,6 +568,15 @@ admin makes for a user, are never limited; a login without limits has none.
 Proxy hosts, tunnels and traffic are kept for the features that will count them
 (`docs/PROPOSAL-plans-free-paid.md`). `goddns user limits <login>` shows or sets
 them from the console.
+
+A zone an admin declares **shared** for DynDNS (`goddns shared add ddns <zone>`,
+the DynDNS page, or the API; a dynamic zone served here) is open to every
+user login whose plan gives DynDNS names: it makes `<name>.<zone>` itself,
+without holding the zone. A name is one label of 3-32 `a-z 0-9 -`; reserved
+names (`www`, `mail`, `admin`, `ns1`, …), names another customer has and names
+already in the zone (the operator's own) are refused. The names count toward
+the login's `ddns_names`; deleting one (or a purge) also removes its A/AAAA
+from the zone, so it stops answering before someone else takes it.
 
 `dry_run` returns the diff without changing anything. Errors are
 `{"error":"…"}` with 400 (bad request), 401 (token), 403 (scope, role or

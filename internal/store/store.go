@@ -158,6 +158,9 @@ func Open(path string) (*Store, error) {
 	if err := migrateLimits(db); err != nil {
 		return nil, err
 	}
+	if err := migrateShared(db); err != nil {
+		return nil, err
+	}
 	if err := migrateAPITokens(db); err != nil {
 		return nil, err
 	}

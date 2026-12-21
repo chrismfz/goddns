@@ -557,6 +557,24 @@ func TestAPIProvision(t *testing.T) {
 		t.Fatalf("another customer's login: %d %v", code, out)
 	}
 
+	// a terminated plan: purge its names on shared zones (none here); kinds
+	// are checked; the shared-domain admin calls are not the provision scope's
+	if code, out := f.do(t, "POST", "/api/v1/provision/purge", newTok("p1"), `{"login":"lia","client":"whmcs:7","kinds":["ddns"]}`); code != 200 || fmt.Sprint(out["deleted"]) != "map[ddns:[]]" {
+		t.Fatalf("purge: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/purge", newTok("p2"), `{"login":"lia","client":"whmcs:7","kinds":["zones"]}`); code != 400 {
+		t.Fatalf("unknown kind: %d %v", code, out)
+	}
+	if code, out := f.do(t, "POST", "/api/v1/provision/purge", newTok("p3"), `{"login":"kim","client":"whmcs:7","kinds":["ddns"]}`); code != 409 {
+		t.Fatalf("another customer's login: %d %v", code, out)
+	}
+	if code, _ := f.do(t, "GET", "/api/v1/shared", newTok("p4"), ""); code != 403 {
+		t.Fatalf("shared list with provision: %d", code)
+	}
+	if code, _ := f.do(t, "PUT", "/api/v1/shared/ddns/kim.gr", newTok("p5"), ""); code != 403 {
+		t.Fatalf("shared put with provision: %d", code)
+	}
+
 	// the provision scope reaches nothing else
 	tok := newTok("d")
 	if code, _ := f.do(t, "DELETE", "/api/v1/zones/kim.gr", tok, ""); code != 403 {

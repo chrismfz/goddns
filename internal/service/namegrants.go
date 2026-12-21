@@ -358,6 +358,9 @@ func (s *Service) ddnsVia(a Actor, rec store.Record) (string, error) {
 		} else if !errors.Is(err, ErrForbidden) {
 			return "", err
 		}
+		if s.sharedDDNS(rec.Zone) {
+			return "zone", nil // its own name on a shared zone
+		}
 	}
 	ok, err := s.store.HasNameGrant(a.User, NameKindDDNS, rec.FQDN)
 	if err != nil {

@@ -111,6 +111,10 @@ func (h *Handler) Mux() http.Handler {
 	route("POST /api/v1/provision/suspend", service.ScopeProvision, h.provisionSuspend(true))
 	route("POST /api/v1/provision/unsuspend", service.ScopeProvision, h.provisionSuspend(false))
 	route("POST /api/v1/provision/limits", service.ScopeProvision, h.provisionLimits)
+	route("POST /api/v1/provision/purge", service.ScopeProvision, h.provisionPurge, heavy)
+	route("GET /api/v1/shared", service.ScopeZonesAdmin, h.sharedList)
+	route("PUT /api/v1/shared/{kind}/{name}", service.ScopeZonesAdmin, h.sharedPut)
+	route("DELETE /api/v1/shared/{kind}/{name}", service.ScopeZonesAdmin, h.sharedDel)
 	// Insights: any token; without one, only when [insights] public is on
 	insightsAuth := h.auth("", true, h.insights)
 	mux.HandleFunc("GET /api/v1/insights", func(w http.ResponseWriter, r *http.Request) {
@@ -756,6 +760,61 @@ func (h *Handler) grant(w http.ResponseWriter, r *http.Request, c ctxActor) {
 
 func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, c ctxActor) {
 	if err := h.svc.Revoke(c.a, r.PathValue("user"), r.PathValue("zone")); err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// provisionPurge: POST /api/v1/provision/purge {login, client, kinds} — a
+// billing system's terminated plan: what that client's login made on shared
+// domains, of the kinds given ("ddns": its DynDNS names on shared zones),
+// is deleted. Never a zone, never a name in a zone the login holds. 200
+// {deleted}; 409 for a login that isn't that client's.
+func (h *Handler) provisionPurge(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	var in struct {
+		Login  string   `json:"login"`
+		Client string   `json:"client"`
+		Kinds  []string `json:"kinds"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	res, err := h.svc.ProvisionPurge(c.a, in.Login, in.Client, in.Kinds)
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"login": strings.TrimSpace(in.Login), "deleted": res})
+}
+
+// sharedList: GET /api/v1/shared — the domains declared shared (admin).
+func (h *Handler) sharedList(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	list, err := h.svc.SharedList(c.a, "")
+	if err != nil {
+		writeOpErr(w, c, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, d := range list {
+		out = append(out, map[string]any{"name": d.Name, "kind": d.Kind, "created_at": d.CreatedAt.UTC().Format(time.RFC3339), "created_by": d.CreatedBy})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"shared": out})
+}
+
+// sharedPut / sharedDel: PUT|DELETE /api/v1/shared/{kind}/{name} — declare
+// a zone shared for DynDNS, or take it back (refused while customers' names
+// are in it). 204; already so: 204 too.
+func (h *Handler) sharedPut(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	if err := h.svc.SharedAdd(c.a, r.PathValue("kind"), r.PathValue("name")); err != nil && !service.IsNoChange(err) {
+		writeOpErr(w, c, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) sharedDel(w http.ResponseWriter, r *http.Request, c ctxActor) {
+	if err := h.svc.SharedDel(c.a, r.PathValue("kind"), r.PathValue("name")); err != nil && !service.IsNoChange(err) {
 		writeOpErr(w, c, err)
 		return
 	}

@@ -15,8 +15,8 @@ import (
 const DefaultDDNSTTL = 60
 
 // DDNSList returns every DDNS record (token → hostname binding); a user-role
-// actor gets the records it created in zones it still holds, plus the names
-// assigned to it by name grant. A user never sees an admin's records just
+// actor gets the records it created in zones it still holds or that are
+// shared for DynDNS, plus the names assigned to it by name grant. A user never sees an admin's records just
 // for holding the zone (they may serve the admin's own infrastructure):
 // assigning one is how it's shared.
 func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
@@ -36,13 +36,18 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 		for _, n := range names.DDNS {
 			assigned[n] = true
 		}
+		shared, err := s.sharedDDNSSet()
+		if err != nil {
+			return nil, err
+		}
 		all, err := s.store.List()
 		if err != nil {
 			return nil, err
 		}
 		var out []store.Record
 		for _, r := range all {
-			if (r.Owner != "" && sameLogin(r.Owner, a.User) && g[NormZone(r.Zone)]) || assigned[store.NormName(r.FQDN)] {
+			z := NormZone(r.Zone)
+			if (r.Owner != "" && sameLogin(r.Owner, a.User) && (g[z] || shared[z])) || assigned[store.NormName(r.FQDN)] {
 				out = append(out, r)
 			}
 		}
@@ -55,7 +60,7 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 // may still be updated. A record made by an admin or the CLI (no owner)
 // always may. A record a user-role login made may only while that login
 // exists in the account store, is active, and is an admin or still holds the
-// record's zone: revoking the grant, disabling or deleting the login stops
+// record's zone (or the zone is shared for DynDNS): revoking the grant, disabling or deleting the login stops
 // the token at once, and re-granting restores it (decided at use, never
 // copied onto the token).
 //
@@ -104,6 +109,10 @@ func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
 				return true, nil
 			}
 		}
+		// its own name on a shared zone (a plan's)
+		if s.sharedDDNS(zone) {
+			return true, nil
+		}
 		// the name assigned to the owner by name grant counts too
 		return s.store.HasNameGrant(u.Name, NameKindDDNS, rec.FQDN)
 	}
@@ -148,7 +157,9 @@ func (s *Service) DDNSGet(a Actor, fqdn string) (store.Record, error) {
 //
 // The hostname must be inside the zone (an out-of-zone token could never
 // update anything). For a user-role actor the zone must be granted and the
-// hostname must belong to it, not to a more specific zone served here.
+// hostname must belong to it, not to a more specific zone served here — or
+// the zone is shared for DynDNS and its plan gives names: then the name is
+// one label, <label>.<zone> (checkSharedName).
 func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, string, error) {
 	fqdn, zone = strings.TrimSpace(fqdn), strings.TrimSpace(zone)
 	if fqdn == "" || zone == "" {
@@ -164,8 +175,19 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 		return store.Record{}, "", invalid("%q is ambiguous: use a name in the zone (e.g. %s), or a trailing dot for an absolute name", fqdn, strings.TrimSuffix(q, "."))
 	}
 	fqdn = q
+	shared := false
 	if err := s.authZone(a, zone); err != nil {
-		return store.Record{}, "", err
+		if !IsForbidden(err) || a.Role != RoleUser || !s.sharedDDNS(zone) {
+			return store.Record{}, "", err
+		}
+		ok, eerr := s.sharedEntitled(a)
+		if eerr != nil {
+			return store.Record{}, "", eerr
+		}
+		if !ok {
+			return store.Record{}, "", ErrForbidden
+		}
+		shared = true
 	}
 	if ttl <= 0 {
 		ttl = DefaultDDNSTTL
@@ -191,11 +213,17 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 			return store.Record{}, "", invalid("%s belongs to zone %q, not %s", fqdn, owner, NormZone(zone))
 		}
 	}
-	// the login's plan: one name more, held to the create
+	// the login's plan: one name more, held to the create (and, on a shared
+	// zone, the name's own checks: two customers can't both take it)
 	limitMu.Lock()
 	defer limitMu.Unlock()
 	if err := s.underLimit(a, s.kindDDNSNames()); err != nil {
 		return store.Record{}, "", err
+	}
+	if shared {
+		if err := s.checkSharedName(fqdn, zone); err != nil {
+			return store.Record{}, "", err
+		}
 	}
 	// A user's record is owned by it: the token then works only while the
 	// user is enabled and holds the zone (store.Lookup decides at use).
@@ -234,14 +262,25 @@ func (s *Service) DDNSRotate(a Actor, fqdn string) (store.Record, string, error)
 
 // DDNSDel removes a record (its token stops working at once) and every name
 // grant on it. A name a user holds only by name grant is lent, not its own:
-// it can't delete it.
+// it can't delete it. A customer's name on a shared zone also leaves the
+// zone (its A/AAAA records), so it stops answering before someone else takes
+// it.
 func (s *Service) DDNSDel(a Actor, fqdn string) error {
-	_, via, err := s.ddnsRecord(a, fqdn)
+	rec, via, err := s.ddnsRecord(a, fqdn)
 	if err != nil {
 		return err
 	}
 	if via == "name" {
 		return ErrForbidden
+	}
+	if rec.Owner != "" && s.sharedDDNS(rec.Zone) {
+		if held, err := s.holds(rec.Owner, NormZone(rec.Zone)); err != nil {
+			return err
+		} else if !held {
+			if err := s.dropNames(NormZone(rec.Zone), []string{strings.TrimSuffix(rec.FQDN, ".")}); err != nil {
+				return err
+			}
+		}
 	}
 	fqdn = strings.TrimSpace(fqdn)
 	if err := s.store.Del(fqdn); err != nil {
