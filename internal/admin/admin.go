@@ -323,6 +323,8 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleRotate(w, r, a)
 	case "/ddns/help":
 		h.handleHelp(w, r, a)
+	case "/ddns/shared":
+		h.handleShared(w, r, a)
 	case "/logs":
 		h.handleLogs(w, r, a)
 	case "/traffic":
@@ -1402,6 +1404,30 @@ func (h *Handler) handleProxyDel(w http.ResponseWriter, r *http.Request, a servi
 }
 
 func relBase(f string) string { return "proxy.d/" + filepath.Base(f) }
+
+// handleShared declares a zone shared for DynDNS, or takes it back (admin:
+// the service refuses anyone else; the path isn't in userPaths either).
+func (h *Handler) handleShared(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	var err error
+	switch r.FormValue("op") {
+	case "add":
+		err = h.svc.SharedAdd(a, service.SharedDDNS, r.FormValue("zone"))
+	case "del":
+		err = h.svc.SharedDel(a, service.SharedDDNS, r.FormValue("zone"))
+	default:
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if err != nil && !service.IsNoChange(err) {
+		h.renderOpErr(w, err)
+		return
+	}
+	http.Redirect(w, r, "/ddns", http.StatusSeeOther)
+}
 
 func (h *Handler) handleAdd(w http.ResponseWriter, r *http.Request, a service.Actor) {
 	user := a.User

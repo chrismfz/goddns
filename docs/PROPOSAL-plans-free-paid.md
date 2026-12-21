@@ -150,7 +150,7 @@ from on-demand ACME (the existing allowlist and failure backoff).
 
 ## 4. Traffic
 
-`proxy_traffic` already counts per host. With `traffic_gb > 0`, the login's hosts
+`proxy_traffic` already counts per host. With `traffic_gb` other than -1, the login's hosts
 answer 503 for the rest of the month once the month's total passes it; raising
 the limit reopens them at the next reload. It is one of the product's limits in
 MyCS, like the others (decided). The customer's page shows the month's total
@@ -273,9 +273,14 @@ per-service state.
    the wizard; `limits` on `/provision` (domain optional), `/provision/limits`;
    `goddns user limits`; the users page and the DynDNS page show them; the MyCS
    product options.
-2. Shared zones and domains: DDNS names and customer proxy hosts (SSRF dialer,
-   wildcard cert), with `/provision/purge` and the feature suspend: they act on
-   what this phase makes (nothing a plan made exists before it).
+2. Shared zones and domains, in two PRs:
+   - **2a (built 2026-12-21):** `shared_domains`, kind `ddns` (CLI `goddns
+     shared`, the DynDNS page, `/api/v1/shared`); customers' names on shared
+     zones (label rules, reserved names, the operator's names never taken);
+     deleting one drops its A/AAAA from the zone; `/provision/purge` kind
+     `ddns`. The reserved list is a constant (no `[shared] reserved` key yet).
+   - **2b:** customer proxy hosts (shared domain and own domain; SSRF dialer,
+     wildcard cert), purge kind `proxy`, the feature suspend.
 3. Traffic cap.
 4. SSH tunnels (`AuthorizedKeysCommand`).
 

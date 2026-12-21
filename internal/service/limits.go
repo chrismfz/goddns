@@ -247,16 +247,19 @@ func (s *Service) underLimit(a Actor, k limitKind) error {
 	return invalid("your plan allows %d %s and you have %d — remove one to add another, or upgrade it", max, k.what, used)
 }
 
-// ddnsNamesUsed counts the DynDNS names login owns in zones it still holds:
-// the ones it sees and can delete (DDNSList). A name left in a zone taken
+// ddnsNamesUsed counts the DynDNS names login owns in zones it still holds
+// or that are shared: the ones it sees and can delete (DDNSList). A name left in a zone taken
 // from it no longer counts, or the login could be stuck at its limit with
 // names it can't remove.
 func (s *Service) ddnsNamesUsed(login string) (int, error) {
 	zones, err := s.store.GrantsFor(login)
-	if err != nil || len(zones) == 0 {
+	if err != nil {
 		return 0, err
 	}
-	held := make(map[string]bool, len(zones))
+	held, err := s.sharedDDNSSet() // its names on shared zones count too
+	if err != nil {
+		return 0, err
+	}
 	for _, z := range zones {
 		held[NormZone(z)] = true
 	}

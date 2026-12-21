@@ -198,20 +198,38 @@ func (s *Service) Revoke(a Actor, user, zone string) error {
 }
 
 // DDNSZones is the zones the actor can make DynDNS names in: the dynamic
-// zones among its grants (an admin: nil, any zone).
+// zones among its grants, then the zones shared for DynDNS when its plan
+// gives names (an admin: nil, any zone).
 func (s *Service) DDNSZones(a Actor) ([]string, error) {
 	zs, err := s.MyZones(a)
-	if err != nil || len(zs) == 0 {
+	if err != nil {
 		return zs, err
 	}
-	inv, err := s.inventory(s.cfg())
-	if err != nil {
-		return zs, nil // can't tell: offer them all, DDNSAdd still refuses a static one
-	}
 	var out []string
-	for _, z := range zs {
-		if iz := inv.ZoneByName(z); iz == nil || iz.Dynamic {
-			out = append(out, z)
+	if len(zs) > 0 {
+		if inv, err := s.inventory(s.cfg()); err != nil {
+			out = append(out, zs...) // can't tell: offer them all, DDNSAdd still refuses a static one
+		} else {
+			for _, z := range zs {
+				if iz := inv.ZoneByName(z); iz == nil || iz.Dynamic {
+					out = append(out, z)
+				}
+			}
+		}
+	}
+	if a.Role != RoleUser {
+		return out, nil
+	}
+	if ok, err := s.sharedEntitled(a); err != nil || !ok {
+		return out, err
+	}
+	shared, err := s.store.SharedList(SharedDDNS)
+	if err != nil {
+		return out, err
+	}
+	for _, d := range shared {
+		if !containsStr(out, d.Name) {
+			out = append(out, d.Name)
 		}
 	}
 	return out, nil

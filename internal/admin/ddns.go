@@ -104,6 +104,13 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 	}
 	if a.Role == service.RoleAdmin {
 		data["CanDDNS"] = true
+		if shared, err := h.svc.SharedList(a, service.SharedDDNS); err == nil {
+			names := make([]string, 0, len(shared))
+			for _, d := range shared {
+				names = append(names, d.Name)
+			}
+			data["Shared"], data["ShowShared"] = names, true
+		}
 	} else {
 		zones, err := h.svc.DDNSZones(a)
 		if err != nil && !fresh {
@@ -251,6 +258,13 @@ https://{{$.Host}}:{{$.Port}}/update/{{$.Token}}/203.0.113.10</pre>
 <div><button type="submit">Add DynDNS name</button></div>
 <div class="muted" style="flex-basis:100%;font-size:12px">The new name's token is shown once, with the set-up help for it.{{with .Plan}} {{.}}{{end}}</div>
 </form>{{end}}
+{{if .ShowShared}}<div class="card" id="ddns-shared" style="margin-top:16px">
+<h3 style="margin-top:0">Shared DynDNS zones</h3>
+<p class="muted" style="font-size:12px;margin-top:0">Customers whose plan gives DynDNS names make <span class="mono">&lt;name&gt;.&lt;zone&gt;</span> here themselves, without holding the zone (dynamic zones only; reserved names and names already in the zone are refused).</p>
+<div class="chips-row">{{range .Shared}}<form class="chip" method="post" action="/ddns/shared"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="del"><input type="hidden" name="zone" value="{{.}}"><span class="mono">{{.}}</span><button class="x" type="submit" title="no longer shared (refused while customers' names are in it)" aria-label="Stop sharing {{.}}">×</button></form>
+{{else}}<span class="muted">none</span>{{end}}</div>
+<form class="row" method="post" action="/ddns/shared" style="margin-top:8px"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="op" value="add"><input name="zone" placeholder="dyn.example.net" class="mono" aria-label="Zone to share for DynDNS"><button class="ghost sm" type="submit">Share</button></form>
+</div>{{end}}
 <p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
 </main></body></html>{{end}}
 `
