@@ -72,3 +72,31 @@ func TestGuardedHostThroughTheProxy(t *testing.T) {
 		}
 	}
 }
+
+// Review of #128: a guarded upstream never reaches this server's own
+// addresses (its interfaces, public_host's), however the customer names it.
+func TestGuardDeniesThisServer(t *testing.T) {
+	oldSelf, oldLookup := selfAddrs, guardLookup
+	t.Cleanup(func() { selfAddrs, guardLookup = oldSelf, oldLookup })
+	selfAddrs = func(*config.Config) []net.IP { return []net.IP{net.ParseIP("198.51.100.10"), net.ParseIP("2001:db8::10")} }
+	guardLookup = func(context.Context, string) ([]net.IP, error) { return []net.IP{net.ParseIP("198.51.100.10")}, nil }
+	p := newProxy(t, map[string]config.ProxyRule{"cam.free.example": {Upstream: "http://home.dyn.example:8245", Guarded: true}})
+	for _, ip := range []string{"198.51.100.10", "2001:db8::10"} {
+		if !p.guardDenied(net.ParseIP(ip)) {
+			t.Fatalf("%s (this server) not denied", ip)
+		}
+	}
+	if p.guardDenied(net.ParseIP("203.0.113.7")) {
+		t.Fatal("another public address denied")
+	}
+	if _, err := guardedDial(p.guardDenied)(context.Background(), "tcp", "home.dyn.example:8245"); err == nil || !strings.Contains(err.Error(), "no public address") {
+		t.Fatalf("dial to this server by name: %v", err)
+	}
+	// with no guarded host, nothing is looked up
+	called := false
+	selfAddrs = func(*config.Config) []net.IP { called = true; return nil }
+	newProxy(t, map[string]config.ProxyRule{"admin.example": {Upstream: "http://10.0.0.1"}})
+	if called {
+		t.Fatal("own addresses looked up without a guarded host")
+	}
+}

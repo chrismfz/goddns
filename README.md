@@ -586,7 +586,8 @@ in a zone it holds. It sets only where the host goes (one of its DynDNS names
 or a public IP), who may open it (IP ranges, one login) and the Host header; never
 console ports, BMC mode or a redirect. Its fragment carries `guarded = true`:
 the proxy dials its upstream only at public addresses — never loopback,
-private, CGNAT, link-local or `proxy_guard_deny` — checked against the address
+private, CGNAT, link-local, this server's own addresses (interfaces and
+`public_host`) or `proxy_guard_deny` — checked against the address
 actually dialed, at every dial (a DynDNS name can point anywhere a second
 later). An admin's edit keeps a customer host guarded. A purge (`kinds:
 ["proxy"]`) or deleting the login removes its hosts on shared domains; hosts

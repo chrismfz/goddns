@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/chrismfz/goddns/internal/config"
 )
 
 // A customer's (guarded) proxy host is dialed only at public addresses: never
@@ -44,6 +46,30 @@ func PublicIP(ip net.IP) bool {
 		}
 	}
 	return true
+}
+
+// selfAddrs is this server's own addresses: every interface's, and what its
+// public name (public_host) resolves to (behind a NAT the public address
+// isn't on an interface). A guarded upstream never reaches them: no other
+// listener of this server from its own address, no proxy calling itself in a
+// loop. Read at each reload; tests stand one in.
+var selfAddrs = func(cfg *config.Config) []net.IP {
+	var out []net.IP
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				out = append(out, n.IP)
+			}
+		}
+	}
+	if host := strings.TrimSpace(cfg.PublicHost); host != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host); err == nil {
+			out = append(out, ips...)
+		}
+	}
+	return out
 }
 
 // guardLookup resolves a guarded upstream's name (tests stand one in).
