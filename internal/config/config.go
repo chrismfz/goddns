@@ -125,6 +125,8 @@ type Config struct {
 	Proxy               map[string]ProxyRule `toml:"proxy"`                 // host -> rule; hot-reloadable. Load moves disabled rules out, to ProxyDisabled
 	ProxyDisabled       map[string]ProxyRule `toml:"-"`                     // rules with disabled = true: listed in the admin UI, never served
 	ProxyNotes          []string             `toml:"-"`                     // what Load decided about proxy.d that an admin should see (shown on the proxy page)
+	ProxyGuardDeny      []string             `toml:"proxy_guard_deny"`      // CIDRs a customer's (guarded) proxy host may never reach, on top of loopback/private/CGNAT/link-local: your own networks, whose services may trust this server's address
+	proxyGuardNets      []*net.IPNet
 
 	// Admin web UI: a built-in vhost on the proxy listener that shows the
 	// DDNS records + proxy table + logs and allows DDNS token CRUD. Off by
@@ -206,6 +208,7 @@ type ProxyRule struct {
 	RateLimit      int      `toml:"rate_limit"`      // max requests/sec per client IP (burst 2x); 0 = unlimited
 	BasicAuth      []string `toml:"basic_auth"`      // "user:bcrypt-hash" entries (generate: goddns passwd); for clients on CGNAT/mobile where CIDRs can't work
 	Disabled       bool     `toml:"disabled"`        // kept but not served: the name answers like an unknown host, its console ports close
+	Guarded        bool     `toml:"guarded"`         // a customer's host (made by a user login's plan): its upstream is dialed only at a public address, never loopback, private, CGNAT or proxy_guard_deny (checked at each dial); no console_ports, bmc_compat or redirect
 }
 
 func defaults() Config {
@@ -360,6 +363,13 @@ func Load(path string) (*Config, error) {
 		}
 		c.trustedNets = append(c.trustedNets, n)
 	}
+	for _, cidr := range c.ProxyGuardDeny {
+		_, n, err := net.ParseCIDR(strings.TrimSpace(cidr))
+		if err != nil {
+			return nil, fmt.Errorf("proxy_guard_deny %q: %w", cidr, err)
+		}
+		c.proxyGuardNets = append(c.proxyGuardNets, n)
+	}
 
 	if c.ProxyListen == "" {
 		c.ProxyListen = ":443"
@@ -408,6 +418,9 @@ func Load(path string) (*Config, error) {
 				if !ok || user == "" || !strings.HasPrefix(hash, "$2") {
 					return nil, fmt.Errorf("proxy %q: basic_auth entries must be \"user:bcrypt-hash\" (generate with: goddns passwd)", h)
 				}
+			}
+			if rule.Guarded && (len(rule.ConsolePorts) > 0 || rule.BMCCompat || rule.Redirect != "") {
+				return nil, fmt.Errorf("proxy %q: a guarded (customer) host has no console_ports, bmc_compat or redirect", h)
 			}
 			_, plPort, _ := net.SplitHostPort(c.ProxyListen)
 			for _, p := range rule.ConsolePorts {
@@ -705,6 +718,16 @@ func canonKeyName(s string) string {
 		s += "."
 	}
 	return s
+}
+
+// GuardDenied reports whether ip is in proxy_guard_deny.
+func (c *Config) GuardDenied(ip net.IP) bool {
+	for _, n := range c.proxyGuardNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsTrusted reports whether ip belongs to a configured trusted proxy.

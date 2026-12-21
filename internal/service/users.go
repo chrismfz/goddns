@@ -401,6 +401,17 @@ func (s *Service) UserDel(a Actor, name string) error {
 		s.Audit(a, "user-del-incomplete name=%s step=shared-names err=%q", u.Name, err.Error())
 		return fmt.Errorf("user %q not deleted (left disabled): removing its DynDNS names from shared zones failed: %w", u.Name, err)
 	}
+	// and its own hosts on shared proxy domains (by name grant: before the purge)
+	if hosts, err := s.sharedProxyHostsOf(u.Name); err != nil {
+		return fmt.Errorf("user %q not deleted (left disabled): listing its proxy hosts failed: %w", u.Name, err)
+	} else {
+		for _, h := range hosts {
+			if _, err := s.removeCustomerHost(a, h, true); err != nil {
+				s.Audit(a, "user-del-incomplete name=%s step=shared-hosts err=%q", u.Name, err.Error())
+				return fmt.Errorf("user %q not deleted (left disabled): removing its proxy host %s failed: %w", u.Name, h, err)
+			}
+		}
+	}
 	if err := s.store.PurgeUser(u.Name); err != nil {
 		s.Audit(a, "user-del-incomplete name=%s step=purge err=%q", u.Name, err.Error())
 		return fmt.Errorf("user %q not deleted (left disabled): removing its grants, DDNS records and API tokens failed: %w", u.Name, err)

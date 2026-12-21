@@ -48,36 +48,43 @@ func (s *Service) SharedList(a Actor, kind string) ([]store.SharedDomain, error)
 	return s.store.SharedList(kind)
 }
 
-// SharedAdd declares a zone shared for DynDNS (admin). The zone must be
-// served here and dynamic (names are added to it by UPDATE).
+// SharedAdd declares a domain shared (admin). ddns: a dynamic zone served
+// here (names are added to it by UPDATE). proxy: a domain whose wildcard
+// points at this server and which the file certificate covers (a wildcard),
+// so no customer host on it orders a certificate of its own. Never a zone a
+// login holds.
 func (s *Service) SharedAdd(a Actor, kind, name string) error {
 	if err := s.requireAdmin(a); err != nil {
 		return err
 	}
 	kind, name = strings.TrimSpace(kind), NormZone(name)
+	if name == "" {
+		return missing("a domain is required")
+	}
 	switch kind {
 	case SharedDDNS:
+		if err := s.sharedDDNSZoneOK(name); err != nil {
+			return err
+		}
 	case SharedProxy:
-		return invalid("shared proxy domains come with customer proxy hosts (phase 2b)")
+		probe := "goddns-shared-check." + name
+		if p := s.PointsHere(probe); !p.Here {
+			why := strings.Join(p.Addrs, ", ")
+			if p.Err != "" {
+				why = p.Err
+			} else if len(p.Ours) == 0 {
+				why = "this server's own addresses are unknown: set public_host"
+			}
+			return invalid("*.%s doesn't point at this server (%s: %s) — add the wildcard record first", name, probe, why)
+		}
+		if !s.certCovers(probe) {
+			return invalid("the certificate (cert_file) doesn't cover *.%s — install a wildcard one first, or every host on it would order its own", name)
+		}
 	default:
-		return invalid("kind %q: use %s", kind, SharedDDNS)
+		return invalid("kind %q: use %s or %s", kind, SharedDDNS, SharedProxy)
 	}
-	if name == "" {
-		return missing("a zone is required")
-	}
-	inv, err := s.inventory(s.cfg())
-	if err != nil {
-		return err
-	}
-	z := inv.ZoneByName(name)
-	if z == nil {
-		return invalid("%s isn't a zone served here", name)
-	}
-	if !z.Dynamic {
-		return invalid("%s is a static zone: DynDNS names need a dynamic one (update-policy for goddns's key)", name)
-	}
-	// only the operator's own zones: sharing a customer's zone would let every
-	// plan make names inside that customer's domain
+	// only the operator's own domains: sharing a customer's zone would let
+	// every plan make names inside that customer's domain
 	grants, err := s.store.GrantsAll()
 	if err != nil {
 		return err
@@ -95,6 +102,22 @@ func (s *Service) SharedAdd(a Actor, kind, name string) error {
 		return noChange("%s is already shared for %s", name, kind)
 	}
 	s.Audit(a, "shared-add kind=%s name=%s", kind, name)
+	return nil
+}
+
+// sharedDDNSZoneOK: name is a dynamic zone served here.
+func (s *Service) sharedDDNSZoneOK(name string) error {
+	inv, err := s.inventory(s.cfg())
+	if err != nil {
+		return err
+	}
+	z := inv.ZoneByName(name)
+	if z == nil {
+		return invalid("%s isn't a zone served here", name)
+	}
+	if !z.Dynamic {
+		return invalid("%s is a static zone: DynDNS names need a dynamic one (update-policy for goddns's key)", name)
+	}
 	return nil
 }
 
@@ -120,6 +143,22 @@ func (s *Service) SharedDel(a Actor, kind, name string) error {
 		}
 		if len(names) > 0 {
 			return invalid("%s still has customers' DynDNS names (%s) — delete them first", name, strings.Join(names, ", "))
+		}
+	}
+	if kind == SharedProxy && s.VhostEditing() {
+		entries, err := s.allVhosts()
+		if err != nil {
+			return err
+		}
+		var hosts []string
+		for _, e := range entries {
+			if _, parent, _ := strings.Cut(normHost(e.Host), "."); parent == name && e.Rule.Guarded {
+				hosts = append(hosts, normHost(e.Host))
+			}
+		}
+		if len(hosts) > 0 {
+			sort.Strings(hosts)
+			return invalid("%s still has customers' proxy hosts (%s) — delete them first", name, strings.Join(hosts, ", "))
 		}
 	}
 	if _, err := s.store.SharedDel(kind, name); err != nil {
@@ -212,16 +251,8 @@ func (s *Service) checkSharedName(fqdn, zone string) error {
 	if !ok || rest != NormZone(zone) {
 		return invalid("on %s a DynDNS name is one label: <name>.%s", NormZone(zone), NormZone(zone))
 	}
-	if !sharedLabelRe.MatchString(label) {
-		return invalid("%q: use 3-32 of a-z 0-9 - (not starting or ending with -)", label)
-	}
-	// "xn--…" (and any "??--" prefix RFC 5891 keeps for encodings) is an IDN:
-	// a look-alike of another name in a browser, never a customer's here
-	if len(label) >= 4 && label[2:4] == "--" {
-		return invalid("%q: a name with -- in its 3rd and 4th place (an IDN, xn--…) isn't allowed here", label)
-	}
-	if reservedLabels[label] {
-		return invalid("%q is reserved — pick another name", label)
+	if err := sharedLabelErr(label); err != nil {
+		return err
 	}
 	if _, err := s.store.Get(name); err == nil {
 		return invalid("%s is taken — pick another name", name)
@@ -234,6 +265,23 @@ func (s *Service) checkSharedName(fqdn, zone string) error {
 		if strings.EqualFold(strings.TrimSuffix(rr.Header().Name, "."), name) {
 			return invalid("%s is taken — pick another name", name)
 		}
+	}
+	return nil
+}
+
+// sharedLabelErr vets a customer's label on a shared domain (DynDNS name or
+// proxy host): sharedLabelRe, no IDN, not reserved.
+func sharedLabelErr(label string) error {
+	if !sharedLabelRe.MatchString(label) {
+		return invalid("%q: use 3-32 of a-z 0-9 - (not starting or ending with -)", label)
+	}
+	// "xn--…" (and any "??--" prefix RFC 5891 keeps for encodings) is an IDN:
+	// a look-alike of another name in a browser, never a customer's here
+	if len(label) >= 4 && label[2:4] == "--" {
+		return invalid("%q: a name with -- in its 3rd and 4th place (an IDN, xn--…) isn't allowed here", label)
+	}
+	if reservedLabels[label] {
+		return invalid("%q is reserved — pick another name", label)
 	}
 	return nil
 }
@@ -258,17 +306,19 @@ func (s *Service) dropNames(zone string, names []string) error {
 }
 
 // PurgeKinds are what /provision/purge deletes.
-var PurgeKinds = []string{SharedDDNS}
+var PurgeKinds = []string{SharedDDNS, SharedProxy}
 
 // PurgeResult is what a purge removed.
 type PurgeResult struct {
-	DDNS []string `json:"ddns"` // DynDNS names (no trailing dot)
+	DDNS  []string `json:"ddns"`  // DynDNS names (no trailing dot)
+	Proxy []string `json:"proxy"` // proxy hosts
 }
 
 // ProvisionPurge deletes what a billing client's login made on shared
 // domains, for the kinds given (admin; the API's provision scope) — a
 // terminated plan. "ddns": its DynDNS names in shared zones (their A/AAAA
-// records go from the zone first, then the names and their tokens). Never a
+// records go from the zone first, then the names and their tokens).
+// "proxy": its own proxy hosts on shared proxy domains. Never a
 // zone, and never a name in a zone the login holds (an own domain stays with
 // staff). Only a user-role login linked to that same client.
 func (s *Service) ProvisionPurge(a Actor, login, client string, kinds []string) (*PurgeResult, error) {
@@ -302,9 +352,14 @@ func (s *Service) ProvisionPurge(a Actor, login, client string, kinds []string) 
 	if err != nil {
 		return nil, err
 	}
-	out := &PurgeResult{DDNS: []string{}}
+	out := &PurgeResult{DDNS: []string{}, Proxy: []string{}}
 	if containsStr(kinds, SharedDDNS) {
 		if out.DDNS, err = s.purgeDDNS(a, u.Name, client); err != nil {
+			return out, err
+		}
+	}
+	if containsStr(kinds, SharedProxy) {
+		if out.Proxy, err = s.purgeProxy(a, u.Name, client); err != nil {
 			return out, err
 		}
 	}

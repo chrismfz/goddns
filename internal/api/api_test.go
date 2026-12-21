@@ -559,7 +559,7 @@ func TestAPIProvision(t *testing.T) {
 
 	// a terminated plan: purge its names on shared zones (none here); kinds
 	// are checked; the shared-domain admin calls are not the provision scope's
-	if code, out := f.do(t, "POST", "/api/v1/provision/purge", newTok("p1"), `{"login":"lia","client":"whmcs:7","kinds":["ddns"]}`); code != 200 || fmt.Sprint(out["deleted"]) != "map[ddns:[]]" {
+	if code, out := f.do(t, "POST", "/api/v1/provision/purge", newTok("p1"), `{"login":"lia","client":"whmcs:7","kinds":["ddns","proxy"]}`); code != 200 || fmt.Sprint(out["deleted"]) != "map[ddns:[] proxy:[]]" {
 		t.Fatalf("purge: %d %v", code, out)
 	}
 	if code, out := f.do(t, "POST", "/api/v1/provision/purge", newTok("p2"), `{"login":"lia","client":"whmcs:7","kinds":["zones"]}`); code != 400 {

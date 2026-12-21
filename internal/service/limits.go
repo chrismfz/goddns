@@ -109,6 +109,11 @@ func (s *Service) LimitsOf(a Actor, login string) (LimitsInfo, error) {
 	if out.Used.DynZones, err = s.dynZonesUsed(login); err != nil {
 		return out, err
 	}
+	if hosts, err := s.customerHostsOf(login); err != nil {
+		return out, err
+	} else {
+		out.Used.ProxyHosts = len(hosts)
+	}
 	return out, nil
 }
 

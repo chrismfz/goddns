@@ -557,7 +557,7 @@ restore). A login holds at most 25 tokens.
 | `POST /api/v1/provision/suspend` · `/unsuspend` `{login,client}` | a billing system's suspended (or reactivated) service: that client's own user-role login off (sessions end, no panel, API or DynDNS updates) or on; its zones keep answering. 200 `{changed}` (false: already so), 409 someone else's login | `provision` |
 | `POST /api/v1/provision/limits` `{login,client,limits}` | a billing system's change of plan: that client's own login's limits, absolute (the client's total over its products). 200 `{changed}`, 409 someone else's login | `provision` |
 | `POST /api/v1/provision/purge` `{login,client,kinds}` | a billing system's terminated plan: what that client's own login made on shared domains, of the kinds given (`ddns`: its DynDNS names on shared zones — their A/AAAA leave the zone, then the names and tokens). Never a zone, never a name in a zone the login holds. 200 `{deleted}`, 409 someone else's login | `provision` |
-| `GET /api/v1/shared` · `PUT` / `DELETE /api/v1/shared/{kind}/{name}` | the shared domains: `ddns` = a dynamic zone where customers whose plan gives DynDNS names make `<name>.<zone>` themselves. `DELETE` is refused while customers' names are in it | `zones:admin` |
+| `GET /api/v1/shared` · `PUT` / `DELETE /api/v1/shared/{kind}/{name}` | the shared domains: `ddns` = a dynamic zone where customers whose plan gives DynDNS names make `<name>.<zone>` themselves; `proxy` = a domain whose wildcard points here and the cert_file covers, where they make proxy hosts. `DELETE` is refused while customers' names or hosts are in it | `zones:admin` |
 
 `limits` is `{"ddns_names","proxy_hosts","tunnels","dyn_zones","traffic_gb"}`,
 every key required: a count, `0` = none, `-1` = unlimited (traffic: GB of proxy
@@ -577,6 +577,21 @@ names (`www`, `mail`, `admin`, `ns1`, …), names another customer has and names
 already in the zone (the operator's own) are refused. The names count toward
 the login's `ddns_names`; deleting one (or a purge) also removes its A/AAAA
 from the zone, so it stops answering before someone else takes it.
+
+**Customers' proxy hosts.** A user login whose plan gives `proxy_hosts` makes
+its own hosts on its proxy page: `<name>.<domain>` on a domain shared for
+proxy (`goddns shared add proxy <domain>`: its wildcard must point here and the
+cert_file must cover it, so no host orders a certificate of its own), or a name
+in a zone it holds. It sets only where the host goes (one of its DynDNS names
+or a public IP), who may open it (IP ranges, one login) and the Host header; never
+console ports, BMC mode or a redirect. Its fragment carries `guarded = true`:
+the proxy dials its upstream only at public addresses — never loopback,
+private, CGNAT, link-local, this server's own addresses (interfaces and
+`public_host`) or `proxy_guard_deny` — checked against the address
+actually dialed, at every dial (a DynDNS name can point anywhere a second
+later). An admin's edit keeps a customer host guarded. A purge (`kinds:
+["proxy"]`) or deleting the login removes its hosts on shared domains; hosts
+in its own zones stay with staff.
 
 `dry_run` returns the diff without changing anything. Errors are
 `{"error":"…"}` with 400 (bad request), 401 (token), 403 (scope, role or

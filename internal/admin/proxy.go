@@ -111,6 +111,13 @@ func (h *Handler) handleProxyPage(w http.ResponseWriter, r *http.Request, a serv
 		"ProxyOn": cfg.ProxyEnabled, "Edit": h.svc.VhostEditing(), "Certs": h.certStatus != nil, "Codes": config.RedirectCodes, "Rows": rows, "Open": open, "Notes": cfg.ProxyNotes,
 		"Tunnel": tun, "Services": tunnelServices, "TunnelAsked": q.Get("target") != "",
 	}
+	if shared, err := h.svc.SharedList(a, service.SharedProxy); err == nil {
+		names := make([]string, 0, len(shared))
+		for _, d := range shared {
+			names = append(names, d.Name)
+		}
+		data["Shared"] = names
+	}
 	if terr != nil {
 		data["TunnelErr"] = terr.Error()
 	}
@@ -365,12 +372,20 @@ const proxyPages = `
 <script src="/static/proxykind.js"></script>
 {{else}}<div class="note" style="margin-top:28px">Proxy hosts are read-only here: goddns runs without a config path to write proxy.d fragments to. Edit goddns.conf (it is hot-reloaded).</div>{{end}}
 <p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<div class="card" id="proxy-shared" style="margin-top:28px">
+<h2 style="margin:0 0 6px;font-size:18px">Shared proxy domains</h2>
+<p class="muted" style="font-size:12px;margin:0 0 8px">Customers whose plan gives proxy hosts make <span class="mono">&lt;name&gt;.&lt;domain&gt;</span> here themselves (dialed only at public addresses). The domain's wildcard must point here and the certificate (cert_file) must cover it.</p>
+<div class="chips-row">{{range .Shared}}<form class="chip" method="post" action="/proxy/shared"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="del"><input type="hidden" name="domain" value="{{.}}"><span class="mono">{{.}}</span><button class="x" type="submit" title="no longer shared (refused while customers' hosts are on it)" aria-label="Stop sharing {{.}}">×</button></form>
+{{else}}<span class="muted">none</span>{{end}}</div>
+<form class="row" method="post" action="/proxy/shared" style="margin-top:8px"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="op" value="add"><input name="domain" placeholder="free.example.net" class="mono" aria-label="Domain to share for proxy hosts"><button class="ghost sm" type="submit">Share</button></form>
+</div>
 </main></body></html>{{end}}
 `
 
 // myProxyRow is one proxy host on a user's proxy page.
 type myProxyRow struct {
 	Host, Upstream string
+	Own            bool // the customer's own host: it changes and removes it
 	Allow          int  // IP ranges
 	Logins         int  // basic-auth logins
 	Managed        bool // goddns owns its fragment: can be switched off/on
@@ -383,12 +398,23 @@ type myProxyRow struct {
 // grant, read-only, with an off / on switch (the service checks the grant
 // and that the host is goddns-managed).
 func (h *Handler) handleMyProxy(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	// ?host= : «Change» on one of its own hosts fills the form in
+	if host := strings.TrimSpace(r.URL.Query().Get("host")); host != "" {
+		if entries, err := h.svc.MyVhosts(a); err == nil {
+			for _, e := range entries {
+				if strings.EqualFold(e.Host, host) && e.Managed && e.Rule.Guarded {
+					h.renderMyProxy(w, a, 0, "", myProxyForm{Host: e.Host, Upstream: e.Rule.Upstream, Allow: strings.Join(e.Rule.Allow, ", ")})
+					return
+				}
+			}
+		}
+	}
 	h.renderMyProxy(w, a, 0, "")
 }
 
 // renderMyProxy renders a user's proxy page, with msg in the error box (a
 // failed switch is shown here directly, never carried in the URL).
-func (h *Handler) renderMyProxy(w http.ResponseWriter, a service.Actor, code int, msg string) {
+func (h *Handler) renderMyProxy(w http.ResponseWriter, a service.Actor, code int, msg string, form ...myProxyForm) {
 	entries, err := h.svc.MyVhosts(a)
 	if err != nil {
 		h.renderOpErr(w, err)
@@ -405,14 +431,103 @@ func (h *Handler) renderMyProxy(w http.ResponseWriter, a service.Actor, code int
 		if e.Rule.Redirect != "" {
 			up = fmt.Sprintf("%d → %s", e.Rule.Code(), e.Rule.Redirect)
 		}
-		rows = append(rows, myProxyRow{Host: e.Host, Upstream: up, Allow: len(e.Rule.Allow),
+		rows = append(rows, myProxyRow{Host: e.Host, Upstream: up, Allow: len(e.Rule.Allow), Own: e.Managed && e.Rule.Guarded,
 			Logins: len(e.Rule.BasicAuth), Managed: e.Managed, Disabled: e.Rule.Disabled, Redirect: e.Rule.Redirect != "", Week: week[key]})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Host < rows[j].Host })
+	var f myProxyForm
+	if len(form) > 0 {
+		f = form[0]
+	}
+	domains, canAdd, err := h.svc.MyProxyDomains(a)
+	if err != nil {
+		log.Printf("admin: my proxy domains: %v", err)
+	}
 	renderStatus(w, code, myProxyTmpl, map[string]any{
 		"Version": h.version, "User": a.User, "Active": "proxy", "Restricted": true, "CSRF": h.csrfFor(a.User),
-		"Rows": rows, "Error": msg,
+		"Rows": rows, "Error": msg, "Domains": domains, "CanAdd": canAdd, "Form": f,
 	})
+}
+
+// myProxyForm is what the add/change form shows again after a refusal (never
+// the password).
+type myProxyForm struct {
+	Host, Upstream, Allow, Login string
+}
+
+// handleMyProxySet makes a customer's own proxy host, or changes one.
+func (h *Handler) handleMyProxySet(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	in := service.CustomerRule{
+		Upstream: r.FormValue("upstream"), BasicUser: strings.TrimSpace(r.FormValue("login")), BasicPass: r.FormValue("password"),
+		KeepAuth: r.FormValue("keep_login") == "1", PreserveHost: r.FormValue("preserve_host") == "1",
+	}
+	for _, c := range strings.FieldsFunc(r.FormValue("allow"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' }) {
+		in.Allow = append(in.Allow, c)
+	}
+	if _, err := h.svc.CustomerHostSet(a, r.FormValue("host"), in, true); err != nil {
+		if service.IsForbidden(err) {
+			h.renderOpErr(w, err)
+			return
+		}
+		h.renderMyProxy(w, a, http.StatusBadRequest, err.Error(), myProxyForm{Host: r.FormValue("host"), Upstream: in.Upstream, Allow: r.FormValue("allow"), Login: in.BasicUser})
+		return
+	}
+	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
+}
+
+// handleMyProxyDel removes a customer's own proxy host (two-phase confirm).
+func (h *Handler) handleMyProxyDel(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	apply := r.FormValue("confirm") == "1"
+	res, err := h.svc.CustomerHostRemove(a, r.FormValue("host"), apply)
+	if err != nil {
+		if service.IsForbidden(err) {
+			h.renderOpErr(w, err)
+			return
+		}
+		h.renderMyProxy(w, a, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !apply {
+		render(w, confirmTmpl, map[string]any{
+			"Version": h.version, "CSRF": h.csrfFor(a.User), "FQDN": res.Host, "Host": res.Host,
+			"Action": "/proxy/mine/del", "Verb": "yes, remove", "Back": "/proxy",
+			"Msg": "Remove this proxy host? Its name stops answering at once.",
+		})
+		return
+	}
+	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
+}
+
+// handleProxyShared declares a domain shared for customers' proxy hosts, or
+// takes it back (admin: the service refuses anyone else; not in userPaths).
+func (h *Handler) handleProxyShared(w http.ResponseWriter, r *http.Request, a service.Actor) {
+	if r.Method != http.MethodPost || !h.csrfOK(a.User, r.FormValue("csrf")) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	var err error
+	switch r.FormValue("op") {
+	case "add":
+		err = h.svc.SharedAdd(a, service.SharedProxy, r.FormValue("domain"))
+	case "del":
+		err = h.svc.SharedDel(a, service.SharedProxy, r.FormValue("domain"))
+	default:
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if err != nil && !service.IsNoChange(err) {
+		h.renderOpErr(w, err)
+		return
+	}
+	http.Redirect(w, r, "/proxy", http.StatusSeeOther)
 }
 
 // handleMyProxyToggle turns a user's assigned proxy host off or on. It's
@@ -448,9 +563,29 @@ const myProxyPage = `
 <td>{{if .Allow}}<span class="ok">IP ranges · {{.Allow}}</span>{{end}}{{if and .Allow .Logins}}<br>{{end}}{{if .Logins}}<span class="ok">password · {{.Logins}} login{{if ne .Logins 1}}s{{end}}</span>{{end}}{{if and (not .Allow) (not .Logins)}}{{if .Redirect}}<span class="muted">anyone (redirect)</span>{{else}}<span class="warn">▲ anyone</span>{{end}}{{end}}</td>
 <td>{{if .Disabled}}<span class="warn">● off</span>{{else}}<span class="ok">●</span> on{{end}}</td>
 <td style="text-align:right">{{.Week}}</td>
-<td class="acts" style="text-align:right;white-space:nowrap">{{if .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><input type="hidden" name="state" value="{{if .Disabled}}on{{else}}off{{end}}"><button class="ghost sm" type="submit" aria-label="Turn {{if .Disabled}}on{{else}}off{{end}} {{.Host}}">Turn {{if .Disabled}}on{{else}}off{{end}}</button></form>{{else}}<span class="muted" title="defined in the base config">ask us to switch it</span>{{end}}</td>
-</tr>{{else}}<tr><td colspan="6" class="muted">No proxy host is assigned to you. Ask us if you need one.</td></tr>{{end}}
+<td class="acts" style="text-align:right;white-space:nowrap">{{if .Own}}<a class="btn ghost sm" href="/proxy?host={{.Host}}#mine-form" aria-label="Change {{.Host}}">Change</a> <form class="inline" method="post" action="/proxy/mine/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="ghost sm" type="submit" aria-label="Remove {{.Host}}">Remove</button></form> {{end}}{{if .Managed}}<form class="inline" method="post" action="/proxy/toggle"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><input type="hidden" name="state" value="{{if .Disabled}}on{{else}}off{{end}}"><button class="ghost sm" type="submit" aria-label="Turn {{if .Disabled}}on{{else}}off{{end}} {{.Host}}">Turn {{if .Disabled}}on{{else}}off{{end}}</button></form>{{else}}<span class="muted" title="defined in the base config">ask us to switch it</span>{{end}}</td>
+</tr>{{else}}<tr><td colspan="6" class="muted">No proxy host yet.{{if not .CanAdd}} Ask us if you need one.{{end}}</td></tr>{{end}}
 </tbody></table></div>
 <p class="muted">Turning a host off: its name answers like an unknown host until you turn it back on.</p>
+{{if .CanAdd}}<form method="post" action="/proxy/mine/set" class="card" id="mine-form" style="margin-top:20px;display:flex;flex-direction:column;gap:12px">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<h2 style="margin:0;font-size:18px">A proxy host of yours</h2>
+<p class="muted" style="margin:0;font-size:13px">A new name{{if .Domains}} on {{range $i, $d := .Domains}}{{if $i}}, {{end}}<span class="mono">&lt;name&gt;.{{$d}}</span>{{end}}, or{{end}} in one of your own zones; type one of yours to change it. It goes to one of your DynDNS names or a public address, never an inside one.</p>
+<div class="row">
+<div style="flex:2 1 220px"><label for="mp-host">Public name</label><input id="mp-host" name="host" value="{{.Form.Host}}" placeholder="{{if .Domains}}cam.{{index .Domains 0}}{{else}}cam.example.com{{end}}" class="mono" style="width:100%"></div>
+<div style="flex:2 1 220px"><label for="mp-up">Goes to</label><input id="mp-up" name="upstream" value="{{.Form.Upstream}}" placeholder="http://home.dyn.example.net:8080" class="mono" style="width:100%"></div>
+</div>
+<div class="row">
+<div style="flex:2 1 220px"><label for="mp-allow">Who can open it: IP ranges (optional)</label><input id="mp-allow" name="allow" value="{{.Form.Allow}}" placeholder="203.0.113.0/24, 198.51.100.7/32" class="mono" style="width:100%"></div>
+<div style="flex:1 1 140px"><label for="mp-login">Login (optional)</label><input id="mp-login" name="login" value="{{.Form.Login}}" autocomplete="off" style="width:100%"></div>
+<div style="flex:1 1 160px"><label for="mp-pass">Password (10+ characters)</label><input id="mp-pass" name="password" type="password" autocomplete="new-password" style="width:100%"></div>
+</div>
+<div class="row" style="align-items:center">
+<div class="check"><input type="checkbox" id="mp-keep" name="keep_login" value="1"><label for="mp-keep">Changing a host: keep its current login</label></div>
+<div class="check"><input type="checkbox" id="mp-ph" name="preserve_host" value="1"><label for="mp-ph">Send the public name to it (Host header)</label></div>
+</div>
+<div><button type="submit">Save</button></div>
+<p class="muted" style="margin:0;font-size:12px">With neither IP ranges nor a login, anyone on the internet can open it.</p>
+</form>{{end}}
 </main></body></html>{{end}}
 `

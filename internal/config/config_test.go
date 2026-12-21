@@ -780,3 +780,34 @@ keep_path = true
 		}
 	}
 }
+
+func TestGuardedRuleAndGuardDeny(t *testing.T) {
+	head := `
+tls_mode = "files"
+cert_file = "/x/c.pem"
+key_file  = "/x/k.pem"
+proxy_enabled = true
+proxy_listen  = ":443"
+proxy_guard_deny = ["203.0.113.0/24", "2001:db8::/32"]
+`
+	for _, rule := range []string{
+		`upstream = "http://198.51.100.1"` + "\nconsole_ports = [5900]",
+		`upstream = "http://198.51.100.1"` + "\nbmc_compat = true",
+		`redirect = "https://example.com"`,
+	} {
+		_, err := Load(write(t, head+"\n[proxy.\"free.example.com\"]\nguarded = true\n"+rule+"\n"))
+		if err == nil || !strings.Contains(err.Error(), "guarded") {
+			t.Fatalf("%q: %v", rule, err)
+		}
+	}
+	c, err := Load(write(t, head+"\n[proxy.\"free.example.com\"]\nguarded = true\nupstream = \"http://198.51.100.1\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Proxy["free.example.com"].Guarded || !c.GuardDenied(net.ParseIP("203.0.113.9")) || !c.GuardDenied(net.ParseIP("2001:db8::1")) || c.GuardDenied(net.ParseIP("198.51.100.1")) {
+		t.Fatalf("guarded/deny: %+v", c.Proxy)
+	}
+	if _, err := Load(write(t, `proxy_guard_deny = ["not-a-cidr"]`)); err == nil {
+		t.Fatal("a bad CIDR was accepted")
+	}
+}

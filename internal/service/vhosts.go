@@ -72,6 +72,11 @@ func (s *Service) VhostSet(a Actor, host string, rule config.ProxyRule, apply bo
 		return nil, errVhostOff
 	}
 	host = normHost(host)
+	// a customer's host stays guarded whatever the admin's form sent (the
+	// form has no such field): an edit never opens its upstream to the inside
+	if e, err := s.customerHostEntry(host); err == nil && e != nil && e.Rule.Guarded {
+		rule.Guarded = true
+	}
 	if err := s.checkConsolePorts(rule); err != nil {
 		return nil, err
 	}

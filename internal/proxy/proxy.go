@@ -60,8 +60,10 @@ func (rl *rule) hasConsolePort(port int) bool {
 
 // Proxy routes requests by Host header. Zero value is unusable; use New.
 type Proxy struct {
-	rules atomic.Pointer[map[string]*rule]
-	stats *stats
+	rules     atomic.Pointer[map[string]*rule]
+	stats     *stats
+	guardCfg  atomic.Pointer[config.Config] // proxy_guard_deny for guarded hosts
+	guardSelf atomic.Pointer[[]net.IP]      // this server's own addresses, never a guarded upstream
 }
 
 func New() *Proxy {
@@ -188,13 +190,18 @@ func alog() *log.Logger {
 // upstream connections closed. On error the previous table stays live.
 func (p *Proxy) Update(cfg *config.Config) error {
 	prev := *p.rules.Load()
+	p.guardCfg.Store(cfg) // guarded hosts read proxy_guard_deny at each dial, kept rules too
+	if hasGuarded(cfg) {
+		self := selfAddrs(cfg)
+		p.guardSelf.Store(&self)
+	}
 	table := make(map[string]*rule, len(cfg.Proxy))
 	for host, pr := range cfg.Proxy {
 		if old, ok := prev[host]; ok && reflect.DeepEqual(old.src, pr) {
 			table[host] = old
 			continue
 		}
-		r, err := compile(host, pr)
+		r, err := compile(host, pr, p.guardDenied)
 		if err != nil {
 			return err
 		}
@@ -216,7 +223,32 @@ func (p *Proxy) Update(cfg *config.Config) error {
 	return nil
 }
 
-func compile(host string, pr config.ProxyRule) (*rule, error) {
+// guardDenied reports whether ip is this server's own, or in the live
+// config's proxy_guard_deny.
+func (p *Proxy) guardDenied(ip net.IP) bool {
+	if self := p.guardSelf.Load(); self != nil {
+		for _, s := range *self {
+			if s.Equal(ip) {
+				return true
+			}
+		}
+	}
+	cfg := p.guardCfg.Load()
+	return cfg != nil && cfg.GuardDenied(ip)
+}
+
+// hasGuarded: cfg serves at least one guarded host (only then are this
+// server's addresses looked up).
+func hasGuarded(cfg *config.Config) bool {
+	for _, r := range cfg.Proxy {
+		if r.Guarded {
+			return true
+		}
+	}
+	return false
+}
+
+func compile(host string, pr config.ProxyRule, denied func(net.IP) bool) (*rule, error) {
 	if pr.Redirect != "" {
 		target, err := url.Parse(strings.TrimSpace(pr.Redirect))
 		if err != nil {
@@ -244,6 +276,9 @@ func compile(host string, pr config.ProxyRule) (*rule, error) {
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,
+	}
+	if pr.Guarded {
+		transport.DialContext = guardedDial(denied) // a customer's host: public addresses only
 	}
 
 	upOrigin := u.Scheme + "://" + u.Host

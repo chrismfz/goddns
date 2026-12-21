@@ -42,7 +42,7 @@ Usage:
   goddns passwd -user chris        # bcrypt entry for a basic_auth gate (proxy vhost / admin)
   goddns user list|add|del|passwd|role|disable|enable|grant|revoke ...  # admin UI logins, roles, zone grants
   goddns apitoken list|add|revoke ...                                  # machine-API (/api/v1) tokens
-  goddns shared list | add|del ddns <zone>                             # zones customers' plans make DynDNS names in
+  goddns shared list | add|del ddns|proxy <name>                       # domains customers' plans make names / proxy hosts on
   goddns rotate-key [name]         # rotate a TSIG key in tsig_keys_file + rndc reconfig
   goddns record add|del|delset ... # edit records (dynamic: RFC2136; static: in-place file edit if enabled)
   goddns zone enable|disable <zone> [-y]  # in-place editing of a static zone (editable_zones_file)

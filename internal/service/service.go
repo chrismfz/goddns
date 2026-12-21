@@ -150,6 +150,10 @@ type Service struct {
 	// LiveSerial overrides how a zone's current SOA serial is read for the
 	// history page (tests inject it); nil ⇒ a SOA query to dns_server.
 	LiveSerial func(cfg *config.Config, zone string) (uint32, bool)
+	// CertCovers overrides whether the file certificate names a host (a
+	// shared proxy domain needs a wildcard; tests stand one in); nil ⇒ read
+	// cert_file.
+	CertCovers func(name string) bool
 	// DynEd overrides the RFC 2136 editor an undo writes a dynamic zone
 	// with (tests); nil ⇒ the real one.
 	DynEd func(cfg *config.Config) DynamicEditor

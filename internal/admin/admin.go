@@ -171,7 +171,7 @@ var userPaths = map[string]bool{
 	"/insights": true, "/insights/ignore": true,
 	"/ddns": true, "/ddns/add": true, "/ddns/del": true, "/ddns/rotate": true, "/ddns/help": true,
 	// proxy hosts assigned by name grant: a user's own page and its off/on switch
-	"/proxy": true, "/proxy/toggle": true,
+	"/proxy": true, "/proxy/toggle": true, "/proxy/mine/set": true, "/proxy/mine/del": true,
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -367,6 +367,12 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleProxySet(w, r, a)
 	case "/proxy/del":
 		h.handleProxyDel(w, r, a)
+	case "/proxy/mine/set":
+		h.handleMyProxySet(w, r, a)
+	case "/proxy/mine/del":
+		h.handleMyProxyDel(w, r, a)
+	case "/proxy/shared":
+		h.handleProxyShared(w, r, a)
 	case "/users":
 		h.handleUsers(w, r, a)
 	case "/zones/create":

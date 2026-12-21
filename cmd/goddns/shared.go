@@ -14,6 +14,7 @@ import (
 //	goddns shared list
 //	goddns shared add ddns <zone>   # customers with a plan make <name>.<zone> themselves
 //	goddns shared del ddns <zone>   # refused while customers' names are in it
+//	goddns shared add|del proxy <domain>
 func cmdShared(args []string) {
 	if len(args) < 1 {
 		sharedUsage()
@@ -59,7 +60,7 @@ func cmdShared(args []string) {
 		} else {
 			check(err)
 		}
-		fmt.Printf("%s is shared for %s: customers whose plan gives names make <name>.%s\n", service.NormZone(rest[1]), rest[0], service.NormZone(rest[1]))
+		fmt.Printf("%s is shared for %s: customers whose plan allows it make <name>.%s\n", service.NormZone(rest[1]), rest[0], service.NormZone(rest[1]))
 	case sub == "del" && len(rest) == 2:
 		if err := svc.SharedDel(a, rest[0], rest[1]); service.IsNoChange(err) {
 			fmt.Println(err)
@@ -80,6 +81,9 @@ func sharedUsage() {
   goddns shared add ddns <zone>   # a dynamic zone served here; customers whose plan gives
                                   # DynDNS names make <name>.<zone> themselves
   goddns shared del ddns <zone>   # refused while customers' names are still in it
+  goddns shared add proxy <domain>  # *.<domain> points here and cert_file covers it; customers
+                                    # whose plan gives proxy hosts make <name>.<domain> themselves
+  goddns shared del proxy <domain>  # refused while customers' hosts are still on it
   (all take [-config path])
 `)
 }
