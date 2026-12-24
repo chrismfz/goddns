@@ -123,10 +123,14 @@ func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
 }
 
 // forActor leaves out what is staff's on a record a user-role login sees:
-// the note, and who made the name unless it was that login.
+// the note, and who made or owns the name unless it is that login (a name
+// lent to it may be another customer's).
 func forActor(a Actor, r store.Record) store.Record {
 	if a.Role != RoleAdmin {
 		r.Note = ""
+		if !sameLogin(r.Owner, a.User) {
+			r.Owner = ""
+		}
 		if !sameLogin(r.CreatedBy, a.User) {
 			r.CreatedBy, r.CreatedVia = "", ""
 		}

@@ -111,6 +111,42 @@ func TestDDNSCreateForAndNote(t *testing.T) {
 	}
 }
 
+// A name one login made for itself and staff lent to another: the other login
+// doesn't learn whose it is; its owner still sees it as its own.
+func TestLentNameHidesItsOwner(t *testing.T) {
+	s, st, _, _ := newSvc(t, "")
+	for _, n := range []string{"alice", "bob"} {
+		if err := s.Accounts.Create(n, "correct-horse-battery-9", RoleUser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.GrantAdd("alice", "ddns.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.AddNew(store.NewRecord{FQDN: "cam.ddns.example", Zone: "ddns.example", Owner: "alice", CreatedBy: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NameGrant(who, "bob", NameKindDDNS, "cam.ddns.example"); err != nil {
+		t.Fatal(err)
+	}
+	for user, want := range map[string]string{"alice": "alice", "bob": ""} {
+		a := Actor{User: user, Peer: "192.0.2.2", Role: RoleUser}
+		recs, err := s.DDNSList(a)
+		if err != nil || len(recs) != 1 || recs[0].Owner != want || recs[0].CreatedBy != want {
+			t.Errorf("list as %s: %+v %v", user, recs, err)
+		}
+		if r, err := s.DDNSGet(a, "cam.ddns.example"); err != nil || r.Owner != want {
+			t.Errorf("get as %s: %+v %v", user, r, err)
+		}
+		if r, _, err := s.DDNSRotate(a, "cam.ddns.example"); err != nil || r.Owner != want {
+			t.Errorf("rotate as %s: %+v %v", user, r, err)
+		}
+	}
+	if err := s.DDNSDel(Actor{User: "bob", Role: RoleUser}, "cam.ddns.example"); !IsForbidden(err) {
+		t.Errorf("a lent name deleted: %v", err)
+	}
+}
+
 // grantFails: the assignment fails after the name was made.
 type grantFails struct{ Store }
 
