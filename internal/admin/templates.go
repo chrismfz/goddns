@@ -37,7 +37,7 @@ const (
 var tmpls = template.Must(template.Must(template.Must(template.Must(template.New("").Funcs(template.FuncMap{"pretty": service.PrettyRR, "ignoreArgs": ignoreArgs, "ignoreKey": service.IgnoreKey}).Parse(pages)).Parse(userPages)).Parse(zonePages)).Parse(recordPages))
 
 func init() {
-	for _, p := range []string{ddnsPages, proxyPages, myProxyPage, statsPages, historyPages, insightsPages, zoneImportPages, dynSetupPages} {
+	for _, p := range []string{ddnsPages, proxyPages, activityPages, myProxyPage, statsPages, historyPages, insightsPages, zoneImportPages, dynSetupPages} {
 		template.Must(tmpls.Parse(p))
 	}
 }
@@ -96,6 +96,7 @@ const pages = `
 <a href="/logs?which=access" {{if eq .Active "logs"}}class="on" aria-current="page"{{end}}>Logs</a>
 <a href="/traffic" {{if eq .Active "traffic"}}class="on" aria-current="page"{{end}}>Traffic</a>
 <a href="/users" {{if eq .Active "users"}}class="on" aria-current="page"{{end}}>Users</a>
+<a href="/activity" {{if eq .Active "activity"}}class="on" aria-current="page"{{end}}>Activity</a>
 <a href="/passwd" {{if eq .Active "passwd"}}class="on" aria-current="page"{{end}}>Hash</a>{{end}}
 <a href="/account" {{if eq .Active "account"}}class="on" aria-current="page"{{end}}>Settings</a>
 </nav>
@@ -121,21 +122,28 @@ const pages = `
 </main></body></html>{{end}}
 
 {{/* ddnstable: the DDNS records with help/rotate/delete — the dashboard and a
-   user's home both render it from .Records + .CSRF. */}}
+   user's home both render it from .Records + .CSRF. .Staff (an admin's page)
+   adds whom each name is for and who made it. */}}
 {{define "ddnstable"}}<div class="tablebox"><table>
-<thead><tr><th scope="col">Name</th><th scope="col">Points to</th><th scope="col">Last update</th><th scope="col">Router last seen</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+<thead><tr><th scope="col">Name</th>{{if .Staff}}<th scope="col">For</th><th scope="col">Created by</th>{{end}}<th scope="col">Points to</th><th scope="col">Last update</th><th scope="col">Router last seen</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
 {{range .Records}}<tr>
-<td><span class="mono">{{.FQDN}}</span>{{if ne .State "enabled"}} <span class="badge warn">{{.State}}</span>{{end}}{{if .Assigned}} <span class="badge" title="lent to you by staff: you can set it up and replace its token">assigned to you</span>{{end}}<div class="muted" style="font-size:12px">{{.Zone}} · TTL {{.TTL}}{{if .Holders}} · assigned to {{range $i, $u := .Holders}}{{if $i}}, {{end}}<a href="/users">{{$u}}</a>{{end}}{{end}}</div></td>
+<td><span class="mono">{{.FQDN}}</span>{{if ne .State "enabled"}} <span class="badge warn">{{.State}}</span>{{end}}{{if .Assigned}} <span class="badge" title="lent to you by staff: you can set it up and replace its token">assigned to you</span>{{end}}<div class="muted" style="font-size:12px">{{.Zone}} · TTL {{.TTL}}</div></td>
+{{if $.Staff}}<td style="max-width:240px;overflow-wrap:anywhere">{{if or .Owner .Holders}}{{template "ddnsfor" .}}{{if .Note}}<div class="muted" style="font-size:12px">{{.Note}}</div>{{end}}{{else if .Note}}{{.Note}}{{else}}{{template "ddnsfor" .}}{{end}}</td>
+<td title="{{if .CreatedBy}}{{.Created}}{{end}}">{{if .CreatedBy}}<a href="/activity?q={{.FQDN}}">{{.CreatedBy}}</a><div class="muted" style="font-size:12px">{{.CreatedHow}} · {{.CreatedAgo}}</div>{{else}}<span class="muted">not recorded</span>{{end}}</td>{{end}}
 <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td class="muted" title="{{.LastChange}}">{{if .ChangeAgo}}{{.ChangeAgo}}{{else}}never{{end}}</td>
-<td title="{{.LastSeen}}">{{if .Quiet}}<span class="warn">● {{.SeenAgo}}</span><div class="muted" style="font-size:12px">router quiet?</div>{{else if .SeenAgo}}<span class="ok">●</span> {{.SeenAgo}}{{else}}<span class="muted">never</span>{{end}}</td>
+<td title="{{.LastSeen}}">{{if .Quiet}}<span class="warn">● {{.SeenAgo}}</span><div class="muted" style="font-size:12px">router quiet?</div>{{else if .SeenAgo}}<span class="ok">●</span> {{.SeenAgo}}{{else}}<span class="muted">never</span>{{end}}{{if and $.Staff .Peer}}<div class="muted" style="font-size:12px" title="{{.Proto}}{{if .Agent}} · {{.Agent}}{{end}}">{{if .OtherPeer}}from <span class="mono">{{.Peer}}</span>{{else}}from that address{{end}}</div>{{end}}</td>
 <td class="acts" style="white-space:nowrap;text-align:right">
 <a href="/ddns?name={{.FQDN}}#setup" class="btn ghost sm">Set up</a>
 <form class="inline" method="post" action="/ddns/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button type="submit" class="ghost sm">New token</button></form>
 {{if not .Assigned}}<form class="inline" method="post" action="/ddns/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}"><button class="danger sm" type="submit" aria-label="Delete {{.FQDN}}">Delete</button></form>{{end}}
 </td>
-</tr>{{else}}<tr><td colspan="5" class="muted">No DynDNS names yet.</td></tr>{{end}}
+</tr>{{else}}<tr><td colspan="{{if .Staff}}7{{else}}5{{end}}" class="muted">No DynDNS names yet.</td></tr>{{end}}
 </tbody></table></div>{{end}}
+
+{{/* ddnsfor: whom a DynDNS name is for — the user login that made it, the
+   logins it is assigned to, or nobody with a login (then the note says). */}}
+{{define "ddnsfor"}}{{if .Owner}}<a href="/users">{{.Owner}}</a>{{end}}{{range $i, $u := .Holders}}{{if or $i $.Owner}}, {{end}}<a href="/users">{{$u}}</a>{{end}}{{if not (or .Owner .Holders)}}{{if .Note}}<span class="muted">no login</span>{{else}}<span class="warn">not set</span>{{end}}{{end}}{{end}}
 
 {{define "overview"}}
 <div class="page-head"><div>

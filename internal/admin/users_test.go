@@ -53,7 +53,7 @@ func TestUsersPageAndUserRole(t *testing.T) {
 		t.Errorf("GET /proxy as user: %d", rr.Code)
 	}
 	aliceCSRF := h.csrfFor("alice")
-	for _, p := range []string{"/ddns/add", "/ddns/del", "/zone/record", "/zone/restore", "/proxy/set", "/proxy/del", "/users", "/ddns/shared", "/proxy/shared"} {
+	for _, p := range []string{"/ddns/add", "/ddns/del", "/zone/record", "/zone/restore", "/proxy/set", "/proxy/del", "/users", "/ddns/shared", "/proxy/shared", "/ddns/note"} {
 		if rr := do(h, "POST", p, "127.0.0.1:1", map[string]string{"csrf": aliceCSRF, "op": "add", "name": "eve",
 			"pass": "evepass123", "role": "admin", "fqdn": "a.b", "zone": "b", "confirm": "1", "id": "1", "action": "add", "rr": "a.b 60 IN A 1.1.1.1"}, alice); rr.Code != http.StatusForbidden {
 			t.Errorf("POST %s as user: %d", p, rr.Code)

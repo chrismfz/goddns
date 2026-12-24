@@ -595,6 +595,12 @@ type ddnsJSON struct {
 	LastUpdate time.Time `json:"last_update,omitzero"`
 	LastSeen   time.Time `json:"last_seen,omitzero"`
 	Disabled   bool      `json:"disabled"`
+	Owner      string    `json:"owner,omitempty"` // the user login that made it for itself
+	CreatedAt  time.Time `json:"created_at,omitzero"`
+	CreatedBy  string    `json:"created_by,omitempty"`
+	Note       string    `json:"note,omitempty"`      // staff's: an admin's token only
+	LastPeer   string    `json:"last_peer,omitempty"` // who made the last accepted update
+	LastAgent  string    `json:"last_agent,omitempty"`
 	Token      string    `json:"token,omitempty"` // only right after add / rotate
 }
 
@@ -607,22 +613,28 @@ func (h *Handler) ddnsList(w http.ResponseWriter, r *http.Request, c ctxActor) {
 	out := make([]ddnsJSON, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, ddnsJSON{FQDN: rec.FQDN, Zone: rec.Zone, TTL: rec.TTL, LastIP: rec.LastIP,
-			LastUpdate: nonEpoch(rec.LastUpdate), LastSeen: nonEpoch(rec.LastSeen), Disabled: rec.Disabled})
+			LastUpdate: nonEpoch(rec.LastUpdate), LastSeen: nonEpoch(rec.LastSeen), Disabled: rec.Disabled,
+			Owner: rec.Owner, CreatedAt: nonEpoch(rec.CreatedAt), CreatedBy: rec.CreatedBy, Note: rec.Note,
+			LastPeer: rec.LastPeer, LastAgent: rec.LastAgent})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": out})
 }
 
-// ddnsAdd: {"fqdn":"home", "zone":"ddns.example.com", "ttl":60} → the token, once.
+// ddnsAdd: {"fqdn":"home", "zone":"ddns.example.com", "ttl":60} → the token,
+// once. An admin's token may add "note" and "for" (a login, which then holds
+// the name).
 func (h *Handler) ddnsAdd(w http.ResponseWriter, r *http.Request, c ctxActor) {
 	var in struct {
 		FQDN string `json:"fqdn"`
 		Zone string `json:"zone"`
 		TTL  int    `json:"ttl"`
+		Note string `json:"note"`
+		For  string `json:"for"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	rec, tok, err := h.svc.DDNSAdd(c.a, in.FQDN, in.Zone, in.TTL)
+	rec, tok, err := h.svc.DDNSCreate(c.a, service.NewDDNS{FQDN: in.FQDN, Zone: in.Zone, TTL: in.TTL, Note: in.Note, For: in.For})
 	if err != nil {
 		writeOpErr(w, c, err)
 		return

@@ -15,9 +15,9 @@ func TestDailyCounts(t *testing.T) {
 	today := time.Now().UTC().Format("2006-01-02")
 
 	r, _, _ := s.Add("home.example.com", "example.com", 60)
-	s.MarkUpdated(r.ID, "192.0.2.1")
-	s.MarkUpdated(r.ID, "192.0.2.2")
-	s.MarkSeen(r.ID) // a check-in is not a change
+	s.MarkUpdated(r.ID, "192.0.2.1", Client{})
+	s.MarkUpdated(r.ID, "192.0.2.2", Client{})
+	s.MarkSeen(r.ID, Client{}) // a check-in is not a change
 	if m, err := s.DDNSChangesDaily(14); err != nil || m[today] != 2 || len(m) != 1 {
 		t.Fatalf("ddns: %v %v", m, err)
 	}

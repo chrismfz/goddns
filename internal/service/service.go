@@ -40,7 +40,8 @@ import (
 type Store interface {
 	List() ([]store.Record, error)
 	Add(name, zone string, ttl uint32) (store.Record, string, error)
-	AddFor(owner, name, zone string, ttl uint32) (store.Record, string, error)
+	AddNew(n store.NewRecord) (store.Record, string, error)
+	SetNote(name, note string) error
 	Del(name string) error
 	Rotate(name string) (store.Record, string, error)
 	Get(name string) (store.Record, error)
@@ -100,6 +101,10 @@ type Store interface {
 	SharedDel(kind, name string) (bool, error)
 	SharedList(kind string) ([]store.SharedDomain, error)
 	IsShared(kind, name string) (bool, error)
+
+	AuditAdd(e store.AuditEntry) error
+	AuditList(f store.AuditFilter) ([]store.AuditEntry, error)
+	AuditImport(entries []store.AuditEntry) (added, names int64, err error)
 
 	SSOPut(hash, login string, expires time.Time) error
 	SSOTake(hash string, now time.Time) (string, bool, error)
@@ -240,19 +245,34 @@ func IsMissing(err error) bool {
 	return errors.As(err, &ie) && ie.Missing
 }
 
-// Audit writes one admin-audit line. The format is relied on by operators'
+// Audit writes one admin-audit line, and keeps the action in the database
+// (the Activity page; see keepAudit). The line's format is relied on by operators'
 // log searches, so it stays exactly what the admin UI always wrote, and it is
 // defined only here: front-ends audit their own events (login) through it too.
 func (s *Service) Audit(a Actor, format string, args ...any) {
+	msg := auditLineText(fmt.Sprintf(format, args...))
+	defer s.keepAudit(a, msg) // after the line: the log never waits for the database
 	logf := s.Logf
 	if logf == nil {
 		logf = log.Printf
 	}
 	if a.Via != "" {
-		logf("admin-audit user=%s auth=%s peer=%s "+format, append([]any{auditSafe(a.User), auditSafe(a.Via), auditSafe(a.Peer)}, args...)...)
+		logf("admin-audit user=%s auth=%s peer=%s %s", auditSafe(a.User), auditSafe(a.Via), auditSafe(a.Peer), msg)
 		return
 	}
-	logf("admin-audit user=%s peer=%s "+format, append([]any{auditSafe(a.User), auditSafe(a.Peer)}, args...)...)
+	logf("admin-audit user=%s peer=%s %s", auditSafe(a.User), auditSafe(a.Peer), msg)
+}
+
+// auditLineText keeps an action's text on one line and off a terminal's
+// control codes: a value with a newline in it must not become a second,
+// forged line (ParseAuditLine would believe it).
+func auditLineText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // auditSafe makes a caller-supplied value (a typed login name) safe for one

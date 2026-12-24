@@ -480,7 +480,7 @@ func TestAdminOverview(t *testing.T) {
 	h.svc.Inv = func(*config.Config) (*named.Inventory, error) { return inv, nil }
 	h.svc.LiveSerial = func(*config.Config, string) (uint32, bool) { return 2, true }
 	r, _, _ := st.Add("home.example.com", "example.com", 60)
-	st.MarkUpdated(r.ID, "192.0.2.1")
+	st.MarkUpdated(r.ID, "192.0.2.1", store.Client{})
 	st.SnapshotPut("example.com", 1, "example.com. 60 IN SOA ns. h. 1 1 2 3 4\n", 50)
 	st.SnapshotPut("example.com", 2, "example.com. 60 IN SOA ns. h. 2 1 2 3 4\nexample.com. 60 IN MX 10 mx.example.com.\n", 50)
 	cookie := login(t, h)

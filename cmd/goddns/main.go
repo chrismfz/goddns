@@ -35,7 +35,7 @@ func usage() {
 
 Usage:
   goddns serve  [-config %s]
-  goddns token add  -fqdn home.example.com -zone example.com [-ttl 60] [-config ...]
+  goddns token add  -fqdn home.example.com -zone example.com [-ttl 60] [-note "customer X"] [-for login] [-config ...]
   goddns token list [-config ...]
   goddns token rotate -fqdn home.example.com [-config ...]  # new token, old stops
   goddns token del  -fqdn home.example.com [-config ...]
@@ -43,6 +43,7 @@ Usage:
   goddns user list|add|del|passwd|role|disable|enable|grant|revoke ...  # admin UI logins, roles, zone grants
   goddns apitoken list|add|revoke ...                                  # machine-API (/api/v1) tokens
   goddns shared list | add|del ddns|proxy <name>                       # domains customers' plans make names / proxy hosts on
+  goddns activity [-q text] [-user name] [-n 50] | import <log file>...  # who did what (kept two years); import reads old logs (.gz too)
   goddns rotate-key [name]         # rotate a TSIG key in tsig_keys_file + rndc reconfig
   goddns record add|del|delset ... # edit records (dynamic: RFC2136; static: in-place file edit if enabled)
   goddns zone enable|disable <zone> [-y]  # in-place editing of a static zone (editable_zones_file)
@@ -128,6 +129,8 @@ func main() {
 		cmdAPIToken(os.Args[2:])
 	case "shared":
 		cmdShared(os.Args[2:])
+	case "activity":
+		cmdActivity(os.Args[2:])
 	case "rotate-key":
 		cmdRotateKey(os.Args[2:])
 	case "record":
@@ -256,6 +259,8 @@ func cmdToken(args []string) {
 	fqdnArg := fs.String("fqdn", "", "fully-qualified record name")
 	zoneArg := fs.String("zone", "", "zone the record lives in")
 	ttlArg := fs.Int("ttl", 60, "TTL for the record")
+	noteArg := fs.String("note", "", "add: staff's note on whom or what the name is for")
+	forArg := fs.String("for", "", "add: the login the name is for (it then sees it and may replace its token)")
 	fs.Parse(args[1:])
 
 	cfg, err := config.Load(*cfgPath)
@@ -278,7 +283,10 @@ func cmdToken(args []string) {
 		logf, closeLog := cliAuditLog(cfg)
 		defer closeLog()
 		svc.Logf = logf
-		rec, tok, err := svc.DDNSAdd(cliActor(), *fqdnArg, *zoneArg, *ttlArg)
+		if *forArg != "" {
+			defer withAccounts(cfg, st, svc)()
+		}
+		rec, tok, err := svc.DDNSCreate(cliActor(), service.NewDDNS{FQDN: *fqdnArg, Zone: *zoneArg, TTL: *ttlArg, Note: *noteArg, For: *forArg})
 		if err != nil {
 			fatal("add: %v", err)
 		}
@@ -302,7 +310,12 @@ func cmdToken(args []string) {
 		if *fqdnArg == "" {
 			fatal("token rotate requires -fqdn")
 		}
-		rec, tok, err := st.Rotate(*fqdnArg)
+		// Through the service, for the audit line.
+		svc := service.New(func() *config.Config { return cfg }, st)
+		logf, closeLog := cliAuditLog(cfg)
+		defer closeLog()
+		svc.Logf = logf
+		rec, tok, err := svc.DDNSRotate(cliActor(), *fqdnArg)
 		if err != nil {
 			fatal("rotate: %v", err)
 		}

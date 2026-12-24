@@ -1064,12 +1064,37 @@ apply live. Changes to `listen`, `tls_mode`, cert paths, `acme_*` or
 
 ## Manage records
 
-    goddns token add  -fqdn home.myip.gr -zone myip.gr -ttl 60   # prints token once
+    goddns token add  -fqdn home.myip.gr -zone myip.gr -ttl 60 -note "customer X, office router"   # prints token once
     goddns token list
     goddns token del  -fqdn home.myip.gr
 
 The FQDN must also appear in the zone's `update-policy`, otherwise BIND will
 (correctly) refuse the update.
+
+## Who did what
+
+Every operator action (the `admin-audit` lines) is also kept in `goddns.db`
+for two years, past the log's rotation: the admin UI's **Activity** page, or
+
+    goddns activity [-q home.example.com] [-user chris] [-n 50]
+    goddns activity import /var/log/goddns.log*     # once: the actions of old logs (.gz too)
+
+The import skips what is already there, and fills in who made each DynDNS name
+that has no creator recorded yet. Failed sign-ins stay in the log only (anyone
+can cause them).
+
+The DynDNS page shows admins, for each name:
+
+- **For** — the login that made it for itself or that it is assigned to, and
+  staff's note. A name an admin adds in the UI needs one of the two; on the
+  command line and the API they are optional (`-for`, `-note`; `"for"`,
+  `"note"`). A login picked there gets the name by name grant.
+- **Created by** — who, when and how (web UI, API token, command line).
+- **Router last seen** — also the address the last accepted update came from,
+  which isn't always the address it sets (`?myip=`), and its client.
+
+The note is staff's: a user-role login never sees it. Nor does it see who made
+or owns a name lent to it, or that name's client.
 
 ## Client usage
 
