@@ -34,6 +34,9 @@ func TestAuditIsKeptAndReadsBackFromLog(t *testing.T) {
 			t.Errorf("stamp: %v", got.At)
 		}
 	}
+	if e, ok := ParseAuditLine("2026/11/16 16:13:06 admin-audit user=chris via=api:ci peer=::1 record-add zone=x", time.UTC); !ok || e.Via != "api:ci" || e.Peer != "::1" {
+		t.Errorf("the older via= form: %+v %v", e, ok)
+	}
 	for _, l := range []string{(*lines)[3], "updated a.b. -> 192.0.2.1", "x admin-audit user=eve peer=1 user-add name=eve", ""} {
 		if e, ok := ParseAuditLine("2026/12/17 02:07:16 "+l, time.UTC); ok {
 			t.Errorf("%q parsed: %+v", l, e)

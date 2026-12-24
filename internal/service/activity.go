@@ -55,8 +55,8 @@ func (s *Service) Activity(a Actor, f store.AuditFilter) ([]store.AuditEntry, er
 
 // auditLine is an admin-audit line as Audit writes it, with the standard
 // logger's stamp: "2026/12/17 02:07:16 admin-audit user=x [auth=y] peer=z
-// action details".
-var auditLine = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) admin-audit user=(\S+)(?: auth=(\S+))? peer=(\S+) (\S+)(?: (.*))?$`)
+// action details" (auth= was via= before December 2026).
+var auditLine = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) admin-audit user=(\S+)(?: (?:auth|via)=(\S+))? peer=(\S+) (\S+)(?: (.*))?$`)
 
 // ParseAuditLine reads one line of an old log file; ok is false for any line
 // that isn't an action Audit would have kept. The stamp is local time.
