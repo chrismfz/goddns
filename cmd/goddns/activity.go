@@ -107,12 +107,25 @@ func readAuditLog(path string) ([]store.AuditEntry, error) {
 		r = gz
 	}
 	var out []store.AuditEntry
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		if e, ok := service.ParseAuditLine(sc.Text(), time.Local); ok {
+	// A line may be megabytes (the log keeps a refused record whole): its
+	// first 64 KB are far more than is kept of an action.
+	br := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, more, err := br.ReadLine()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if e, ok := service.ParseAuditLine(string(line), time.Local); ok {
 			out = append(out, e)
 		}
+		for more && err == nil {
+			_, more, err = br.ReadLine()
+		}
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
 	}
-	return out, sc.Err()
 }

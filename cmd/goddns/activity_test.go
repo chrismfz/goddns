@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/chrismfz/goddns/internal/config"
@@ -32,6 +33,11 @@ func TestReadAuditLog(t *testing.T) {
 	os.WriteFile(twice, []byte(log+log), 0o600)
 	if es, err := readAuditLogs([]string{plain, packed, twice}); err != nil || len(es) != 2 {
 		t.Errorf("a copy counted again, or a repeat lost: %+v %v", es, err)
+	}
+	long := filepath.Join(dir, "long.log")
+	os.WriteFile(long, []byte("2026/12/17 02:07:15 admin-audit user=kim peer=192.0.2.1 record-add-refused rr="+strings.Repeat("A", 5<<20)+"\n"+log), 0o600)
+	if es, err := readAuditLog(long); err != nil || len(es) != 2 || es[0].User != "kim" || es[1].User != "haris" {
+		t.Errorf("after a huge line: %d actions, %v", len(es), err)
 	}
 	if _, err := readAuditLog(filepath.Join(dir, "none")); err == nil {
 		t.Error("a missing file read as empty")

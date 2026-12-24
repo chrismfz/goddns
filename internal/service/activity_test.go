@@ -15,16 +15,17 @@ func TestAuditIsKeptAndReadsBackFromLog(t *testing.T) {
 	s.Audit(who, "zone-create zone=%s", "example.com")
 	s.Audit(api, "record-add zone=x rr=%q", "a 60 IN A 192.0.2.9")
 	s.Audit(Actor{User: "cli:root", Role: RoleAdmin}, "backup")
+	s.Audit(who, "x v=%s", "ends in a space ")
 	s.Audit(Actor{User: "?", Peer: "203.0.113.9"}, "login-failed") // anyone can cause it: the log only
 	es, err := s.Activity(who, store.AuditFilter{})
-	if err != nil || len(es) != 3 {
+	if err != nil || len(es) != 4 {
 		t.Fatalf("kept: %+v %v", es, err)
 	}
-	if len(*lines) != 4 {
+	if len(*lines) != 5 {
 		t.Fatalf("log lines: %q", *lines)
 	}
 	// every line an old log holds parses back to what the database kept
-	for i, l := range (*lines)[:3] {
+	for i, l := range (*lines)[:4] {
 		got, ok := ParseAuditLine("2026/12/17 02:07:16 "+l+"\r\n", time.UTC)
 		want := es[len(es)-1-i]
 		if !ok || got.User != want.User || got.Via != want.Via || got.Peer != want.Peer || got.Action != want.Action || got.Detail != want.Detail {
@@ -37,7 +38,7 @@ func TestAuditIsKeptAndReadsBackFromLog(t *testing.T) {
 	if e, ok := ParseAuditLine("2026/11/16 16:13:06 admin-audit user=chris via=api:ci peer=::1 record-add zone=x", time.UTC); !ok || e.Via != "api:ci" || e.Peer != "::1" {
 		t.Errorf("the older via= form: %+v %v", e, ok)
 	}
-	for _, l := range []string{(*lines)[3], "updated a.b. -> 192.0.2.1", "x admin-audit user=eve peer=1 user-add name=eve", ""} {
+	for _, l := range []string{(*lines)[4], "updated a.b. -> 192.0.2.1", "x admin-audit user=eve peer=1 user-add name=eve", ""} {
 		if e, ok := ParseAuditLine("2026/12/17 02:07:16 "+l, time.UTC); ok {
 			t.Errorf("%q parsed: %+v", l, e)
 		}

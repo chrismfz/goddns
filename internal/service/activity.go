@@ -86,7 +86,11 @@ func ParseAuditLine(line string, loc *time.Location) (store.AuditEntry, bool) {
 		peer = ""
 	}
 	// as keepAudit stores it, or an action kept already would look new
-	action, detail, _ := strings.Cut(capAudit(auditLineText(strings.TrimSuffix(m[5]+" "+m[6], " "))), " ")
+	msg := m[5]
+	if m[6] != "" {
+		msg += " " + m[6]
+	}
+	action, detail, _ := strings.Cut(capAudit(auditLineText(msg)), " ")
 	return store.AuditEntry{At: at, User: m[2], Via: m[3], Peer: peer, Action: action, Detail: detail}, true
 }
 
