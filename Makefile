@@ -24,6 +24,9 @@ BINARY := $(BIN_DIR)/goddns
 PKGROOT      ?= build/pkgroot
 RPMTOP       ?= packaging/rpm
 SPECFILE     ?= $(RPMTOP)/SPECS/goddns.spec
+# The copy rpmbuild reads, with this build's version. The tracked spec is never
+# written: a build used to leave it modified, and the next git pull refused.
+SPECBUILD    := build/rpm/goddns.spec
 ARCH         ?= x86_64
 
 
@@ -226,8 +229,9 @@ rpm_prep_dirs:
 	@mkdir -p $(RPMTOP)/{BUILD,BUILDROOT,RPMS,SRPMS,SPECS,SOURCES}
 
 rpm_spec_version:
-	@sed -i 's/^Version:.*/Version:        $(RPM_VERSION)/' $(SPECFILE)
-	@sed -i 's/^Release:.*/Release:        $(RPM_RELEASE)%{?dist}/' $(SPECFILE)
+	@mkdir -p $(dir $(SPECBUILD))
+	@sed -e 's/^Version:.*/Version:        $(RPM_VERSION)/' \
+	     -e 's/^Release:.*/Release:        $(RPM_RELEASE)%{?dist}/' $(SPECFILE) > $(SPECBUILD)
 
 
 .PHONY: stage-rpm
@@ -251,7 +255,7 @@ rpm: rpm_prep_dirs rpm_spec_version stage-rpm ## Δημιουργεί .rpm
 	  --define "projectroot $(CURDIR)" \
 	  --buildroot "$(CURDIR)/$(RPMTOP)/BUILDROOT" \
 	  --target $(RPM_ARCH) \
-	  -bb $(SPECFILE)
+	  -bb $(SPECBUILD)
 	@echo "✅ RPMs under: $(RPMTOP)/RPMS/$(RPM_ARCH)"
 
 

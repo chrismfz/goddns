@@ -104,10 +104,9 @@ make build    # ./bin/goddns (not installed anywhere)
 make rpm      # packaging/rpm/RPMS/*/goddns-*.rpm
 ```
 
-`make rpm` rewrites `Version:`/`Release:` in `packaging/rpm/SPECS/goddns.spec`.
-Restore it afterwards with `git checkout packaging/rpm/SPECS/goddns.spec`
-**only when the spec has no other uncommitted change** — commit spec edits
-before `make rpm`, or that checkout throws them away too.
+`make rpm` writes the build's version into a copy, `build/rpm/goddns.spec`, and
+leaves the tracked `packaging/rpm/SPECS/goddns.spec` alone: its `Version:`/
+`Release:` are placeholders, so a build doesn't block the next `git pull`.
 
 Release flow: `make rpm` → `make sync` (to repo.nixpal.com) → `yum update goddns`
 on the hosts. `make sync`, `make release` and the `yum update` / `rpm -U` on
