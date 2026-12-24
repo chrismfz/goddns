@@ -121,6 +121,6 @@ const dynSetupPages = `
 <div><button type="submit">Check</button> <a class="btn ghost" href="/zone?name={{.Name}}">Cancel</a></div>
 </form>
 {{end}}
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 </main></body></html>{{end}}
 `

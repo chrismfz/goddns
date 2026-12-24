@@ -283,7 +283,7 @@ const proxyPages = `
 {{if .Open}}<div class="note warn" style="margin-bottom:16px">{{.Open}} host{{if ne .Open 1}}s are{{else}} is{{end}} open to anyone (no IP ranges, no password). Fine for a public page; not for an admin UI or a BMC.</div>{{end}}
 
 <div class="tablebox"><table>
-<thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th>{{if .Certs}}<th scope="col">Certificate</th>{{end}}<th scope="col">Who can open it</th><th scope="col">Mode</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col">Since goddns started</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+<thead><tr><th scope="col">Public name</th><th scope="col">Goes to</th>{{if .Certs}}<th scope="col">Certificate</th>{{end}}<th scope="col">Who can open it</th><th scope="col">Mode</th><th scope="col" style="text-align:right">Requests · 7 d</th><th scope="col">Since mydns started</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
 {{range .Rows}}<tr>
 <td class="mono">{{.Host}}{{if .Disabled}} <span class="badge warn">disabled</span>{{end}}</td>
 <td class="mono muted" style="font-size:13px">{{if .Redirect}}<span class="badge">{{.Code}}</span> {{.Redirect}}{{if .KeepPath}}<span class="muted">/…</span>{{end}}{{else}}{{.Upstream}}{{end}}</td>
@@ -298,7 +298,7 @@ const proxyPages = `
 <form class="inline" method="post" action="/proxy/del"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="host" value="{{.Host}}"><button class="danger sm" type="submit" aria-label="Remove {{.Host}}">Remove</button></form>{{else if not .Managed}}<span class="muted" style="font-size:12px" title="defined in goddns.conf: edit it there">in goddns.conf</span>{{else}}<span class="muted" style="font-size:12px">read-only</span>{{end}}</td>
 </tr>{{else}}<tr><td colspan="{{if .Certs}}8{{else}}7{{end}}" class="muted">No proxy hosts yet.</td></tr>{{end}}
 </tbody></table></div>
-<p class="muted" style="font-size:12px;margin:8px 0 0">The 7 days are stored; the last column counts since goddns last started. Traffic by month is on <a href="/traffic">Traffic</a>.</p>
+<p class="muted" style="font-size:12px;margin:8px 0 0">The 7 days are stored; the last column counts since mydns last started. Traffic by month is on <a href="/traffic">Traffic</a>.</p>
 
 <section class="card" id="reach" aria-labelledby="reach-h" style="margin-top:28px;display:flex;flex-direction:column;gap:16px">
 <div><h2 id="reach-h" style="margin:0;font-size:18px">What do you want to reach?</h2>
@@ -367,11 +367,11 @@ const proxyPages = `
 <div class="note warn" data-kind="proxy">A console port (5900 for an iDRAC KVM) also needs the firewall opened for the people using it: staff add them to cfm.allow or cfm.dyndns. Ports are never opened to everyone.</div>
 <div class="note" data-kind="redirect">The name must point here (an A / AAAA record to this server) for visitors to arrive. Its certificate comes from Let's Encrypt on the first visit after that: nothing else to set in DNS.</div>
 <div><button type="submit">Preview</button></div>
-<div class="muted" style="font-size:12px">goddns writes proxy.d/&lt;name&gt;.conf after the preview; hosts in goddns.conf stay read-only here.</div>
+<div class="muted" style="font-size:12px">mydns writes proxy.d/&lt;name&gt;.conf after the preview; hosts in goddns.conf stay read-only here.</div>
 </form>
 <script src="/static/proxykind.js"></script>
-{{else}}<div class="note" style="margin-top:28px">Proxy hosts are read-only here: goddns runs without a config path to write proxy.d fragments to. Edit goddns.conf (it is hot-reloaded).</div>{{end}}
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+{{else}}<div class="note" style="margin-top:28px">Proxy hosts are read-only here: mydns runs without a config path to write proxy.d fragments to. Edit goddns.conf (it is hot-reloaded).</div>{{end}}
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 <div class="card" id="proxy-shared" style="margin-top:28px">
 <h2 style="margin:0 0 6px;font-size:18px">Shared proxy domains</h2>
 <p class="muted" style="font-size:12px;margin:0 0 8px">Customers whose plan gives proxy hosts make <span class="mono">&lt;name&gt;.&lt;domain&gt;</span> here themselves (dialed only at public addresses). The domain's wildcard must point here and the certificate (cert_file) must cover it.</p>

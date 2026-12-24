@@ -369,7 +369,7 @@ func spfValue(f RecordForm) (string, error) {
 		l := strings.ToLower(x)
 		if !spfTermRe.MatchString(x) || strings.HasPrefix(l, "v=") ||
 			strings.HasSuffix(l, "all") && !strings.Contains(x, ":") && !strings.Contains(x, "=") {
-			return "", invalid("other term %q isn't an SPF term goddns keeps (a:/mx: with a host, exists:, redirect=, ptr, exp=; \"all\" goes below)", x)
+			return "", invalid("other term %q isn't an SPF term mydns keeps (a:/mx: with a host, exists:, redirect=, ptr, exp=; \"all\" goes below)", x)
 		}
 		redirect = redirect || strings.HasPrefix(l, "redirect=")
 		parts = append(parts, x)

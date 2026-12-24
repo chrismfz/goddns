@@ -203,6 +203,6 @@ const statsPages = `
 <div class="muted" style="font-size:12px">{{.Name}} · {{.Ago}}</div></a>
 {{else}}<div class="muted" style="padding:10px 18px">No changes recorded yet.</div>{{end}}
 </div></section>
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 </main></body></html>{{end}}
 `

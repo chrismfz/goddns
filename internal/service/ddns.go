@@ -285,7 +285,7 @@ func (s *Service) DDNSCreate(a Actor, n NewDDNS) (store.Record, string, error) {
 	// left to the in-zone checks.)
 	if inv, err := s.inventory(s.cfg()); err == nil {
 		if z := inv.ZoneByName(NormZone(zone)); z != nil && !z.Dynamic {
-			return store.Record{}, "", invalid("%s is a static zone: DDNS needs a dynamic zone (update-policy for goddns's key) — use one, e.g. a ddns.<domain> zone, or put the name in it", NormZone(zone))
+			return store.Record{}, "", invalid("%s is a static zone: DDNS needs a dynamic zone (update-policy for mydns's key) — use one, e.g. a ddns.<domain> zone, or put the name in it", NormZone(zone))
 		}
 	}
 	if a.Role != RoleAdmin {

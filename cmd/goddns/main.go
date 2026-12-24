@@ -197,9 +197,9 @@ func tryOpenAccounts(cfg *config.Config) (*goauth.Manager, error) {
 		return nil, fmt.Errorf("create db dir: %w", err)
 	}
 	p := accounts.PathsFor(cfg.DBPath)
-	o := accounts.Options{Paths: p, SessionTTL: time.Duration(cfg.Admin.SessionTTL) * time.Hour, Issuer: "goddns"}
+	o := accounts.Options{Paths: p, SessionTTL: time.Duration(cfg.Admin.SessionTTL) * time.Hour, Issuer: "mydns"}
 	if cfg.Admin.Enabled && cfg.Admin.Host != "" {
-		o.Issuer = "goddns " + cfg.Admin.Host
+		o.Issuer = "mydns " + cfg.Admin.Host
 		o.RPID = cfg.Admin.Host
 		origin := "https://" + cfg.Admin.Host
 		if _, port, err := net.SplitHostPort(cfg.ProxyListen); err == nil && port != "" && port != "443" {

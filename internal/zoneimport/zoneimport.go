@@ -175,9 +175,9 @@ func (f *File) classify() {
 		apex := h.Name == origin
 		switch {
 		case h.Rrtype == dns.TypeSOA:
-			r.Flag, r.Keep, r.Note = FlagReplaced, false, "goddns writes its own SOA (its primary, contact and serial)"
+			r.Flag, r.Keep, r.Note = FlagReplaced, false, "mydns writes its own SOA (its primary, contact and serial)"
 		case h.Rrtype == dns.TypeNS && apex:
-			r.Flag, r.Keep, r.Note = FlagReplaced, false, "goddns sets the zone's nameservers"
+			r.Flag, r.Keep, r.Note = FlagReplaced, false, "mydns sets the zone's nameservers"
 		case dnssecType[h.Rrtype]:
 			r.Flag, r.Keep, r.Note = FlagDNSSEC, false, "DNSSEC data is BIND's to make"
 		case isPanelName(r.Name, h.Rrtype) && (h.Rrtype == dns.TypeTXT || pointsAt(r.RR, old, pointsOld)):
