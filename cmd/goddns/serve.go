@@ -144,6 +144,7 @@ func cmdServe(args []string) {
 		fatal("%v", err)
 	}
 
+	go pruneActivity(st)
 	srv := &server.Server{
 		Cfg:     func() *config.Config { return cur.Load().cfg },
 		Backend: func() ddns.Backend { return cur.Load().backend },
@@ -573,6 +574,17 @@ func (m *consoleManager) accept(ln net.Listener, port int) {
 			return // listener closed (reload removed the port, or shutdown)
 		}
 		go m.px.ServeConsole(conn, port)
+	}
+}
+
+// pruneActivity drops audited actions older than service.ActivityKeep, at
+// start and once a day.
+func pruneActivity(st *store.Store) {
+	for {
+		if err := st.AuditPrune(time.Now().Add(-service.ActivityKeep)); err != nil {
+			log.Printf("activity prune: %v", err)
+		}
+		time.Sleep(24 * time.Hour)
 	}
 }
 

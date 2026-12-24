@@ -325,6 +325,10 @@ func (h *Handler) protected(w http.ResponseWriter, r *http.Request, peerStr stri
 		h.handleHelp(w, r, a)
 	case "/ddns/shared":
 		h.handleShared(w, r, a)
+	case "/ddns/note":
+		h.handleDDNSNote(w, r, a)
+	case "/activity":
+		h.handleActivity(w, r, a)
 	case "/logs":
 		h.handleLogs(w, r, a)
 	case "/traffic":
@@ -924,6 +928,10 @@ func recordViews(recs []store.Record) []recordView {
 			LastChange: stampTime(rec.LastUpdate), LastSeen: stampTime(rec.LastSeen), State: state,
 			ChangeAgo: agoText(rec.LastUpdate), SeenAgo: agoText(rec.LastSeen),
 			Quiet: !never(rec.LastSeen) && time.Since(rec.LastSeen) > quietAfter,
+			Owner: rec.Owner, Note: rec.Note,
+			CreatedBy: rec.CreatedBy, CreatedHow: createdHow(rec), Created: stampTime(rec.CreatedAt), CreatedAgo: agoText(rec.CreatedAt),
+			Peer: rec.LastPeer, OtherPeer: rec.LastPeer != "" && rec.LastPeer != rec.LastIP,
+			Proto: protoText(rec.LastProto), Agent: rec.LastAgent,
 		})
 	}
 	return rv
@@ -936,6 +944,36 @@ type recordView struct {
 	TTL                                             uint32
 	Assigned                                        bool     // a user's: held only by name grant (lent: no Delete)
 	Holders                                         []string // an admin's: the logins it's assigned to
+	Owner                                           string   // the user login that made it for itself ("" = staff did)
+	Note                                            string   // staff's (admins only)
+
+	CreatedBy, CreatedHow, Created, CreatedAgo string // CreatedBy "" = not recorded (or not this login's to see)
+	Peer, Proto, Agent                         string // the client of the last accepted update
+	OtherPeer                                  bool   // it calls from another address than the one it sets
+}
+
+// createdHow says how a DynDNS name was made.
+func createdHow(r store.Record) string {
+	switch {
+	case r.CreatedBy == "":
+		return ""
+	case r.CreatedVia != "":
+		return "API token " + strings.TrimPrefix(r.CreatedVia, "api:")
+	case strings.HasPrefix(r.CreatedBy, "cli"):
+		return "command line"
+	}
+	return "web UI"
+}
+
+// protoText names the update protocol as the set-up help does.
+func protoText(p string) string {
+	switch p {
+	case "dyndns2":
+		return "DynDNS2"
+	case "simple":
+		return "update URL"
+	}
+	return p
 }
 
 // markDDNS fills in who a DynDNS name is assigned to (admin) or that it is
@@ -1442,7 +1480,17 @@ func (h *Handler) handleAdd(w http.ResponseWriter, r *http.Request, a service.Ac
 		return
 	}
 	ttl, _ := strconv.Atoi(r.FormValue("ttl"))
-	rec, tok, err := h.svc.DDNSAdd(a, r.FormValue("fqdn"), r.FormValue("zone"), ttl)
+	n := service.NewDDNS{FQDN: r.FormValue("fqdn"), Zone: r.FormValue("zone"), TTL: ttl}
+	if a.Role == service.RoleAdmin {
+		n.For, n.Note = strings.TrimSpace(r.FormValue("for")), strings.TrimSpace(r.FormValue("note"))
+		// A name staff make must say whom it is for, or a month later
+		// nobody knows (a user's own name says it by its owner).
+		if n.For == "" && n.Note == "" {
+			renderRecordErr(w, h.version, "Say whom the name is for: pick a login, or write a note (the customer, the site, the device).")
+			return
+		}
+	}
+	rec, tok, err := h.svc.DDNSCreate(a, n)
 	if err != nil {
 		h.renderOpErr(w, err)
 		return

@@ -2,8 +2,11 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/miekg/dns"
 
@@ -48,7 +51,7 @@ func (s *Service) DDNSList(a Actor) ([]store.Record, error) {
 		for _, r := range all {
 			z := NormZone(r.Zone)
 			if (r.Owner != "" && sameLogin(r.Owner, a.User) && (g[z] || shared[z])) || assigned[store.NormName(r.FQDN)] {
-				out = append(out, r)
+				out = append(out, forActor(a, r))
 			}
 		}
 		return out, nil
@@ -119,6 +122,18 @@ func (s *Service) DDNSTokenAllowed(rec store.Record) (bool, error) {
 	return false, nil
 }
 
+// forActor leaves out what is staff's on a record a user-role login sees:
+// the note, and who made the name unless it was that login.
+func forActor(a Actor, r store.Record) store.Record {
+	if a.Role != RoleAdmin {
+		r.Note = ""
+		if !sameLogin(r.CreatedBy, a.User) {
+			r.CreatedBy, r.CreatedVia = "", ""
+		}
+	}
+	return r
+}
+
 // ddnsRecord loads a record the actor may touch, and how a user reaches it
 // ("zone": it made it and holds the zone; "name": a name grant; "" for an
 // admin). A user gets ErrForbidden for a record it can't reach and for one
@@ -140,7 +155,7 @@ func (s *Service) ddnsRecord(a Actor, fqdn string) (store.Record, string, error)
 			return store.Record{}, "", err
 		}
 		if via != "" {
-			return rec, via, nil
+			return forActor(a, rec), via, nil
 		}
 	}
 	return store.Record{}, "", ErrForbidden
@@ -152,7 +167,53 @@ func (s *Service) DDNSGet(a Actor, fqdn string) (store.Record, error) {
 	return rec, err
 }
 
-// DDNSAdd creates a DDNS record and returns it with its bearer token — the
+// NewDDNS is a DDNS record to create.
+type NewDDNS struct {
+	FQDN, Zone string
+	TTL        int
+	// Staff's (an admin's only): a note on whom or what the name is for, and
+	// the login it is for — which gets it by name grant (NameGrant).
+	Note, For string
+}
+
+// maxNoteLen bounds a DynDNS name's note, in characters.
+const maxNoteLen = 200
+
+// cleanNote makes a note one line: control characters and runs of spaces
+// become one space.
+func cleanNote(n string) (string, error) {
+	n = strings.Join(strings.FieldsFunc(n, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	if utf8.RuneCountInString(n) > maxNoteLen {
+		return "", invalid("the note is too long (at most %d characters)", maxNoteLen)
+	}
+	return n, nil
+}
+
+// DDNSSetNote replaces the note on a DynDNS name (admin only; "" clears it).
+func (s *Service) DDNSSetNote(a Actor, fqdn, note string) error {
+	if err := s.requireAdmin(a); err != nil {
+		return err
+	}
+	note, err := cleanNote(note)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SetNote(fqdn, note); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return invalid("no DynDNS name %q", strings.TrimSpace(fqdn))
+		}
+		return err
+	}
+	s.Audit(a, "ddns-note fqdn=%s note=%q", store.FQDN(fqdn), note)
+	return nil
+}
+
+// DDNSAdd is DDNSCreate with no note and for nobody in particular.
+func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, string, error) {
+	return s.DDNSCreate(a, NewDDNS{FQDN: fqdn, Zone: zone, TTL: ttl})
+}
+
+// DDNSCreate creates a DDNS record and returns it with its bearer token — the
 // only time the token exists in clear (the store keeps its hash).
 //
 // The hostname must be inside the zone (an out-of-zone token could never
@@ -160,8 +221,9 @@ func (s *Service) DDNSGet(a Actor, fqdn string) (store.Record, error) {
 // hostname must belong to it, not to a more specific zone served here — or
 // the zone is shared for DynDNS and its plan gives names: then the name is
 // one label, <label>.<zone> (checkSharedName).
-func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, string, error) {
-	fqdn, zone = strings.TrimSpace(fqdn), strings.TrimSpace(zone)
+func (s *Service) DDNSCreate(a Actor, n NewDDNS) (store.Record, string, error) {
+	fqdn, zone, ttl := strings.TrimSpace(n.FQDN), strings.TrimSpace(n.Zone), n.TTL
+	forLogin := strings.TrimSpace(n.For)
 	if fqdn == "" || zone == "" {
 		return store.Record{}, "", missing("fqdn and zone are required")
 	}
@@ -175,6 +237,20 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 		return store.Record{}, "", invalid("%q is ambiguous: use a name in the zone (e.g. %s), or a trailing dot for an absolute name", fqdn, strings.TrimSuffix(q, "."))
 	}
 	fqdn = q
+	note, err := cleanNote(n.Note)
+	if err != nil {
+		return store.Record{}, "", err
+	}
+	if note != "" || forLogin != "" {
+		if err := s.requireAdmin(a); err != nil {
+			return store.Record{}, "", err
+		}
+	}
+	if forLogin != "" { // before anything is made: the token is shown only once
+		if _, err := s.account(forLogin); err != nil {
+			return store.Record{}, "", err
+		}
+	}
 	shared := false
 	if err := s.authZone(a, zone); err != nil {
 		if !IsForbidden(err) || a.Role != RoleUser || !s.sharedDDNS(zone) {
@@ -231,14 +307,28 @@ func (s *Service) DDNSAdd(a Actor, fqdn, zone string, ttl int) (store.Record, st
 	if a.Role != RoleAdmin {
 		owner = a.User
 	}
-	rec, tok, err := s.store.AddFor(owner, fqdn, zone, uint32(ttl))
+	rec, tok, err := s.store.AddNew(store.NewRecord{FQDN: fqdn, Zone: zone, TTL: uint32(ttl), Owner: owner,
+		CreatedBy: a.User, CreatedVia: a.Via, Note: note})
 	if err != nil {
 		return store.Record{}, "", err
 	}
-	s.Audit(a, "ddns-add fqdn=%s zone=%s ttl=%d", rec.FQDN, rec.Zone, rec.TTL)
+	if note != "" {
+		s.Audit(a, "ddns-add fqdn=%s zone=%s ttl=%d note=%q", rec.FQDN, rec.Zone, rec.TTL, note)
+	} else {
+		s.Audit(a, "ddns-add fqdn=%s zone=%s ttl=%d", rec.FQDN, rec.Zone, rec.TTL)
+	}
 	// A new name starts with no grants: one left behind by a delete that
 	// bypassed the service must not come back to life on it.
 	s.dropNameGrants(a, NameKindDDNS, rec.FQDN, "name-created")
+	if forLogin != "" {
+		if err := s.NameGrant(a, forLogin, NameKindDDNS, rec.FQDN); err != nil {
+			// not half-made: no name whose token nobody saw
+			if derr := s.DDNSDel(a, rec.FQDN); derr != nil {
+				return store.Record{}, "", fmt.Errorf("%w (and the new name %s is still there: %v)", err, rec.FQDN, derr)
+			}
+			return store.Record{}, "", err
+		}
+	}
 	return rec, tok, nil
 }
 
@@ -257,7 +347,7 @@ func (s *Service) DDNSRotate(a Actor, fqdn string) (store.Record, string, error)
 	} else {
 		s.Audit(a, "ddns-rotate fqdn=%s", rec.FQDN)
 	}
-	return rec, tok, nil
+	return forActor(a, rec), tok, nil
 }
 
 // DDNSDel removes a record (its token stops working at once) and every name

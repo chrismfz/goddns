@@ -300,9 +300,19 @@ func recordUsage() {
 }
 
 // cliAudit writes one admin-audit line for a console edit, like the UI's
-// (to stderr and the daemon's log_file), as cli:<unix user>.
+// (to stderr, the daemon's log_file and the Activity page), as
+// cli:<unix user>.
 func cliAudit(cfg *config.Config, format string, a ...any) {
 	svc := service.New(func() *config.Config { return cfg }, nil)
+	if _, err := os.Stat(cfg.DBPath); err == nil { // never made here: that's the daemon's
+		if st, err := store.Open(cfg.DBPath); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: action not kept for the Activity page: %v\n", err)
+		} else {
+			svc = service.New(func() *config.Config { return cfg }, st)
+			defer healDBOwnership(cfg.DBPath)
+			defer st.Close()
+		}
+	}
 	logf, done := cliAuditLog(cfg)
 	defer done()
 	svc.Logf = logf

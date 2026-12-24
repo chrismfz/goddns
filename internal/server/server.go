@@ -22,6 +22,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/chrismfz/goddns/internal/config"
 	"github.com/chrismfz/goddns/internal/ddns"
@@ -318,6 +319,35 @@ func (s *Server) doUpdate(rec store.Record, ip net.IP) (changed bool, err error)
 	return true, nil
 }
 
+// maxAgentLen bounds the stored User-Agent.
+const maxAgentLen = 120
+
+// noteClient records who made an accepted update: the caller's address (the
+// one the name gets may be another, ?myip=), the protocol and its
+// User-Agent. Written only when it changed since the last call; best-effort,
+// like last-seen.
+func (s *Server) noteClient(r *http.Request, proto string, rec store.Record) {
+	peer := ""
+	if ip, err := s.clientIP(r, ""); err == nil {
+		peer = ip.String()
+	}
+	agent := strings.Map(func(c rune) rune {
+		if !unicode.IsPrint(c) {
+			return '?'
+		}
+		return c
+	}, strings.ToValidUTF8(r.UserAgent(), "?"))
+	if rs := []rune(agent); len(rs) > maxAgentLen {
+		agent = string(rs[:maxAgentLen])
+	}
+	if peer == rec.LastPeer && proto == rec.LastProto && agent == rec.LastAgent {
+		return
+	}
+	if err := s.Store.MarkClient(rec.ID, peer, proto, agent); err != nil {
+		log.Printf("warning: could not persist the client of %s: %v", rec.FQDN, err)
+	}
+}
+
 // errTokenRefused marks a token that matched a record whose use is refused
 // (its owner was disabled, deleted or lost the zone). Callers answer it
 // exactly like a wrong token.
@@ -389,6 +419,7 @@ func (s *Server) handleSimple(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "dnserr", http.StatusBadGateway)
 		return
 	}
+	s.noteClient(r, "simple", rec)
 	status := "nochg"
 	if changed {
 		status = "good"
@@ -450,6 +481,7 @@ func (s *Server) handleDynDNS2(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "dnserr 911")
 		return
 	}
+	s.noteClient(r, "dyndns2", rec)
 	if changed {
 		if s.Cfg().UpdateLog != config.UpdateLogNone {
 			s.logf("updated %s -> %s", rec.FQDN, ip)

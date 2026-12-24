@@ -54,7 +54,7 @@ func TestDDNSPage(t *testing.T) {
 
 	// add: the fresh token is on the page, in every snippet
 	csrf := h.csrfFor("admin")
-	rr := do(h, "POST", "/ddns/add", "127.0.0.1:1", map[string]string{"fqdn": "nas", "zone": "ddns.myip.gr", "ttl": "60", "csrf": csrf}, cookie)
+	rr := do(h, "POST", "/ddns/add", "127.0.0.1:1", map[string]string{"fqdn": "nas", "zone": "ddns.myip.gr", "ttl": "60", "csrf": csrf, "note": "the NAS"}, cookie)
 	b = rr.Body.String()
 	if rr.Code != 200 || !strings.Contains(b, "Save it now") || strings.Contains(b, "&lt;token&gt;") || !strings.Contains(b, "New token for") {
 		t.Fatalf("add: %d\n%s", rr.Code, b)

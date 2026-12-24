@@ -253,3 +253,32 @@ func TestTokenAllowedHook(t *testing.T) {
 		t.Fatalf("backend calls: %v", fb.calls)
 	}
 }
+
+// Who called is kept beside the address the name got, for nochg polls too,
+// and a refused call changes nothing.
+func TestClientIsRecorded(t *testing.T) {
+	s, st, _ := newTestServer(t, baseConf)
+	_, tok, _ := st.Add("gw.example.com", "example.com", 60)
+	h := s.Handler()
+	call := func(path, peer, agent string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = peer
+		req.Header.Set("User-Agent", agent)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	want := func(peer, proto, agent string) {
+		t.Helper()
+		r, err := st.Get("gw.example.com")
+		if err != nil || r.LastPeer != peer || r.LastProto != proto || r.LastAgent != agent {
+			t.Fatalf("client: %q %q %q %v", r.LastPeer, r.LastProto, r.LastAgent, err)
+		}
+	}
+	call("/update/"+tok+"?ip=203.0.113.10", "198.51.100.9:4000", "MikroTik/7")
+	want("198.51.100.9", "simple", "MikroTik/7")
+	call("/nic/update?token="+tok+"&myip=203.0.113.10", "198.51.100.10:4000", "inadyn\x01 "+strings.Repeat("ω", 300)) // nochg
+	want("198.51.100.10", "dyndns2", "inadyn? "+strings.Repeat("ω", maxAgentLen-8))
+	call("/update/wrong", "198.51.100.66:4000", "scanner")
+	call("/nic/update?hostname=other.example.com&token="+tok, "198.51.100.66:4000", "scanner")
+	want("198.51.100.10", "dyndns2", "inadyn? "+strings.Repeat("ω", maxAgentLen-8))
+}

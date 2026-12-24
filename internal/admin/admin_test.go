@@ -356,7 +356,7 @@ func TestDDNSCrudWithCSRF(t *testing.T) {
 	}
 	// add with CSRF -> token shown
 	rr := do(h, "POST", "/ddns/add", "127.0.0.1:1",
-		map[string]string{"fqdn": "a.ddns.myip.gr", "zone": "ddns.myip.gr", "ttl": "60", "csrf": csrf}, cookie)
+		map[string]string{"fqdn": "a.ddns.myip.gr", "zone": "ddns.myip.gr", "ttl": "60", "csrf": csrf, "note": "test site"}, cookie)
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "token for") {
 		t.Fatalf("add with csrf: %d %s", rr.Code, rr.Body.String())
 	}

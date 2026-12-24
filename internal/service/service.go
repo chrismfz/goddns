@@ -40,7 +40,8 @@ import (
 type Store interface {
 	List() ([]store.Record, error)
 	Add(name, zone string, ttl uint32) (store.Record, string, error)
-	AddFor(owner, name, zone string, ttl uint32) (store.Record, string, error)
+	AddNew(n store.NewRecord) (store.Record, string, error)
+	SetNote(name, note string) error
 	Del(name string) error
 	Rotate(name string) (store.Record, string, error)
 	Get(name string) (store.Record, error)
@@ -100,6 +101,10 @@ type Store interface {
 	SharedDel(kind, name string) (bool, error)
 	SharedList(kind string) ([]store.SharedDomain, error)
 	IsShared(kind, name string) (bool, error)
+
+	AuditAdd(e store.AuditEntry) error
+	AuditList(f store.AuditFilter) ([]store.AuditEntry, error)
+	AuditImport(entries []store.AuditEntry) (added, names int64, err error)
 
 	SSOPut(hash, login string, expires time.Time) error
 	SSOTake(hash string, now time.Time) (string, bool, error)
@@ -240,10 +245,12 @@ func IsMissing(err error) bool {
 	return errors.As(err, &ie) && ie.Missing
 }
 
-// Audit writes one admin-audit line. The format is relied on by operators'
+// Audit writes one admin-audit line, and keeps the action in the database
+// (the Activity page; see keepAudit). The line's format is relied on by operators'
 // log searches, so it stays exactly what the admin UI always wrote, and it is
 // defined only here: front-ends audit their own events (login) through it too.
 func (s *Service) Audit(a Actor, format string, args ...any) {
+	s.keepAudit(a, fmt.Sprintf(format, args...))
 	logf := s.Logf
 	if logf == nil {
 		logf = log.Printf

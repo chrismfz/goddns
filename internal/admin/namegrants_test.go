@@ -47,7 +47,7 @@ func TestNameGrantsUI(t *testing.T) {
 	if !strings.Contains(page, "liakos.ddns.example") || !strings.Contains(page, "⇄ nas.example") {
 		t.Fatal("users page doesn't show the assigned names")
 	}
-	if d := do(h, "GET", "/ddns", "127.0.0.1:1", nil, admin).Body.String(); !strings.Contains(d, "assigned to <a href=\"/users\">liakos</a>") {
+	if d := do(h, "GET", "/ddns", "127.0.0.1:1", nil, admin).Body.String(); !strings.Contains(d, "<td style=\"max-width:240px;overflow-wrap:anywhere\"><a href=\"/users\">liakos</a>") {
 		t.Fatal("admin DynDNS page doesn't say who it's assigned to")
 	}
 

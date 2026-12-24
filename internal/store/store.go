@@ -29,6 +29,29 @@ type Record struct {
 	LastSeen   time.Time // when the client last checked in (incl. nochg polls)
 	Disabled   bool
 	Owner      string // the user-role login that created it ("" = an admin / the CLI)
+
+	// Who made it, when and how; CreatedAt is Unix 0 for a name older than
+	// these columns. Information only: nothing is authorized by them (Owner
+	// and the grants are what count).
+	CreatedAt  time.Time
+	CreatedBy  string // the login or "cli:<unix user>"
+	CreatedVia string // "" = the web UI or the CLI, else "api:<token>"
+	Note       string // staff's: whom or what the name is for
+
+	// The client of the last accepted update: who is calling, which is not
+	// always the address it sets (?myip=).
+	LastPeer  string
+	LastProto string // "dyndns2" | "simple"
+	LastAgent string // its User-Agent
+}
+
+// NewRecord is what AddNew creates.
+type NewRecord struct {
+	FQDN, Zone            string
+	TTL                   uint32
+	Owner                 string // as Record.Owner
+	CreatedBy, CreatedVia string
+	Note                  string
 }
 
 type Store struct{ db *sql.DB }
@@ -70,6 +93,17 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(`ALTER TABLE records ADD COLUMN owner TEXT NOT NULL DEFAULT ''`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column name") {
 		return nil, err
+	}
+	// Who made a name, staff's note on it, and the client that updates it.
+	for _, col := range []string{
+		"created_at INTEGER NOT NULL DEFAULT 0", "created_by TEXT NOT NULL DEFAULT ''", "created_via TEXT NOT NULL DEFAULT ''",
+		"note TEXT NOT NULL DEFAULT ''",
+		"last_peer TEXT NOT NULL DEFAULT ''", "last_proto TEXT NOT NULL DEFAULT ''", "last_agent TEXT NOT NULL DEFAULT ''",
+	} {
+		if _, err := db.Exec(`ALTER TABLE records ADD COLUMN ` + col); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
+			return nil, err
+		}
 	}
 	// Zone history snapshots (Phase 1): one row per captured zone state.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS snapshots (
@@ -164,6 +198,9 @@ func Open(path string) (*Store, error) {
 	if err := migrateAPITokens(db); err != nil {
 		return nil, err
 	}
+	if err := migrateAudit(db); err != nil {
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -201,11 +238,18 @@ func (s *Store) Add(name, zone string, ttl uint32) (Record, string, error) {
 
 // AddFor is Add with an owner (a user-role login; "" for admin/CLI records).
 func (s *Store) AddFor(owner, name, zone string, ttl uint32) (Record, string, error) {
+	return s.AddNew(NewRecord{FQDN: name, Zone: zone, TTL: ttl, Owner: owner})
+}
+
+// AddNew creates a record and returns the plaintext token exactly once.
+func (s *Store) AddNew(n NewRecord) (Record, string, error) {
 	tok := newToken()
-	rec := Record{FQDN: FQDN(name), Zone: FQDN(zone), TTL: ttl, TokenHash: hashToken(tok), Owner: owner}
+	now := time.Now().Unix()
+	rec := Record{FQDN: FQDN(n.FQDN), Zone: FQDN(n.Zone), TTL: n.TTL, TokenHash: hashToken(tok), Owner: n.Owner,
+		CreatedAt: time.Unix(now, 0), CreatedBy: n.CreatedBy, CreatedVia: n.CreatedVia, Note: n.Note}
 	res, err := s.db.Exec(
-		`INSERT INTO records (fqdn, zone, ttl, token_hash, owner) VALUES (?,?,?,?,?)`,
-		rec.FQDN, rec.Zone, rec.TTL, rec.TokenHash, rec.Owner)
+		`INSERT INTO records (fqdn, zone, ttl, token_hash, owner, created_at, created_by, created_via, note) VALUES (?,?,?,?,?,?,?,?,?)`,
+		rec.FQDN, rec.Zone, rec.TTL, rec.TokenHash, rec.Owner, now, rec.CreatedBy, rec.CreatedVia, rec.Note)
 	if err != nil {
 		return Record{}, "", err
 	}
@@ -213,21 +257,42 @@ func (s *Store) AddFor(owner, name, zone string, ttl uint32) (Record, string, er
 	return rec, tok, nil
 }
 
+// SetNote replaces a record's note ("" clears it).
+func (s *Store) SetNote(name, note string) error {
+	res, err := s.db.Exec(`UPDATE records SET note=? WHERE fqdn=?`, note, FQDN(name))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// MarkClient records who made the last accepted update.
+func (s *Store) MarkClient(id int64, peer, proto, agent string) error {
+	_, err := s.db.Exec(`UPDATE records SET last_peer=?, last_proto=?, last_agent=? WHERE id=?`, peer, proto, agent, id)
+	return err
+}
+
 func (s *Store) scan(row interface{ Scan(...any) error }) (Record, error) {
 	var r Record
-	var updTs, seenTs int64
+	var updTs, seenTs, madeTs int64
 	var dis int
-	err := row.Scan(&r.ID, &r.FQDN, &r.Zone, &r.TTL, &r.TokenHash, &r.LastIP, &updTs, &seenTs, &dis, &r.Owner)
+	err := row.Scan(&r.ID, &r.FQDN, &r.Zone, &r.TTL, &r.TokenHash, &r.LastIP, &updTs, &seenTs, &dis, &r.Owner,
+		&madeTs, &r.CreatedBy, &r.CreatedVia, &r.Note, &r.LastPeer, &r.LastProto, &r.LastAgent)
 	if err != nil {
 		return Record{}, err
 	}
 	r.LastUpdate = time.Unix(updTs, 0)
 	r.LastSeen = time.Unix(seenTs, 0)
+	r.CreatedAt = time.Unix(madeTs, 0)
 	r.Disabled = dis != 0
 	return r, nil
 }
 
-const cols = `id, fqdn, zone, ttl, token_hash, last_ip, last_update, last_seen, disabled, owner`
+const cols = `id, fqdn, zone, ttl, token_hash, last_ip, last_update, last_seen, disabled, owner,
+	created_at, created_by, created_via, note, last_peer, last_proto, last_agent`
 
 // Lookup finds an enabled record by plaintext token (matched on its hash).
 // It does NOT authorize: a record a user login owns comes back even if that
@@ -402,6 +467,16 @@ func (r Record) String() string {
 	if r.Disabled {
 		state = "disabled"
 	}
-	return fmt.Sprintf("#%d %-30s zone=%-20s ttl=%-4d last=%-15s (changed %s, seen %s) %s",
+	out := fmt.Sprintf("#%d %-30s zone=%-20s ttl=%-4d last=%-15s (changed %s, seen %s) %s",
 		r.ID, r.FQDN, r.Zone, r.TTL, r.LastIP, fmtTime(r.LastUpdate), fmtTime(r.LastSeen), state)
+	if r.CreatedBy != "" {
+		out += fmt.Sprintf(" created-by=%s (%s)", r.CreatedBy, fmtTime(r.CreatedAt))
+	}
+	if r.LastPeer != "" {
+		out += " called-from=" + r.LastPeer
+	}
+	if r.Note != "" {
+		out += fmt.Sprintf(" note=%q", r.Note)
+	}
+	return out
 }

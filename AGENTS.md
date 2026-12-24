@@ -78,6 +78,9 @@ command, against what path, and how to roll it back.
   through the root helper `goddns-zoned`.
 - Every operator action goes through `internal/service` (role + grant check +
   audit). No transport (admin UI, API, CLI) calls lower layers directly.
+  `Service.Audit` writes the log line and keeps the action in goddns.db (the
+  Activity page, `goddns activity`); `ParseAuditLine` reads the same format
+  back from old logs, so change the two together.
 
 ---
 
@@ -87,7 +90,7 @@ command, against what path, and how to roll it back.
 - `internal/config` — TOML loader, hot reload, proxy.d merge.
 - `internal/service` — the one funnel for operator actions.
 - `internal/admin` — web UI (thin front over service). `internal/api` — `/api/v1`.
-- `internal/store` — SQLite goddns.db (records, grants, api_tokens, snapshots, proxy_traffic; the old users table only for the one-time migration).
+- `internal/store` — SQLite goddns.db (records, grants, api_tokens, snapshots, proxy_traffic, audit; the old users table only for the one-time migration).
 - `internal/accounts` — logins via goauth (github.com/chrismfz/goauth); `acctest` opens one in a test's temp dir.
 - `internal/zonemgr`, `zonefile`, `filezone`, `zoned`, `recordmut`, `named` — zone side.
 - `internal/proxy`, `vhostmut`, `tlsmgr` — reverse proxy, proxy.d fragments, certs.

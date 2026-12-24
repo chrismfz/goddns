@@ -103,7 +103,14 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 		"Filtered": show == "quiet" || zf != "",
 	}
 	if a.Role == service.RoleAdmin {
-		data["CanDDNS"] = true
+		data["CanDDNS"], data["Staff"] = true, true
+		if us, err := h.svc.Users(a); err == nil { // "For" in the add form; without it the note still says
+			logins := make([]string, 0, len(us))
+			for _, u := range us {
+				logins = append(logins, u.Name)
+			}
+			data["Logins"] = logins
+		}
 		if shared, err := h.svc.SharedList(a, service.SharedDDNS); err == nil {
 			names := make([]string, 0, len(shared))
 			for _, d := range shared {
@@ -127,7 +134,9 @@ func (h *Handler) renderDDNS(w http.ResponseWriter, r *http.Request, a service.A
 		if !fresh {
 			token = "<token>"
 		}
-		data["Sel"] = recordViews([]store.Record{*sel})[0]
+		sv := recordViews([]store.Record{*sel})
+		h.markDDNS(a, sv)
+		data["Sel"] = sv[0]
 		data["Name"] = strings.TrimSuffix(sel.FQDN, ".")
 		data["Host"], data["Port"], data["Token"], data["NewToken"] = host, port, token, fresh
 	}
@@ -226,6 +235,17 @@ https://{{$.Host}}:{{$.Port}}/update/{{$.Token}}/203.0.113.10</pre>
 </section>
 
 <aside class="side-col">
+{{if $.Staff}}<div class="card" id="about"><h2 class="label" style="margin:0">About this name</h2>
+<div class="kv"><span>For</span><span>{{template "ddnsfor" .}}</span></div>
+<div class="kv"><span>Created</span><span>{{if .CreatedBy}}{{.CreatedBy}} · {{.CreatedHow}} · {{.Created}}{{else}}<span class="muted">not recorded</span>{{end}}</span></div>
+<div class="kv"><span>Last update from</span><span>{{if .Peer}}<span class="mono">{{.Peer}}</span> · {{.Proto}}{{else}}<span class="muted">not recorded yet</span>{{end}}</span></div>
+{{if .Agent}}<div class="kv"><span>Client</span><span class="mono" style="overflow-wrap:anywhere;text-align:right">{{.Agent}}</span></div>{{end}}
+{{if .OtherPeer}}<div class="muted" style="font-size:13px">It calls from another address than the one it sets.</div>{{end}}
+<form method="post" action="/ddns/note"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="fqdn" value="{{.FQDN}}">
+<label for="dd-note-edit">Note (staff only)</label><input id="dd-note-edit" name="note" value="{{.Note}}" maxlength="200" style="width:100%" placeholder="customer, site, device">
+<button type="submit" class="ghost sm" style="margin-top:8px">Save note</button></form>
+<div style="font-size:13px"><a href="/activity?q={{$.Name}}">Everything done to this name →</a></div>
+</div>{{end}}
 <div class="card"><h2 class="label" style="margin:0">What the answers mean</h2>
 <div class="kv"><span class="mono ok">good &lt;ip&gt;</span><span>Updated to the new address.</span></div>
 <div class="kv"><span class="mono ok">nochg &lt;ip&gt;</span><span>Same address; nothing written.</span></div>
@@ -254,9 +274,11 @@ https://{{$.Host}}:{{$.Port}}/update/{{$.Token}}/203.0.113.10</pre>
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div style="flex:2 1 200px"><label for="dd-fqdn">Name</label><input id="dd-fqdn" name="fqdn" placeholder="home" autocomplete="off" style="width:100%" title="a name in the zone (home), @ for the zone itself, or the full name"></div>
 <div style="flex:2 1 200px"><label for="dd-zone">Zone</label>{{if .MyZones}}<select id="dd-zone" name="zone" style="width:100%">{{range .MyZones}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="dd-zone" name="zone" placeholder="ddns.example.com" style="width:100%">{{end}}</div>
+{{if .Staff}}<div style="flex:1 1 150px"><label for="dd-for">For (login)</label><select id="dd-for" name="for" style="width:100%"><option value="">no login</option>{{range .Logins}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
+<div style="flex:3 1 220px"><label for="dd-note">Note (staff only)</label><input id="dd-note" name="note" maxlength="200" placeholder="customer, site, device" autocomplete="off" style="width:100%"></div>{{end}}
 <div style="flex:1 1 90px"><label for="dd-ttl">TTL</label><input id="dd-ttl" name="ttl" type="number" value="60" style="width:100%"></div>
 <div><button type="submit">Add DynDNS name</button></div>
-<div class="muted" style="flex-basis:100%;font-size:12px">The new name's token is shown once, with the set-up help for it.{{with .Plan}} {{.}}{{end}}</div>
+<div class="muted" style="flex-basis:100%;font-size:12px">The new name's token is shown once, with the set-up help for it.{{if .Staff}} Pick the login it is for, or write a note: one of the two is needed. The login then sees the name and may replace its token.{{end}}{{with .Plan}} {{.}}{{end}}</div>
 </form>{{end}}
 {{if .ShowShared}}<div class="card" id="ddns-shared" style="margin-top:16px">
 <h3 style="margin-top:0">Shared DynDNS zones</h3>
