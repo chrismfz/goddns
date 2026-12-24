@@ -18,12 +18,12 @@ const ActivityKeep = 2 * 365 * 24 * time.Hour
 // keepAudit stores one audited action, best-effort: the log line is written
 // either way. What an unauthenticated visitor causes (user "?": failed
 // logins, refused requests) stays in the log only, or anyone could fill the
-// database.
+// database. The log line holds the text whole; here it is cut (capAudit).
 func (s *Service) keepAudit(a Actor, msg string) {
 	if s.store == nil || a.User == "" || a.User == "?" {
 		return
 	}
-	action, detail, _ := strings.Cut(msg, " ")
+	action, detail, _ := strings.Cut(capAudit(msg), " ")
 	safe := func(v string) string { // as in the log line (ParseAuditLine must read back the same)
 		if v == "" {
 			return ""
@@ -40,15 +40,27 @@ func (s *Service) keepAudit(a Actor, msg string) {
 	}
 }
 
+// maxAuditLen bounds the text kept of one action, in bytes: a refused record
+// is audited with what was typed, which may be megabytes.
+const maxAuditLen = 4096
+
+func capAudit(msg string) string {
+	if len(msg) <= maxAuditLen {
+		return msg
+	}
+	return strings.ToValidUTF8(msg[:maxAuditLen], "") + "…"
+}
+
 // Activity lists the kept actions f picks, newest first (admin only).
 func (s *Service) Activity(a Actor, f store.AuditFilter) ([]store.AuditEntry, error) {
 	if err := s.requireAdmin(a); err != nil {
 		return nil, err
 	}
 	f.Text, f.User = strings.TrimSpace(f.Text), strings.TrimSpace(f.User)
-	if f.Limit <= 0 || f.Limit > 1000 {
+	if f.Limit <= 0 {
 		f.Limit = 100
 	}
+	f.Limit = min(f.Limit, 1000)
 	f.Offset = max(f.Offset, 0)
 	return s.store.AuditList(f)
 }
@@ -73,7 +85,9 @@ func ParseAuditLine(line string, loc *time.Location) (store.AuditEntry, bool) {
 	if peer == `""` {
 		peer = ""
 	}
-	return store.AuditEntry{At: at, User: m[2], Via: m[3], Peer: peer, Action: m[5], Detail: m[6]}, true
+	// as keepAudit stores it, or an action kept already would look new
+	action, detail, _ := strings.Cut(capAudit(auditLineText(strings.TrimSuffix(m[5]+" "+m[6], " "))), " ")
+	return store.AuditEntry{At: at, User: m[2], Via: m[3], Peer: peer, Action: action, Detail: detail}, true
 }
 
 // ActivityImport keeps actions read from old log files (admin only): how
@@ -82,5 +96,9 @@ func (s *Service) ActivityImport(a Actor, entries []store.AuditEntry) (added, na
 	if err := s.requireAdmin(a); err != nil {
 		return 0, 0, err
 	}
-	return s.store.AuditImport(entries)
+	added, names, err = s.store.AuditImport(entries)
+	if err == nil {
+		s.Audit(a, "activity-import read=%d added=%d names=%d", len(entries), added, names)
+	}
+	return added, names, err
 }

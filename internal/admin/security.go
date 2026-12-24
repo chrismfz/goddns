@@ -44,7 +44,7 @@ func (h *Handler) jsonGuard(w http.ResponseWriter, r *http.Request, peer string)
 		return false
 	}
 	if o := r.Header.Get("Origin"); o != "" && !h.sameOrigin(o) {
-		h.audit("?", peer, "refused cross-origin=%q path=%s", o, r.URL.Path)
+		h.audit("?", peer, "refused cross-origin=%q path=%q", o, r.URL.Path)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return false
 	}

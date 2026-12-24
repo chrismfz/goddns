@@ -291,13 +291,13 @@ func (s *Server) logResult(r *http.Request, proto, result string, rec *store.Rec
 	s.logf("%s", line)
 }
 
-func (s *Server) doUpdate(rec store.Record, ip net.IP) (changed bool, err error) {
+func (s *Server) doUpdate(rec store.Record, ip net.IP, c store.Client) (changed bool, err error) {
 	if rec.LastIP == ip.String() {
 		// nochg: skip the DNS write, but still record the check-in so the
 		// dashboard's "last seen" reflects that the client is alive and
 		// polling even when its IP is stable. Best-effort: a stamp failure
 		// here must not turn a healthy nochg into an error to the client.
-		if err := s.Store.MarkSeen(rec.ID); err != nil {
+		if err := s.Store.MarkSeen(rec.ID, c); err != nil {
 			log.Printf("warning: could not persist last-seen for %s "+
 				"(check /var/lib/goddns ownership): %v", rec.FQDN, err)
 		}
@@ -311,7 +311,7 @@ func (s *Server) doUpdate(rec store.Record, ip net.IP) (changed bool, err error)
 	// surfaced: a silent write failure (e.g. a root-owned WAL when the
 	// daemon runs as goddns) leaves the record permanently "changed", so
 	// every poll re-writes DNS and the dashboard shows stale "never".
-	if err := s.Store.MarkUpdated(rec.ID, ip.String()); err != nil {
+	if err := s.Store.MarkUpdated(rec.ID, ip.String(), c); err != nil {
 		log.Printf("warning: DNS updated but could not persist last-seen for %s "+
 			"(dashboard will show stale data; check /var/lib/goddns ownership — the "+
 			"daemon runs as the goddns user): %v", rec.FQDN, err)
@@ -322,30 +322,24 @@ func (s *Server) doUpdate(rec store.Record, ip net.IP) (changed bool, err error)
 // maxAgentLen bounds the stored User-Agent.
 const maxAgentLen = 120
 
-// noteClient records who made an accepted update: the caller's address (the
-// one the name gets may be another, ?myip=), the protocol and its
-// User-Agent. Written only when it changed since the last call; best-effort,
-// like last-seen.
-func (s *Server) noteClient(r *http.Request, proto string, rec store.Record) {
-	peer := ""
+// client says who makes an update: the caller's address (the one the name
+// gets may be another, ?myip=), the protocol and its User-Agent. It is stored
+// with the last-seen stamp, so it costs the update no write of its own.
+func (s *Server) client(r *http.Request, proto string) store.Client {
+	c := store.Client{Proto: proto}
 	if ip, err := s.clientIP(r, ""); err == nil {
-		peer = ip.String()
+		c.Peer = ip.String()
 	}
-	agent := strings.Map(func(c rune) rune {
+	c.Agent = strings.Map(func(c rune) rune {
 		if !unicode.IsPrint(c) {
 			return '?'
 		}
 		return c
 	}, strings.ToValidUTF8(r.UserAgent(), "?"))
-	if rs := []rune(agent); len(rs) > maxAgentLen {
-		agent = string(rs[:maxAgentLen])
+	if rs := []rune(c.Agent); len(rs) > maxAgentLen {
+		c.Agent = string(rs[:maxAgentLen])
 	}
-	if peer == rec.LastPeer && proto == rec.LastProto && agent == rec.LastAgent {
-		return
-	}
-	if err := s.Store.MarkClient(rec.ID, peer, proto, agent); err != nil {
-		log.Printf("warning: could not persist the client of %s: %v", rec.FQDN, err)
-	}
+	return c
 }
 
 // errTokenRefused marks a token that matched a record whose use is refused
@@ -413,13 +407,12 @@ func (s *Server) handleSimple(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	changed, err := s.doUpdate(rec, ip)
+	changed, err := s.doUpdate(rec, ip, s.client(r, "simple"))
 	if err != nil {
 		s.logf("update %s -> %s failed: %v", rec.FQDN, ip, err)
 		http.Error(w, "dnserr", http.StatusBadGateway)
 		return
 	}
-	s.noteClient(r, "simple", rec)
 	status := "nochg"
 	if changed {
 		status = "good"
@@ -475,13 +468,12 @@ func (s *Server) handleDynDNS2(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "badip")
 		return
 	}
-	changed, err := s.doUpdate(rec, ip)
+	changed, err := s.doUpdate(rec, ip, s.client(r, "dyndns2"))
 	if err != nil {
 		s.logf("dyndns2 update %s -> %s failed: %v", rec.FQDN, ip, err)
 		fmt.Fprintln(w, "dnserr 911")
 		return
 	}
-	s.noteClient(r, "dyndns2", rec)
 	if changed {
 		if s.Cfg().UpdateLog != config.UpdateLogNone {
 			s.logf("updated %s -> %s", rec.FQDN, ip)

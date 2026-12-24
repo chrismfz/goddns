@@ -250,16 +250,29 @@ func IsMissing(err error) bool {
 // log searches, so it stays exactly what the admin UI always wrote, and it is
 // defined only here: front-ends audit their own events (login) through it too.
 func (s *Service) Audit(a Actor, format string, args ...any) {
-	s.keepAudit(a, fmt.Sprintf(format, args...))
+	msg := auditLineText(fmt.Sprintf(format, args...))
+	defer s.keepAudit(a, msg) // after the line: the log never waits for the database
 	logf := s.Logf
 	if logf == nil {
 		logf = log.Printf
 	}
 	if a.Via != "" {
-		logf("admin-audit user=%s auth=%s peer=%s "+format, append([]any{auditSafe(a.User), auditSafe(a.Via), auditSafe(a.Peer)}, args...)...)
+		logf("admin-audit user=%s auth=%s peer=%s %s", auditSafe(a.User), auditSafe(a.Via), auditSafe(a.Peer), msg)
 		return
 	}
-	logf("admin-audit user=%s peer=%s "+format, append([]any{auditSafe(a.User), auditSafe(a.Peer)}, args...)...)
+	logf("admin-audit user=%s peer=%s %s", auditSafe(a.User), auditSafe(a.Peer), msg)
+}
+
+// auditLineText keeps an action's text on one line and off a terminal's
+// control codes: a value with a newline in it must not become a second,
+// forged line (ParseAuditLine would believe it).
+func auditLineText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // auditSafe makes a caller-supplied value (a typed login name) safe for one

@@ -110,6 +110,12 @@ func (s *Store) AuditImport(entries []AuditEntry) (added, names int64, err error
 		return 0, 0, err
 	}
 	defer tx.Rollback()
+	// Take the write lock before the first read: a transaction that starts by
+	// reading fails at once ("database is locked", no busy timeout) if the
+	// daemon writes in between.
+	if _, err := tx.Exec(`DELETE FROM audit WHERE id < 0`); err != nil {
+		return 0, 0, err
+	}
 	// only what was here before counts as a duplicate: two alike actions a
 	// second apart in the files are two actions
 	var top int64

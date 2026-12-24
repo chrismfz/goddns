@@ -8,6 +8,7 @@ import (
 
 	"github.com/chrismfz/goddns/internal/accounts"
 	"github.com/chrismfz/goddns/internal/service"
+	"github.com/chrismfz/goddns/internal/store"
 )
 
 func TestDDNSForNoteAndActivity(t *testing.T) {
@@ -31,7 +32,7 @@ func TestDDNSForNoteAndActivity(t *testing.T) {
 		t.Fatalf("add: %d %s", rr.Code, rr.Body.String())
 	}
 	r, _ := st.Get("lake.ddns.myip.gr")
-	if err := st.MarkClient(r.ID, "198.51.100.9", "simple", "MikroTik/7"); err != nil {
+	if err := st.MarkSeen(r.ID, store.Client{Peer: "198.51.100.9", Proto: "simple", Agent: "MikroTik/7"}); err != nil {
 		t.Fatal(err)
 	}
 	has := func(path string, c *http.Cookie, yes, no []string) {

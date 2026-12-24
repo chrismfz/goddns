@@ -39,14 +39,9 @@ func cmdActivity(args []string) {
 		fatal("%v", err)
 	}
 	// read the files before touching the database
-	var entries []store.AuditEntry
-	for _, f := range fs.Args() {
-		es, err := readAuditLog(f)
-		if err != nil {
-			fatal("%s: %v — nothing imported", f, err)
-		}
-		fmt.Printf("%s: %d actions\n", f, len(es))
-		entries = append(entries, es...)
+	entries, err := readAuditLogs(fs.Args())
+	if err != nil {
+		fatal("%v — nothing imported", err)
 	}
 	st := openStore(cfg)
 	defer healDBOwnership(cfg.DBPath)
@@ -71,6 +66,28 @@ func cmdActivity(args []string) {
 		}
 		fmt.Printf("%s  %-20s %-16s %s %s\n", e.At.Format("2006-01-02 15:04:05"), who, e.Peer, e.Action, e.Detail)
 	}
+}
+
+// readAuditLogs returns the actions in the files. A line in two of them (a
+// copy of a log) is one action; twice in one file it is two.
+func readAuditLogs(files []string) ([]store.AuditEntry, error) {
+	var out []store.AuditEntry
+	have := map[store.AuditEntry]int{}
+	for _, f := range files {
+		es, err := readAuditLog(f)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		fmt.Printf("%s: %d actions\n", f, len(es))
+		here := map[store.AuditEntry]int{}
+		for _, e := range es {
+			if here[e]++; here[e] > have[e] {
+				have[e]++
+				out = append(out, e)
+			}
+		}
+	}
+	return out, nil
 }
 
 // readAuditLog returns the actions in one log file (gzip if it ends in .gz).

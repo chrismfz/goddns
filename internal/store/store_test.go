@@ -32,7 +32,7 @@ func TestMarkSeenVsUpdated(t *testing.T) {
 	}
 
 	// a nochg check-in stamps last_seen ONLY — last_ip/last_update untouched
-	if err := st.MarkSeen(rec.ID); err != nil {
+	if err := st.MarkSeen(rec.ID, Client{}); err != nil {
 		t.Fatalf("markSeen: %v", err)
 	}
 	got, _ = st.Lookup(tok)
@@ -44,7 +44,7 @@ func TestMarkSeenVsUpdated(t *testing.T) {
 	}
 
 	// an IP change stamps both last_update and last_seen
-	if err := st.MarkUpdated(rec.ID, "203.0.113.10"); err != nil {
+	if err := st.MarkUpdated(rec.ID, "203.0.113.10", Client{}); err != nil {
 		t.Fatalf("markUpdated: %v", err)
 	}
 	got, _ = st.Lookup(tok)
@@ -80,7 +80,7 @@ func TestAddLookupDel(t *testing.T) {
 		t.Fatalf("lookup wrong token: got %v, want ErrNotFound", err)
 	}
 
-	if err := st.MarkUpdated(rec.ID, "203.0.113.10"); err != nil {
+	if err := st.MarkUpdated(rec.ID, "203.0.113.10", Client{}); err != nil {
 		t.Fatalf("mark: %v", err)
 	}
 	got, _ = st.Lookup(tok)
@@ -128,7 +128,7 @@ func TestRotateAndGet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = st.MarkUpdated(rec.ID, "1.2.3.4")
+	_ = st.MarkUpdated(rec.ID, "1.2.3.4", Client{})
 	// rotate: old token stops, new works, history preserved
 	rec2, tok2, err := st.Rotate("home.myip.gr")
 	if err != nil {

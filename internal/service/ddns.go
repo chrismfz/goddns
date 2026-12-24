@@ -129,7 +129,8 @@ func forActor(a Actor, r store.Record) store.Record {
 	if a.Role != RoleAdmin {
 		r.Note = ""
 		if !sameLogin(r.Owner, a.User) {
-			r.Owner = ""
+			// whose it is, and that customer's router
+			r.Owner, r.LastPeer, r.LastProto, r.LastAgent = "", "", "", ""
 		}
 		if !sameLogin(r.CreatedBy, a.User) {
 			r.CreatedBy, r.CreatedVia = "", ""
@@ -230,6 +231,9 @@ func (s *Service) DDNSCreate(a Actor, n NewDDNS) (store.Record, string, error) {
 	forLogin := strings.TrimSpace(n.For)
 	if fqdn == "" || zone == "" {
 		return store.Record{}, "", missing("fqdn and zone are required")
+	}
+	if strings.ContainsFunc(fqdn+zone, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) {
+		return store.Record{}, "", invalid("a name can't have spaces or control characters: %q in %q", fqdn, zone)
 	}
 	// "test" in zone ddns.example → test.ddns.example. A dotted name that
 	// is neither absolute (trailing dot) nor inside the zone is ambiguous —

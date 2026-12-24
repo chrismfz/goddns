@@ -45,6 +45,9 @@ type Record struct {
 	LastAgent string // its User-Agent
 }
 
+// Client is who made an update (Record.LastPeer, LastProto, LastAgent).
+type Client struct{ Peer, Proto, Agent string }
+
 // NewRecord is what AddNew creates.
 type NewRecord struct {
 	FQDN, Zone            string
@@ -269,12 +272,6 @@ func (s *Store) SetNote(name, note string) error {
 	return nil
 }
 
-// MarkClient records who made the last accepted update.
-func (s *Store) MarkClient(id int64, peer, proto, agent string) error {
-	_, err := s.db.Exec(`UPDATE records SET last_peer=?, last_proto=?, last_agent=? WHERE id=?`, peer, proto, agent, id)
-	return err
-}
-
 func (s *Store) scan(row interface{ Scan(...any) error }) (Record, error) {
 	var r Record
 	var updTs, seenTs, madeTs int64
@@ -369,11 +366,11 @@ func (s *Store) Get(name string) (Record, error) {
 }
 
 // MarkUpdated records an IP change: it stamps both last_update (the change)
-// and last_seen (a change is also a check-in).
-func (s *Store) MarkUpdated(id int64, ip string) error {
+// and last_seen (a change is also a check-in), and who called.
+func (s *Store) MarkUpdated(id int64, ip string, c Client) error {
 	now := time.Now().Unix()
-	if _, err := s.db.Exec(`UPDATE records SET last_ip=?, last_update=?, last_seen=? WHERE id=?`,
-		ip, now, now, id); err != nil {
+	if _, err := s.db.Exec(`UPDATE records SET last_ip=?, last_update=?, last_seen=?, last_peer=?, last_proto=?, last_agent=? WHERE id=?`,
+		ip, now, now, c.Peer, c.Proto, c.Agent, id); err != nil {
 		return err
 	}
 	// the overview's per-day count; best-effort (the change itself is stored)
@@ -383,10 +380,11 @@ func (s *Store) MarkUpdated(id int64, ip string) error {
 }
 
 // MarkSeen records a check-in without an IP change (a nochg poll): it stamps
-// last_seen only, leaving last_ip/last_update untouched. This is the liveness
+// last_seen and who called, leaving last_ip/last_update untouched. This is the liveness
 // signal — proof the client is still polling even though DNS didn't change.
-func (s *Store) MarkSeen(id int64) error {
-	_, err := s.db.Exec(`UPDATE records SET last_seen=? WHERE id=?`, time.Now().Unix(), id)
+func (s *Store) MarkSeen(id int64, c Client) error {
+	_, err := s.db.Exec(`UPDATE records SET last_seen=?, last_peer=?, last_proto=?, last_agent=? WHERE id=?`,
+		time.Now().Unix(), c.Peer, c.Proto, c.Agent, id)
 	return err
 }
 

@@ -9,7 +9,8 @@ Type=oneshot
 # without it: /var/backups/goddns, 15 kept, no extras.
 EnvironmentFile=-/etc/goddns/backup.env
 ExecStart=/usr/bin/goddns backup
-# Root: it reads zone files, keys and the databases (read-only).
+# Root: it reads zone files and keys, and the databases read-only; then it
+# adds one line to goddns.db (the Activity page).
 Nice=10
 IOSchedulingClass=idle
 PrivateTmp=true

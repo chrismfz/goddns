@@ -126,13 +126,18 @@ func TestLentNameHidesItsOwner(t *testing.T) {
 	if _, _, err := st.AddNew(store.NewRecord{FQDN: "cam.ddns.example", Zone: "ddns.example", Owner: "alice", CreatedBy: "alice"}); err != nil {
 		t.Fatal(err)
 	}
+	cam, _ := st.Get("cam.ddns.example")
+	if err := st.MarkSeen(cam.ID, store.Client{Peer: "198.51.100.9", Proto: "simple", Agent: "router/1"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.NameGrant(who, "bob", NameKindDDNS, "cam.ddns.example"); err != nil {
 		t.Fatal(err)
 	}
 	for user, want := range map[string]string{"alice": "alice", "bob": ""} {
 		a := Actor{User: user, Peer: "192.0.2.2", Role: RoleUser}
 		recs, err := s.DDNSList(a)
-		if err != nil || len(recs) != 1 || recs[0].Owner != want || recs[0].CreatedBy != want {
+		if err != nil || len(recs) != 1 || recs[0].Owner != want || recs[0].CreatedBy != want ||
+			(recs[0].LastPeer != "") != (want != "") || (recs[0].LastAgent != "") != (want != "") {
 			t.Errorf("list as %s: %+v %v", user, recs, err)
 		}
 		if r, err := s.DDNSGet(a, "cam.ddns.example"); err != nil || r.Owner != want {
@@ -144,6 +149,66 @@ func TestLentNameHidesItsOwner(t *testing.T) {
 	}
 	if err := s.DDNSDel(Actor{User: "bob", Role: RoleUser}, "cam.ddns.example"); !IsForbidden(err) {
 		t.Errorf("a lent name deleted: %v", err)
+	}
+}
+
+// What a value holds can't make a second log line that the import would
+// believe, and a name with such bytes isn't made at all.
+func TestAuditLineCannotBeForged(t *testing.T) {
+	s, st, lines, _ := newSvc(t, "")
+	const forged = "2026/12/01 10:00:00 admin-audit user=chris peer=192.0.2.1 zone-delete zone=x"
+	s.Audit(Actor{User: "?", Peer: "192.0.2.9"}, "refused path=%s", "x\n"+forged)
+	s.Audit(who, "x v=%s", "a\r\n"+forged+"\x1b[2J")
+	for _, l := range *lines {
+		if strings.ContainsFunc(l, func(r rune) bool { return r < ' ' }) {
+			t.Errorf("control characters in the log: %q", l)
+		}
+	}
+	if es, _ := s.Activity(who, store.AuditFilter{}); len(es) != 1 || strings.ContainsAny(es[0].Detail, "\r\n\x1b") {
+		t.Errorf("kept: %+v", es)
+	}
+	for _, n := range []string{"a\nb", "a\x1b[2J", "a b", "a\u00a0b"} {
+		if _, _, err := s.DDNSAdd(who, n, "ddns.example", 60); !IsInvalid(err) {
+			t.Errorf("name %q: %v", n, err)
+		}
+	}
+	if recs, _ := st.List(); len(recs) != 0 {
+		t.Errorf("made: %+v", recs)
+	}
+}
+
+// The log keeps a huge detail whole; the database keeps the start of it, and
+// the import reads the same back.
+func TestAuditDetailIsCapped(t *testing.T) {
+	s, _, lines, _ := newSvc(t, "")
+	s.Audit(who, "record-add-refused rr=%q", strings.Repeat("ω", 1<<20))
+	if len((*lines)[0]) < 2<<20 {
+		t.Error("the log line was cut")
+	}
+	es, _ := s.Activity(who, store.AuditFilter{})
+	if len(es) != 1 || len(es[0].Detail) > maxAuditLen {
+		t.Fatalf("kept %d actions, %d bytes", len(es), len(es[0].Detail))
+	}
+	e, ok := ParseAuditLine("2026/12/17 02:07:16 "+(*lines)[0], time.UTC)
+	if !ok || e.Detail != es[0].Detail {
+		t.Errorf("reads back differently: %v %d bytes", ok, len(e.Detail))
+	}
+}
+
+func TestActivityImportIsAuditedAndLimitClamped(t *testing.T) {
+	s, _, lines, _ := newSvc(t, "")
+	var in []store.AuditEntry
+	for i := range 1100 {
+		in = append(in, store.AuditEntry{At: time.Unix(int64(1_700_000_000+10*i), 0), User: "x", Action: "y"})
+	}
+	if _, _, err := s.ActivityImport(who, in); err != nil {
+		t.Fatal(err)
+	}
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], "activity-import read=1100 added=1100 names=0") {
+		t.Errorf("audit: %q", *lines)
+	}
+	if es, _ := s.Activity(who, store.AuditFilter{Limit: 5000}); len(es) != 1000 {
+		t.Errorf("limit 5000 gave %d", len(es))
 	}
 }
 

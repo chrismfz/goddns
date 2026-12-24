@@ -1093,7 +1093,8 @@ The DynDNS page shows admins, for each name:
 - **Router last seen** — also the address the last accepted update came from,
   which isn't always the address it sets (`?myip=`), and its client.
 
-The note and the creator are staff's: a user-role login never sees them.
+The note is staff's: a user-role login never sees it. Nor does it see who made
+or owns a name lent to it, or that name's client.
 
 ## Client usage
 

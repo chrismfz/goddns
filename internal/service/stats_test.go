@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"github.com/chrismfz/goddns/internal/store"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func TestStats(t *testing.T) {
 	s.LiveSerial = func(_ *config.Config, z string) (uint32, bool) { return 7, z != "dyn.example.com" }
 
 	r, _, _ := st.Add("home.example.com", "example.com", 60)
-	st.MarkUpdated(r.ID, "192.0.2.1")
+	st.MarkUpdated(r.ID, "192.0.2.1", store.Client{})
 	st.SnapshotPut("example.com", 1, "a", 50)
 	st.SnapshotPut("example.com", 2, "b", 50)
 	st.AddTraffic("a.example.net", time.Now().UTC().Format("2006-01-02"), 30, 0, 0)

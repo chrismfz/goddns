@@ -28,6 +28,11 @@ func TestReadAuditLog(t *testing.T) {
 			t.Errorf("%s: %+v %v", p, es, err)
 		}
 	}
+	twice := filepath.Join(dir, "twice.log")
+	os.WriteFile(twice, []byte(log+log), 0o600)
+	if es, err := readAuditLogs([]string{plain, packed, twice}); err != nil || len(es) != 2 {
+		t.Errorf("a copy counted again, or a repeat lost: %+v %v", es, err)
+	}
 	if _, err := readAuditLog(filepath.Join(dir, "none")); err == nil {
 		t.Error("a missing file read as empty")
 	}
