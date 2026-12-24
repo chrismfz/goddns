@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -488,7 +489,7 @@ func TestAdminOverview(t *testing.T) {
 	for _, want := range []string{"<h1>Overview</h1>", `<span class="t-v">1</span><span class="t-s">1 static · 0 dynamic</span>`,
 		`<svg class="chart"`, "address changes per day, last 14 days: 1 in total", "zone changes per day, last 14 days: 1 in total",
 		"named answers", "SOA of all 1 zones", "Backup", "example.com has no DMARC record", "mx.example.com.",
-		"thing", "goddns test"} {
+		"thing", "mydns test"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("overview lacks %s", want)
 		}
@@ -628,5 +629,35 @@ func TestInsightsIgnoreButtons(t *testing.T) {
 	c.Insights.Public = true
 	if b := do(h, "GET", "/insights?d=example.com", "127.0.0.1:1", nil, nil).Body.String(); strings.Contains(b, "/insights/ignore") || strings.Contains(b, "ignored here") {
 		t.Fatal("buttons on the public page")
+	}
+}
+
+// The UI calls the product mydns. The package still has the old name, so
+// "goddns" may appear only as a real path, command, unit or system user.
+func TestPagesSayMydns(t *testing.T) {
+	real := regexp.MustCompile(`goddns\.(conf|css|db)|goddns-(zoned|backup)|` +
+		`goddns (zones?|record|passwd|user)\b|<code>goddns</code> user|named goddns\b|restart goddns\b|/(etc|var/lib|run|var/log)/[a-z/]*goddns`)
+	h, _ := newHandler(t, mkConfig(t, ""))
+	check := func(path string, c *http.Cookie) {
+		t.Helper()
+		rr := do(h, "GET", path, "127.0.0.1:1", nil, c)
+		if rr.Code != 200 {
+			t.Fatalf("%s: %d", path, rr.Code)
+		}
+		b := real.ReplaceAllString(rr.Body.String(), "")
+		if !strings.Contains(b, "<title>mydns</title>") {
+			t.Errorf("%s: no mydns title", path)
+		}
+		if i := strings.Index(b, "goddns"); i >= 0 {
+			t.Errorf("%s still says goddns: …%s…", path, b[max(0, i-60):min(len(b), i+60)])
+		}
+		if c != nil && !strings.Contains(b, `>mydns</a>`) {
+			t.Errorf("%s: no mydns logo", path)
+		}
+	}
+	check("/login", nil)
+	c := login(t, h)
+	for _, p := range []string{"/", "/ddns", "/zones", "/proxy", "/users", "/activity", "/traffic", "/insights", "/account"} {
+		check(p, c)
 	}
 }

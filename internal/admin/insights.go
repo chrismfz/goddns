@@ -115,7 +115,7 @@ const insightsPages = `
 {{define "ignorebtn"}}<form class="inline ign" method="post" action="/insights/ignore"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Zone}}"><input type="hidden" name="title" value="{{.Title}}">{{if .On}}<input type="hidden" name="action" value="unignore"><button type="submit" class="ghost sm" title="show it in needs a look again">Stop ignoring</button>{{else}}<button type="submit" class="ghost sm" title="known and accepted (by design): keep it out of needs a look">Ignore for this zone</button>{{end}}</form>{{end}}
 
 {{define "insights"}}{{template "head" .}}{{if .Public}}<header>
-<a href="/insights" class="logo" aria-label="goddns Insights">goddns</a>
+<a href="/insights" class="logo" aria-label="mydns Insights">mydns</a>
 <nav aria-label="Main"><a href="/insights" class="on" aria-current="page">Insights</a></nav>
 <span class="grow"></span>
 <div class="who"><a href="/login">Sign in</a></div>
@@ -134,7 +134,7 @@ const insightsPages = `
 <div class="tile"><span class="t-k">Errors</span><span class="t-v {{if .Errors}}err{{end}}">{{if .Errors}}✗ {{end}}{{.Errors}}</span><span class="t-s">{{if $.ErrList}}{{$.ErrList}}{{else}}none{{end}}</span></div>
 <div class="tile"><span class="t-k">Warnings</span><span class="t-v {{if .Warnings}}warn{{end}}">{{if .Warnings}}▲ {{end}}{{.Warnings}}</span><span class="t-s">{{if $.WarnList}}{{$.WarnList}}{{else}}none{{end}}</span></div>
 <div class="tile"><span class="t-k">Passed</span><span class="t-v ok">✓ {{.Passed}}</span><span class="t-s">of {{.Total}} checks</span></div>
-{{if not $.Public}}<div class="tile"><span class="t-k">Served by</span>{{if .ServedHere}}<span class="t-v" style="font-size:18px;margin-top:6px">us (goddns)</span><span class="t-s"><a href="/zone?name={{.ServedHere}}">the zone {{.ServedHere}} →</a></span>{{else}}<span class="t-v" style="font-size:18px;margin-top:6px">elsewhere</span><span class="t-s">not a zone you have here</span>{{end}}</div>{{end}}
+{{if not $.Public}}<div class="tile"><span class="t-k">Served by</span>{{if .ServedHere}}<span class="t-v" style="font-size:18px;margin-top:6px">us (mydns)</span><span class="t-s"><a href="/zone?name={{.ServedHere}}">the zone {{.ServedHere}} →</a></span>{{else}}<span class="t-v" style="font-size:18px;margin-top:6px">elsewhere</span><span class="t-s">not a zone you have here</span>{{end}}</div>{{end}}
 </div>
 
 {{if $.Certs}}<section class="card ins-certs"><div class="ins-sec-head"><h2 class="label">Certificates</h2><span class="muted">443 on the web host · 25, 465, 587, 993 on the first MX (those that answer)</span></div>
@@ -155,6 +155,6 @@ const insightsPages = `
 </section>{{end}}
 </div>
 {{end}}
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 </main></body></html>{{end}}
 `

@@ -273,7 +273,7 @@ const userPages = `
 </main></body></html>{{end}}
 
 {{define "users"}}{{template "head" .}}{{template "topbar" .}}
-<div class="subnav"><span class="here">users</span><span class="sp"></span><span class="muted">goddns {{.Version}}</span></div>
+<div class="subnav"><span class="here">users</span><span class="sp"></span><span class="muted">mydns {{.Version}}</span></div>
 <main>
 <div class="page-head"><div><h1>Users</h1><div class="muted">Who can sign in, and what each login reaches. Changes are in each row's <b>Actions</b> menu.</div></div>
 <div class="actions"><a class="btn" href="#add">+ Add user</a></div></div>
@@ -327,7 +327,7 @@ const userPages = `
 </main></body></html>{{end}}
 
 {{define "userdel"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a></div><div><a href="/users">cancel</a></div></header>
+<header><div><a href="/" class="logo">mydns</a></div><div><a href="/users">cancel</a></div></header>
 <main><h2>{{.Name}}</h2>
 <div class="card"><p>Delete this user? Their sessions end at once.</p>
 <form method="post" action="/users">
@@ -380,7 +380,7 @@ const userPages = `
 {{if .NewToken}}<div class="card">
 <div class="warn">Token <b>{{.NewTokenName}}</b> — copy it now, it is shown once (only its hash is stored):</div>
 <div class="tok">{{.NewToken}}</div>
-<div class="muted" style="font-size:.78rem;margin-top:.4rem">Send it as a header, never in a URL: <code>curl -H "Authorization: Bearer &lt;token&gt;" https://&lt;goddns-host&gt;:8245/api/v1/me</code></div>
+<div class="muted" style="font-size:.78rem;margin-top:.4rem">Send it as a header, never in a URL: <code>curl -H "Authorization: Bearer &lt;token&gt;" https://&lt;mydns-host&gt;:8245/api/v1/me</code></div>
 </div>{{end}}
 {{if .TokenError}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.TokenError}}</div>{{end}}
 <div class="card"><table>

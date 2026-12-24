@@ -64,16 +64,16 @@ func (inv *Inventory) Check(goddnsTSIGName, goddnsTSIGSecret string) []Finding {
 		switch {
 		case match == nil:
 			f = append(f, Finding{Error, "",
-				"goddns tsig_name '" + name + "' is not a key in named.conf (updates will be REFUSED)"})
+				"mydns tsig_name '" + name + "' is not a key in named.conf (updates will be REFUSED)"})
 		case goddnsTSIGSecret != "" && subtle.ConstantTimeCompare([]byte(match.Secret), []byte(goddnsTSIGSecret)) != 1:
 			f = append(f, Finding{Error, "",
-				"goddns tsig_secret does NOT match the '" + name + "' key in named.conf (updates will fail with NOTAUTH)"})
+				"mydns tsig_secret does NOT match the '" + name + "' key in named.conf (updates will fail with NOTAUTH)"})
 		case !granted[name]:
 			f = append(f, Finding{Warn, "",
-				"goddns key '" + name + "' matches named.conf but is not granted on any zone (updates will be REFUSED)"})
+				"mydns key '" + name + "' matches named.conf but is not granted on any zone (updates will be REFUSED)"})
 		default:
 			f = append(f, Finding{OK, "",
-				"goddns TSIG key '" + name + "' matches named.conf and is granted update rights"})
+				"mydns TSIG key '" + name + "' matches named.conf and is granted update rights"})
 		}
 	}
 	return f

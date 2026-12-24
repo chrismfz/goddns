@@ -116,7 +116,7 @@ func (s *Service) sharedDDNSZoneOK(name string) error {
 		return invalid("%s isn't a zone served here", name)
 	}
 	if !z.Dynamic {
-		return invalid("%s is a static zone: DynDNS names need a dynamic one (update-policy for goddns's key)", name)
+		return invalid("%s is a static zone: DynDNS names need a dynamic one (update-policy for mydns's key)", name)
 	}
 	return nil
 }

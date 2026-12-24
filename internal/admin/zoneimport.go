@@ -257,7 +257,7 @@ const zoneImportPages = `
 <div class="tile"><span class="t-k">Records in the file</span><span class="t-v">{{.Total}}</span><span class="t-s">{{len .F.Records}} lines read</span></div>
 <div class="tile"><span class="t-k">Ticked</span><span class="t-v ok">{{.Kept}}</span><span class="t-s">untick what shouldn't come along</span></div>
 <div class="tile"><span class="t-k">Flagged</span><span class="t-v {{if .Flagged}}warn{{end}}">{{if .Flagged}}▲ {{end}}{{.Flagged}}</span><span class="t-s">old server, panel names</span></div>
-<div class="tile"><span class="t-k">Kept by goddns</span><span class="t-v">{{.Replaced}}</span><span class="t-s">SOA, NS, DNSSEC, other zones</span></div>
+<div class="tile"><span class="t-k">Kept by mydns</span><span class="t-v">{{.Replaced}}</span><span class="t-s">SOA, NS, DNSSEC, other zones</span></div>
 </div>
 
 {{if .R.CheckErr}}<div class="note err">✗ {{.R.CheckErr}}<br><span style="font-size:13px">Nothing can be written as it is: untick the record(s) and check again, or fix the file.</span></div>{{end}}
@@ -268,7 +268,7 @@ const zoneImportPages = `
 {{range .F.Records}}<tr class="{{if or (eq .Flag "old") (eq .Flag "panel")}}flag{{end}} {{if not .Importable}}off{{end}}">
 <td>{{if .Importable}}<input type="checkbox" name="keep" value="{{.ID}}" {{if index $.R.Keep .ID}}checked{{end}} aria-label="import {{.Name}} {{.Type}}">{{end}}</td>
 <td class="mono">{{.Name}}</td><td class="mono">{{.Type}}</td><td class="mono imp-data">{{.Data}}</td>
-<td>{{if eq .Flag "old"}}<span class="badge warn">▲ old server</span>{{else if eq .Flag "panel"}}<span class="badge warn">▲ cPanel only</span>{{else if or (eq .Flag "replaced") (eq .Flag "dnssec")}}<span class="badge">kept by goddns</span>{{else if eq .Flag "other"}}<span class="badge">another zone</span>{{end}}</td>
+<td>{{if eq .Flag "old"}}<span class="badge warn">▲ old server</span>{{else if eq .Flag "panel"}}<span class="badge warn">▲ cPanel only</span>{{else if or (eq .Flag "replaced") (eq .Flag "dnssec")}}<span class="badge">kept by mydns</span>{{else if eq .Flag "other"}}<span class="badge">another zone</span>{{end}}</td>
 <td class="muted">{{.Note}}</td></tr>{{end}}
 </tbody></table></div>
 
@@ -295,7 +295,7 @@ const zoneImportPages = `
 </div>
 </form>
 {{end}}
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 </main></body></html>{{end}}
 
 {{define "zoneexport"}}{{template "head" .}}{{template "topbar" .}}
@@ -319,6 +319,6 @@ const zoneImportPages = `
 </form>
 <section class="card"><div class="label">Preview</div><pre class="tl-diff exp-pre">{{.Body}}</pre></section>
 </div>
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 </main></body></html>{{end}}
 `

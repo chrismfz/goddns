@@ -56,6 +56,15 @@ command, against what path, and how to roll it back.
 
 ---
 
+**Name:** the product is being renamed goddns → **mydns**, in steps. Today only
+what a person reads in the web UI (menu, titles, page text) and the
+authenticator label says mydns. The repo, Go module, binary, units, system user,
+`GODDNS_*` env, `/etc`, `/var` and `/run` paths and the package are still
+`goddns`: don't mass-replace them, a running host depends on each. New UI text
+says mydns; a command or path in it keeps its real name (`TestPagesSayMydns`).
+
+---
+
 ## 1. Hard invariants (from BACKLOG.md — do not break)
 
 - goddns **never changes an existing zone's ownership model**: it never adds an

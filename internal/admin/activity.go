@@ -70,7 +70,7 @@ func (h *Handler) handleActivity(w http.ResponseWriter, r *http.Request, a servi
 		case strings.HasPrefix(e.User, "cli"):
 			how = "command line"
 		case e.User == "migration":
-			how = "goddns itself"
+			how = "mydns itself"
 		}
 		rows[i] = activityRow{When: e.At.Format("2006-01-02 15:04:05"), Ago: agoText(e.At), User: e.User, How: how,
 			Peer: e.Peer, Action: e.Action, Detail: e.Detail}
@@ -127,6 +127,6 @@ const activityPages = `
 </tr>{{else}}<tr><td colspan="4" class="muted">Nothing recorded{{if or .Q .Who}} that matches{{end}}.</td></tr>{{end}}
 </tbody></table></div>
 <div style="display:flex;gap:12px;margin-top:12px">{{with .Newer}}<a href="{{.}}">← Newer</a>{{end}}{{with .Older}}<a href="{{.}}">Older →</a>{{end}}</div>
-<p class="muted" style="font-size:12px;margin:16px 0 0">goddns {{.Version}}</p>
+<p class="muted" style="font-size:12px;margin:16px 0 0">mydns {{.Version}}</p>
 </main></body></html>{{end}}
 `

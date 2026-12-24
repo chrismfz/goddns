@@ -74,14 +74,14 @@ func renderStatus(w http.ResponseWriter, code int, name string, data any) {
 const pages = `
 {{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>goddns</title>
+<title>mydns</title>
 <link rel="stylesheet" href="/static/goddns.css"></head><body>{{end}}
 
 {{/* topbar: the persistent main nav, identical on every signed-in page so the
    menu never disappears. .Active selects which link is highlighted;
    .Restricted (a non-admin login) shows only the pages that role reaches. */}}
 {{define "topbar"}}<header>
-<a href="/" class="logo" aria-label="goddns home">goddns</a>
+<a href="/" class="logo" aria-label="mydns home">mydns</a>
 <nav aria-label="Main">
 {{if .Restricted}}<a href="/" {{if eq .Active "home"}}class="on" aria-current="page"{{end}}>Overview</a>
 <a href="/zones" {{if eq .Active "zones"}}class="on" aria-current="page"{{end}}>Zones</a>
@@ -106,7 +106,7 @@ const pages = `
 
 {{define "login"}}{{template "head" .}}
 <main style="max-width:340px;margin-top:12vh">
-<div style="display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:22px;font-weight:500;margin-bottom:1rem"><span aria-hidden="true" style="width:12px;height:12px;border-radius:50%;background:var(--accent)"></span>goddns</div>
+<div style="display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:22px;font-weight:500;margin-bottom:1rem"><span aria-hidden="true" style="width:12px;height:12px;border-radius:50%;background:var(--accent)"></span>mydns</div>
 {{if .Note}}<div class="card" style="border-color:#5a4a22;color:#F5D08B">{{.Note}}</div>{{end}}
 <div id="msg" class="card" style="border-color:#5a2230;color:#ff8aa6;display:none"></div>
 <form id="pw-form" class="card" method="post" action="/auth/login" autocomplete="on">
@@ -117,7 +117,7 @@ const pages = `
 <div style="margin-top:.9rem"><button type="submit">sign in</button></div>
 </form>
 <noscript><div class="card warn">Signing in needs JavaScript (one small script from this server).</div></noscript>
-<div class="muted" style="font-size:.7rem;margin-top:1rem">goddns {{.Version}}</div>
+<div class="muted" style="font-size:.7rem;margin-top:1rem">mydns {{.Version}}</div>
 <script src="/static/login.js"></script>
 </main></body></html>{{end}}
 
@@ -192,7 +192,7 @@ const pages = `
 {{define "proxyform"}}{{template "head" .}}{{template "topbar" .}}
 <main style="max-width:860px">
 <div class="page-head"><div><h1>{{if .Edit}}Edit <span class="mono">{{.Host}}</span>{{if .IsRedirect}} <span class="badge">redirect</span>{{end}}{{else}}New proxy host{{end}}</h1>
-<div class="muted">Changes are previewed first; goddns writes proxy.d/&lt;name&gt;.conf and reloads.</div></div></div>
+<div class="muted">Changes are previewed first; mydns writes proxy.d/&lt;name&gt;.conf and reloads.</div></div></div>
 <form method="post" action="/proxy/set" class="card" style="display:flex;flex-direction:column;gap:14px"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div><label for="pf-host">Public name</label><input id="pf-host" name="host" value="{{.Host}}" {{if .Edit}}readonly{{end}} placeholder="idrac.internal.example.com" class="mono" style="width:100%"></div>
 {{if .IsRedirect}}<input type="hidden" name="kind" value="redirect">
@@ -223,7 +223,7 @@ const pages = `
 </form></main></body></html>{{end}}
 
 {{define "proxyconfirm"}}{{template "head" .}}{{template "topbar" .}}
-<main style="max-width:860px"><div class="page-head"><div><h1>{{.Action}} <span class="mono">{{.Host}}</span>{{if .WWW}} + www{{end}}</h1><div class="muted">{{if .WWW}}These are the files{{else}}This is the file{{end}} goddns will write. Nothing has changed yet.</div></div></div>
+<main style="max-width:860px"><div class="page-head"><div><h1>{{.Action}} <span class="mono">{{.Host}}</span>{{if .WWW}} + www{{end}}</h1><div class="muted">{{if .WWW}}These are the files{{else}}This is the file{{end}} mydns will write. Nothing has changed yet.</div></div></div>
 {{range .Frags}}<div class="card" style="margin-bottom:14px">
 <pre>{{.Fragment}}</pre>
 {{if not $.Disabled}}<div style="display:flex;flex-direction:column;gap:6px;font-size:14px">
@@ -259,7 +259,7 @@ const pages = `
 </form></div></main></body></html>{{end}}
 
 {{define "result"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a></div><div><a href="{{if .Back}}{{.Back}}{{else}}/{{end}}">&larr; {{if .BackLabel}}{{.BackLabel}}{{else}}back{{end}}</a></div></header>
+<header><div><a href="/" class="logo">mydns</a></div><div><a href="{{if .Back}}{{.Back}}{{else}}/{{end}}">&larr; {{if .BackLabel}}{{.BackLabel}}{{else}}back{{end}}</a></div></header>
 <main>
 {{if .Error}}<div class="card" style="border-color:#5a2230;color:#ff8aa6">{{.Error}}</div>{{if .Back}}<div><a href="{{.Back}}">&larr; back to {{.BackLabel}}</a></div>{{end}}
 {{else}}
@@ -275,7 +275,7 @@ const pages = `
 </main></body></html>{{end}}
 
 {{define "confirm"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a></div><div><a href="/">cancel</a></div></header>
+<header><div><a href="/" class="logo">mydns</a></div><div><a href="/">cancel</a></div></header>
 <main><h2>{{.FQDN}}</h2>
 <div class="card">
 <p>{{.Msg}}</p>
@@ -295,7 +295,7 @@ const pages = `
 <div class="card" style="border-color:#5a2230">
 <div class="warn">Can't read the BIND config:</div>
 <pre style="margin:.5rem 0">{{.Error}}</pre>
-{{if not .Restricted}}<div class="muted" style="font-size:.8rem">goddns runs as the <code>goddns</code> user. To let it read named.conf for this
+{{if not .Restricted}}<div class="muted" style="font-size:.8rem">mydns runs as the <code>goddns</code> user. To let it read named.conf for this
 read-only view, add it to the named group:<br>
 &nbsp;&nbsp;<code>usermod -aG named goddns &amp;&amp; systemctl restart goddns</code><br>
 (or just use the CLI as root: <code>goddns zones</code>). This page never edits anything.</div>{{end}}
@@ -311,7 +311,7 @@ read-only view, add it to the named group:<br>
 <td>{{if .File}}{{.File}}{{if .Status}} <span class="{{if eq .Status "missing"}}err{{else if eq .Status "no journal yet"}}warn{{else}}muted{{end}}">({{.Status}})</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td>{{if .Keys}}{{.Keys}}{{else}}<span class="muted">—</span>{{end}}</td>
 {{if $.Checked}}<td>{{if .NS}}<span class="{{.NSClass}}">{{.NS}}</span>{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
-{{if not $.Restricted}}<td>{{if .Managed}}<form method="post" action="/zones/delete" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><span class="muted" title="in the managed include">goddns</span> <button class="danger sm" type="submit">delete</button></form>{{end}}</td>{{end}}
+{{if not $.Restricted}}<td>{{if .Managed}}<form method="post" action="/zones/delete" style="display:inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><span class="muted" title="in the managed include">mydns</span> <button class="danger sm" type="submit">delete</button></form>{{end}}</td>{{end}}
 </tr>{{else}}<tr><td class="muted">(no zones)</td></tr>{{end}}
 </tbody></table>
 {{if .Checked}}<div class="muted" style="font-size:.72rem;margin-top:.3rem">live NS check: <span class="ok">✓ serial</span> = all nameservers agree · <span class="err">✗ mismatch</span> = a secondary is out of sync · <a href="/zones?check=1">re-check</a> · <a href="/zones">clear</a></div>
@@ -350,10 +350,10 @@ read-only view, add it to the named group:<br>
 {{if .ListErr}}<div class="warn" style="margin-top:.4rem">The daemon can't read <code>{{.List}}</code>: {{.ListErr}}</div>{{end}}
 <div style="margin-top:.8rem"><a href="/zone?name={{.Zone}}">back to {{.Zone}}</a></div>
 </div></main></body></html>{{else}}
-{{if eq .Action "enable"}}<div><b>{{.Zone}}</b> is a static master zone goddns can edit in place.</div>
+{{if eq .Action "enable"}}<div><b>{{.Zone}}</b> is a static master zone mydns can edit in place.</div>
 <div class="muted" style="margin-top:.3rem">file: <code>{{.File}}</code></div>
 <div style="margin-top:.5rem">Enabling adds it to <code>{{.List}}</code> (through the root helper). From then on record add/del and restore here edit the zone file in place: only the changed lines are rewritten, it is checkzoned, backed up and reloaded, and a concurrent hand edit is refused, not clobbered. Your own <code>nano</code> edits keep working.</div>
-{{else}}<div>Disabling removes <b>{{.Zone}}</b> from <code>{{.List}}</code>. The zone itself is not touched; goddns just stops editing it (read-only view and history stay).</div>{{end}}
+{{else}}<div>Disabling removes <b>{{.Zone}}</b> from <code>{{.List}}</code>. The zone itself is not touched; mydns just stops editing it (read-only view and history stay).</div>{{end}}
 {{if .Stale}}<div class="warn" style="margin-top:.5rem">Also in <code>{{.List}}</code> but not served by named.conf right now: {{range $i, $z := .Stale}}{{if $i}}, {{end}}<code>{{$z}}</code>{{end}}. They stay listed (maybe just commented out); if one is gone for good, <code>goddns zone disable &lt;zone&gt;</code>.</div>{{end}}
 <form method="post" action="/zone/editable" style="margin-top:.8rem"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="zone" value="{{.Zone}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="confirm" value="1">
 <button {{if eq .Action "disable"}}class="danger" {{end}}type="submit">{{.Action}} {{.Zone}}</button> <a href="/zone?name={{.Zone}}" style="margin-left:.6rem">cancel</a></form>
@@ -433,7 +433,7 @@ This page never edits BIND — it only reads.</div>
 <input id="zline" name="rr" class="mono" placeholder="host.{{.Name}}. 60 IN A 203.0.113.9" style="flex:1">
 <button type="submit">Add</button>
 </form>
-<p class="muted" style="margin:.6rem 0 0;font-size:13px">{{if .FileEdit}}Static zone: goddns rewrites only the changed line(s), checks the zone, backs it up and reloads it; every change shows a diff first. Whole-file edits stay on the CLI (<code>goddns zone edit</code>).{{else}}Dynamic zone: changes go as a signed RFC 2136 UPDATE, snapshotted first; every change shows a diff first.{{end}}</p>
+<p class="muted" style="margin:.6rem 0 0;font-size:13px">{{if .FileEdit}}Static zone: mydns rewrites only the changed line(s), checks the zone, backs it up and reloads it; every change shows a diff first. Whole-file edits stay on the CLI (<code>goddns zone edit</code>).{{else}}Dynamic zone: changes go as a signed RFC 2136 UPDATE, snapshotted first; every change shows a diff first.{{end}}</p>
 </details>{{end}}
 </section>
 
@@ -466,7 +466,7 @@ This page never edits BIND — it only reads.</div>
 {{if .Signed}}<div class="warn">DNSSEC-signed ({{.SignedCount}} signing records): RRSIG/DNSKEY/NSEC are BIND's and expire — restore the unsigned source and let BIND re-sign.</div>{{end}}
 {{if .EditCSRF}}<div>
 {{if .ListErr}}<span class="warn">can't read the editable-zones list: {{.ListErr}}</span>
-{{else if eq .EditSource "managed"}}<span class="muted">A zone goddns created — always editable.</span>
+{{else if eq .EditSource "managed"}}<span class="muted">A zone mydns created — always editable.</span>
 {{else if .CanEnable}}{{if eq .EditSource "config"}}<span class="muted">Enabled by <code>editable_zones</code> in goddns.conf. Copy it to the UI-managed list, then drop it from that line:</span> {{end}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="enable"><button class="sm" type="submit">{{if eq .EditSource "config"}}Manage here{{else}}Enable in-place editing{{end}}</button></form>
 {{else if eq .EditSource "config"}}<span class="muted">In the UI-managed list and in goddns.conf <code>editable_zones</code> — drop it from that line to be able to disable it here.</span>
 {{else if .InList}}<form class="inline" method="post" action="/zone/editable"><input type="hidden" name="csrf" value="{{.EditCSRF}}"><input type="hidden" name="zone" value="{{.Name}}"><input type="hidden" name="action" value="disable"><button class="danger sm" type="submit">Disable in-place editing</button></form>
@@ -480,7 +480,7 @@ This page never edits BIND — it only reads.</div>
 </main></body></html>{{end}}
 
 {{define "recordconfirm"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a> <span class="muted">confirm</span></div>
+<header><div><a href="/" class="logo">mydns</a> <span class="muted">confirm</span></div>
 <div><a href="/zone?name={{.Zone}}">cancel</a></div></header>
 <main><h2>{{if eq .Action "replace"}}edit{{else}}{{.Action}}{{end}} record in {{.Zone}}</h2>
 {{range .Warnings}}<div class="card warn" style="border-color:#5a4a22">⚠ {{.}}</div>{{end}}
@@ -500,7 +500,7 @@ This page never edits BIND — it only reads.</div>
 </form></div></main></body></html>{{end}}
 
 {{define "restoreconfirm"}}{{template "head" .}}
-<header><div><a href="/" class="logo">goddns</a> <span class="muted">confirm restore</span></div>
+<header><div><a href="/" class="logo">mydns</a> <span class="muted">confirm restore</span></div>
 <div><a href="/zone?name={{.Zone}}&amp;history=1">cancel</a></div></header>
 <main><h2>restore {{.Zone}} to snapshot #{{.ID}} <span class="muted">serial {{.Serial}} &middot; {{.Taken}}</span></h2>
 <div class="card">
@@ -547,7 +547,7 @@ This page never edits BIND — it only reads.</div>
 {{if .Entry}}<div class="card">
 <div class="muted">bcrypt entry for <b>{{.U}}</b> — paste into a vhost's or the admin's <code>basic_auth</code> gate:</div>
 <div class="tok">{{.Entry}}</div>
-<div class="warn" style="font-size:.78rem;margin-top:.5rem">goddns never rewrites your goddns.conf — paste this yourself; it hot-reloads. (For a proxy vhost you can skip this and just type the password in the vhost form.)</div>
+<div class="warn" style="font-size:.78rem;margin-top:.5rem">mydns never rewrites your goddns.conf — paste this yourself; it hot-reloads. (For a proxy vhost you can skip this and just type the password in the vhost form.)</div>
 </div>{{end}}
 <div class="card"><form method="post" action="/passwd">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

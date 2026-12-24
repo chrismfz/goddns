@@ -1505,7 +1505,7 @@ func (h *Handler) endpoint() (host, port string) {
 	cfg := h.cfg()
 	host = cfg.PublicHost
 	if host == "" {
-		host = "<your-goddns-host>"
+		host = "<your-mydns-host>"
 	}
 	if _, p, err := net.SplitHostPort(cfg.Listen); err == nil && p != "" {
 		port = p

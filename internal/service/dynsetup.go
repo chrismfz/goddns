@@ -67,7 +67,7 @@ func (s *Service) DynSetup(a Actor, parent, label string, apply bool) (_ *DynSet
 	cfg := s.cfg()
 	fed := s.fileEditor(cfg)
 	if !EditsInPlace(fed, parent) {
-		return nil, invalid("%s isn't a static zone edited here — DynDNS on it isn't possible from goddns", parent)
+		return nil, invalid("%s isn't a static zone edited here — DynDNS on it isn't possible from mydns", parent)
 	}
 	if len(cfg.ZoneNS) == 0 {
 		return nil, invalid("no nameservers configured (zone_ns)")
@@ -192,7 +192,7 @@ func (s *Service) DynRemove(a Actor, child string, apply bool) (_ *DynRemoveResu
 	}
 	managed, err := zonemgr.ManagedZones(cfg.ManagedInclude)
 	if err != nil || !containsStr(managed, child) {
-		return nil, invalid("%s wasn't made by goddns — remove it by hand", child)
+		return nil, invalid("%s wasn't made by mydns — remove it by hand", child)
 	}
 	parent := ""
 	if i := strings.IndexByte(child, '.'); i > 0 {
